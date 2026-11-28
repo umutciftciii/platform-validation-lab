@@ -355,7 +355,8 @@ describe("decide: the system owner's God Mode (DP-108, ADR-018)", () => {
     // DP-287: with the AI Center switched on, too (it is off by default; see platform-modules.test.ts).
     const s = owner({
       enabled: { [BV]: ["crm", "automation", "integrations"] },
-      platformModules: ["ai"],
+      // CRM-6: and with the e-mail integration switched on.
+      platformModules: ["ai", "email_tracking"],
     });
     for (const p of PERMISSIONS.filter((x) => x.audience === "STAFF")) {
       const target = p.scopeType === "PLATFORM" ? platform : bv;

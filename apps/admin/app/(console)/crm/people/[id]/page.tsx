@@ -5,10 +5,12 @@ import {
   ADMIN_CRM_PEOPLE_API,
   CrmPersonProfileResponseSchema,
   CrmTimelineResponseSchema,
+  CrmEmailThreadsResponseSchema,
   type CrmLeadEvent,
 } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../../../components/catalog/parts";
 import { CompanyHistory } from "../../../../../components/crm/company-history";
+import { EmailThreads } from "../../../../../components/crm/email-parts";
 import { LeadRecords } from "../../../../../components/crm/lead-records";
 import { PersonCompany } from "../../../../../components/crm/person-company";
 import { PersonDetails } from "../../../../../components/crm/person-details";
@@ -45,7 +47,8 @@ const DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   timeZone: ADMIN_TIME_ZONE,
 };
 
-const TABS = ["overview", "leads", "contacts", "notes", "activity"] as const;
+// CRM-6: "emails" only while the e-mail integration is on for the user.
+const TABS = ["overview", "leads", "contacts", "notes", "activity", "emails"] as const;
 type Tab = (typeof TABS)[number];
 
 function Row({ label, children, t }: { label: string; children: ReactNode; t: Translate }) {
@@ -93,13 +96,15 @@ function eventSentence(e: CrmLeadEvent, t: Translate): string {
  * separated here, and the quick add logs a note, call, meeting or e-mail from any tab.
  */
 export default async function PersonPage({ params, searchParams }: PageProps<"/crm/people/[id]">) {
-  await requireStaffSession();
+  const session = await requireStaffSession();
+  const emailOn = session.features?.emailTracking === true;
+  const tabs = TABS.filter((k) => k !== "emails" || emailOn);
   const t = await getTranslator();
   const locale = await getAdminLocale();
   const DATE = dateTimeFormat(locale, DATE_OPTIONS);
   const { id } = await params;
   const query = await searchParams;
-  const tab: Tab = readTab(query["tab"], TABS);
+  const tab: Tab = readTab(query["tab"], tabs);
   // CRM-4: the contact history's type filter and page (read with the profile).
   const timelineType = readTimelineType(query["type"]);
   const timelineCursor = readTimelineCursor(query["tl"]);
@@ -108,13 +113,16 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
     ...(timelineCursor ? { cursor: timelineCursor } : {}),
   }).toString();
   const path = `${ADMIN_CRM_PEOPLE_API}/${encodeURIComponent(id)}`;
-  const [res, timelineRes] = await Promise.all([
+  const [res, timelineRes, emailsRes] = await Promise.all([
     serverRead(path, CrmPersonProfileResponseSchema),
     tab === "contacts"
       ? serverRead(
           `${path}/timeline${timelineQuery ? `?${timelineQuery}` : ""}`,
           CrmTimelineResponseSchema,
         )
+      : Promise.resolve(null),
+    tab === "emails"
+      ? serverRead(`${path}/emails`, CrmEmailThreadsResponseSchema)
       : Promise.resolve(null),
   ]);
   const back = { href: "/crm/people", label: t("crm.person.back") };
@@ -199,6 +207,7 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
             label: t("crm.person.tabs.activity"),
             count: p.leadEvents.length + p.activities.length,
           },
+          ...(emailOn ? [{ key: "emails" as const, label: t("crmEmail.profile.tab") }] : []),
         ]}
       />
       {tab === "overview" ? (
@@ -391,6 +400,17 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
             </ol>
           )}
           <p className="mt-4 text-xs text-ink-3">{t("crm.person.notesHint")}</p>
+        </Panel>
+      ) : null}
+      {tab === "emails" ? (
+        <Panel key="emails" id="emails" title={t("crmEmail.profile.tab")}>
+          {emailsRes?.ok ? (
+            <EmailThreads key="threads" data={emailsRes.data} t={t} date={DATE} />
+          ) : emailsRes ? (
+            <p key="failed" role="alert" className="text-sm text-danger">
+              {t("crmEmail.page.loadFailed")}
+            </p>
+          ) : null}
         </Panel>
       ) : null}
       {tab === "activity" ? (

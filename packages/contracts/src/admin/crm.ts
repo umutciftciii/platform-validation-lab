@@ -676,7 +676,7 @@ export const CrmTimelineTypeSchema = z.enum(CRM_TIMELINE_TYPES);
 export type CrmTimelineType = z.infer<typeof CrmTimelineTypeSchema>;
 
 /** Where an entry is stored: CRM history, lead history, contact form, document request. */
-export const CRM_TIMELINE_SOURCES = ["crm", "lead", "form", "document"] as const;
+export const CRM_TIMELINE_SOURCES = ["crm", "lead", "form", "document", "mail"] as const;
 
 /**
  * The change an entry records (STATUS_CHANGE, OWNER_CHANGE, RELATION_CHANGE): a company was
@@ -747,6 +747,21 @@ export const CrmTimelineItemSchema = z.strictObject({
   toCompany: CrmCompanyRefSchema.nullable(),
   fromPerson: PersonRef.nullable(),
   toPerson: PersonRef.nullable(),
+  /**
+   * CRM-6 (ADR-032 D15): an e-mail synchronised from a connected mailbox (source `mail`, type
+   * EMAIL), shown while the e-mail integration is on and the caller reads synchronised e-mail.
+   * `email` carries direction, sender and recipients; `body` a short excerpt.
+   */
+  mail: z
+    .strictObject({
+      messageId: UuidSchema,
+      threadKey: z.string(),
+      attachmentCount: z.number().int().nonnegative(),
+      /** A possible repeat of an e-mail logged by hand (both are kept). */
+      possibleDuplicateOf: UuidSchema.nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 export type CrmTimelineItem = z.infer<typeof CrmTimelineItemSchema>;
 

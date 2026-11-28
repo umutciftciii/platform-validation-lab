@@ -1,0 +1,996 @@
+/**
+ * CRM-6 (DP-338, ADR-032 D15): the staff side of the e-mail integration.
+ *
+ * - Overview: transport, which providers are configured, the caller's mailboxes (and, with
+ *   email_admin:manage, the other mailboxes of those sites: status only), the review count.
+ * - Connecting: `connect` stores a consent (hashed state, encrypted PKCE verifier, 10 minutes)
+ *   and answers the provider's consent page; the provider sends the browser back to the admin
+ *   callback page, which posts `state` and `code` to `callback`: the state is used up, the code
+ *   exchanged (PKCE), the account's address read, the tokens encrypted (bound to site, provider,
+ *   address and owner) and the mailbox created or reconnected — all by SECURITY DEFINER functions
+ *   in the session's database context. No password is ever asked for.
+ * - Disconnecting: the owner or a mailbox manager; the tokens are removed (and the Gmail grant
+ *   revoked, best effort), the messages stay.
+ * - Messages: a message's page (headers, text, neutralised HTML, attachments' names/types/sizes,
+ *   links and suggestions, the readable rest of its conversation), the review list (the caller's
+ *   mailboxes' messages that are not linked yet) and the conversations of a company or person.
+ *   Row-level security decides what is visible (linked: email:read + crm:read; unlinked: only
+ *   the mailbox's owner).
+ * - Links: staff with email:link and crm:manage link a message to a person (and their company) or
+ *   a company of its site, confirm a suggestion, or remove a link.
+ *
+ * Audit events carry ids, counts, providers, outcomes and reason codes — never an address, a
+ * subject, a text or a token.
+ */
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { Inject, Injectable } from "@nestjs/common";
+import {
+  CRM_EMAIL_REVIEW_PAGE_SIZE,
+  CRM_EMAIL_SNIPPET_MAX,
+  CRM_EMAIL_THREADS_PAGE_SIZE,
+  CRM_MAILBOX_PROVIDERS,
+  CrmEmailCallbackInputSchema,
+  CrmEmailConnectInputSchema,
+  CrmEmailLinkInputSchema,
+  UuidSchema,
+  type CrmEmailCallbackResponse,
+  type CrmEmailConnectResponse,
+  type CrmEmailLink,
+  type CrmEmailLinksResponse,
+  type CrmEmailMessageResponse,
+  type CrmEmailMessageSummary,
+  type CrmEmailOverviewResponse,
+  type CrmEmailReviewResponse,
+  type CrmEmailThread,
+  type CrmEmailThreadsResponse,
+  type CrmMailbox,
+  type CrmMailboxProvider,
+  type CrmMailboxResponse,
+} from "@dream/contracts";
+import { decryptSecret, encryptSecret } from "../../iam/auth/secret-box.js";
+import { ApiError, parseBody } from "../../iam/http/api-error.js";
+import type { RequestContext } from "../../iam/http/request-context.js";
+import type { SiteScopedClient } from "../../iam/site-scope.js";
+import { StaffAccessService, type StaffAccess } from "../../iam/staff/access.js";
+import { CRM_MANAGE, CRM_READ } from "../crm-companies.service.js";
+import { CrmPeopleService, PERSON_SELECT, type PersonRow } from "../crm-people.service.js";
+import { oauthVerifierAad, providerConfigured, type EmailConfig } from "./config.js";
+import {
+  sqlMailboxConnect,
+  sqlMailboxDisconnect,
+  sqlOauthStart,
+  sqlOauthTake,
+} from "./email-sql.js";
+import { openTokens, sealTokens } from "./tokens.js";
+import { neutralizeHtml, snippet } from "./html.js";
+import { EMAIL_CONFIG, MAIL_ADAPTERS, type MailAdapters } from "./providers/registry.js";
+import { MailProviderError } from "./providers/types.js";
+
+export const EMAIL_READ = "email:read";
+export const EMAIL_LINK = "email:link";
+export const MAILBOX_CONNECT = "mailbox:connect";
+export const MAILBOX_MANAGE = "email_admin:manage";
+
+const FORMER = "Former staff member";
+const PROVIDER_TIMEOUT_MS = 20_000;
+/** Messages read to build a profile's conversations (newest first). */
+const THREAD_SCAN = 300;
+const THREAD_MESSAGES_MAX = 50;
+
+const conflict = (rule: string, path = "email") => new ApiError("CONFLICT_STATE", [{ path, rule }]);
+const invalid = (path: string, rule = "invalid") =>
+  new ApiError("VALIDATION_FAILED", [{ path, rule }]);
+
+const MAILBOX_SELECT = {
+  id: true,
+  siteId: true,
+  provider: true,
+  address: true,
+  ownerUserId: true,
+  status: true,
+  lastSyncAt: true,
+  lastSuccessAt: true,
+  lastErrorCode: true,
+  lastErrorAt: true,
+  failures: true,
+  nextSyncAt: true,
+  messagesStored: true,
+  connectedAt: true,
+  disconnectedAt: true,
+} as const;
+
+const SUMMARY_SELECT = {
+  id: true,
+  siteId: true,
+  threadKey: true,
+  subject: true,
+  fromAddress: true,
+  fromName: true,
+  toAddresses: true,
+  ccAddresses: true,
+  sentAt: true,
+  bodyText: true,
+  attachments: true,
+  duplicateOfActivityId: true,
+  mailboxes: { select: { direction: true, mailboxId: true } },
+} as const;
+
+interface SummaryRow {
+  id: string;
+  siteId: string;
+  threadKey: string;
+  subject: string;
+  fromAddress: string;
+  fromName: string | null;
+  toAddresses: string[];
+  ccAddresses: string[];
+  sentAt: Date;
+  bodyText: string;
+  attachments: unknown;
+  duplicateOfActivityId: string | null;
+  mailboxes: { direction: "INBOUND" | "OUTBOUND"; mailboxId: string }[];
+}
+
+interface LinkRow {
+  id: string;
+  personId: string | null;
+  companyId: string | null;
+  confirmed: boolean;
+  reason: CrmEmailLink["reason"];
+  matchedAddress: string | null;
+  actorUserId: string | null;
+  createdAt: Date;
+}
+
+const LINK_SELECT = {
+  id: true,
+  personId: true,
+  companyId: true,
+  confirmed: true,
+  reason: true,
+  matchedAddress: true,
+  actorUserId: true,
+  createdAt: true,
+} as const;
+
+function attachmentsOf(raw: unknown): { name: string; contentType: string; size: number }[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((a): a is Record<string, unknown> => !!a && typeof a === "object")
+    .map((a) => ({
+      name: typeof a["name"] === "string" ? a["name"] : "attachment",
+      contentType:
+        typeof a["contentType"] === "string" ? a["contentType"] : "application/octet-stream",
+      size: typeof a["size"] === "number" && a["size"] >= 0 ? Math.trunc(a["size"]) : 0,
+    }));
+}
+
+const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
+
+/** Keyset cursor of the review list: (sentAt, id) of the last row. */
+function encodeCursor(at: Date, id: string): string {
+  return Buffer.from(JSON.stringify({ t: at.toISOString(), i: id })).toString("base64url");
+}
+function decodeCursor(raw: string): { at: Date; id: string } {
+  try {
+    const v = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as {
+      t?: unknown;
+      i?: unknown;
+    };
+    const at = new Date(String(v.t));
+    if (!Number.isNaN(at.getTime()) && UuidSchema.safeParse(v.i).success) {
+      return { at, id: String(v.i).toLowerCase() };
+    }
+  } catch {
+    // fall through
+  }
+  throw invalid("cursor");
+}
+
+@Injectable()
+export class CrmEmailService {
+  constructor(
+    @Inject(StaffAccessService) private readonly access: StaffAccessService,
+    @Inject(CrmPeopleService) private readonly people: CrmPeopleService,
+    @Inject(EMAIL_CONFIG) private readonly config: EmailConfig,
+    @Inject(MAIL_ADAPTERS) private readonly adapters: MailAdapters,
+  ) {}
+
+  // --- helpers ---------------------------------------------------------------------------------
+
+  private siteKey(access: StaffAccess, siteId: string): "BV" | "CORPORATE" {
+    return access.sites.find((s) => s.id === siteId)?.key ?? "BV";
+  }
+
+  private sitesWith(access: StaffAccess, ...permissions: string[]): string[] {
+    return access.sites
+      .filter((s) => permissions.every((p) => access.allows(p, { scope: "site", siteId: s.id })))
+      .map((s) => s.id);
+  }
+
+  /** Any permission of the module on any site, or 403 (audited). */
+  private async anyAccess(access: StaffAccess): Promise<void> {
+    const held = [EMAIL_READ, EMAIL_LINK, MAILBOX_CONNECT, MAILBOX_MANAGE].some(
+      (p) => access.sitesWith(p).length > 0,
+    );
+    if (!held) {
+      await access.require(EMAIL_READ, { scope: "platform" }, { type: "crm_email", id: null });
+    }
+  }
+
+  private canLink(access: StaffAccess, siteId: string): boolean {
+    return (
+      access.allows(EMAIL_LINK, { scope: "site", siteId }) &&
+      access.allows(CRM_MANAGE, { scope: "site", siteId })
+    );
+  }
+
+  private async mailboxes(
+    access: StaffAccess,
+    where: Record<string, unknown>,
+  ): Promise<CrmMailbox[]> {
+    const connect = new Set(access.sitesWith(MAILBOX_CONNECT));
+    const manage = new Set(access.sitesWith(MAILBOX_MANAGE));
+    const siteIds = [...new Set([...connect, ...manage])];
+    if (siteIds.length === 0) return [];
+    const rows = await access.crmData({ siteIds, includePlatform: false }, (tx) =>
+      tx.crmMailbox.findMany({
+        where: { siteId: { in: siteIds }, ...where },
+        select: MAILBOX_SELECT,
+        orderBy: [{ connectedAt: "desc" }, { id: "asc" }],
+      }),
+    );
+    // The API's own view: own mailboxes where the caller connects; others only where they manage.
+    const visible = rows.filter(
+      (r) => (r.ownerUserId === access.userId && connect.has(r.siteId)) || manage.has(r.siteId),
+    );
+    const names = await access.staffNames([...new Set(visible.map((r) => r.ownerUserId))]);
+    return visible.map((r) => {
+      const mine = r.ownerUserId === access.userId;
+      return {
+        id: r.id,
+        siteId: r.siteId,
+        siteKey: this.siteKey(access, r.siteId),
+        provider: r.provider,
+        address: r.address,
+        owner: {
+          id: r.ownerUserId,
+          displayName: names.get(r.ownerUserId) ?? FORMER,
+          active: names.has(r.ownerUserId),
+        },
+        mine,
+        status: r.status,
+        lastSyncAt: r.lastSyncAt?.toISOString() ?? null,
+        lastSuccessAt: r.lastSuccessAt?.toISOString() ?? null,
+        lastErrorCode: r.lastErrorCode,
+        lastErrorAt: r.lastErrorAt?.toISOString() ?? null,
+        failures: r.failures,
+        nextSyncAt: r.nextSyncAt.toISOString(),
+        messagesStored: r.messagesStored,
+        connectedAt: r.connectedAt.toISOString(),
+        disconnectedAt: r.disconnectedAt?.toISOString() ?? null,
+        canDisconnect:
+          r.status !== "DISCONNECTED" && ((mine && connect.has(r.siteId)) || manage.has(r.siteId)),
+      } satisfies CrmMailbox;
+    });
+  }
+
+  private summary(
+    row: SummaryRow,
+    access: StaffAccess,
+    myMailboxes: ReadonlySet<string>,
+  ): CrmEmailMessageSummary {
+    const own = row.mailboxes.find((m) => myMailboxes.has(m.mailboxId)) ?? row.mailboxes[0];
+    return {
+      id: row.id,
+      siteKey: this.siteKey(access, row.siteId),
+      threadKey: row.threadKey,
+      subject: row.subject,
+      from: { address: row.fromAddress, name: row.fromName },
+      to: row.toAddresses,
+      cc: row.ccAddresses,
+      sentAt: row.sentAt.toISOString(),
+      direction: own?.direction ?? "INBOUND",
+      snippet: snippet(row.bodyText, CRM_EMAIL_SNIPPET_MAX),
+      attachmentCount: attachmentsOf(row.attachments).length,
+      possibleDuplicateOf: row.duplicateOfActivityId,
+    };
+  }
+
+  /** Ids of the caller's own mailboxes (any status) on the given sites. */
+  private async myMailboxIds(
+    access: StaffAccess,
+    siteIds: readonly string[],
+  ): Promise<Set<string>> {
+    const connect = access.sitesWith(MAILBOX_CONNECT).filter((s) => siteIds.includes(s));
+    if (connect.length === 0) return new Set();
+    const rows = await access.crmData({ siteIds: connect, includePlatform: false }, (tx) =>
+      tx.crmMailbox.findMany({
+        where: { siteId: { in: connect }, ownerUserId: access.userId },
+        select: { id: true },
+      }),
+    );
+    return new Set(rows.map((r) => r.id));
+  }
+
+  private async links(
+    tx: SiteScopedClient,
+    access: StaffAccess,
+    siteId: string,
+    rows: readonly LinkRow[],
+  ): Promise<CrmEmailLink[]> {
+    const personIds = [...new Set(rows.map((r) => r.personId).filter(Boolean))] as string[];
+    const companyIds = [...new Set(rows.map((r) => r.companyId).filter(Boolean))] as string[];
+    const persons: PersonRow[] = personIds.length
+      ? await tx.crmPerson.findMany({
+          where: { siteId, id: { in: personIds } },
+          select: PERSON_SELECT,
+        })
+      : [];
+    const loaded = new Map(
+      (await this.people.loadPeople(tx, [siteId], persons)).map((p) => [p.id, p]),
+    );
+    const companies = companyIds.length
+      ? await tx.crmCompany.findMany({
+          where: { siteId, id: { in: companyIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const companyById = new Map(companies.map((c) => [c.id, c]));
+    const names = await access.staffNames([
+      ...new Set(rows.map((r) => r.actorUserId).filter(Boolean)),
+    ] as string[]);
+    return rows
+      .map((r) => ({
+        id: r.id,
+        person: r.personId
+          ? { id: r.personId, displayName: loaded.get(r.personId)?.displayName ?? null }
+          : null,
+        company: r.companyId
+          ? companyById.has(r.companyId)
+            ? { id: r.companyId, name: companyById.get(r.companyId)?.name ?? "" }
+            : null
+          : null,
+        confirmed: r.confirmed,
+        reason: r.reason,
+        matchedAddress: r.matchedAddress,
+        actor: r.actorUserId
+          ? {
+              id: r.actorUserId,
+              displayName: names.get(r.actorUserId) ?? FORMER,
+              active: names.has(r.actorUserId),
+            }
+          : null,
+        createdAt: r.createdAt.toISOString(),
+      }))
+      .filter((l) => l.person !== null || l.company !== null)
+      .sort(
+        (a, b) =>
+          Number(b.confirmed) - Number(a.confirmed) || a.createdAt.localeCompare(b.createdAt),
+      );
+  }
+
+  // --- overview --------------------------------------------------------------------------------
+
+  async overview(ctx: RequestContext): Promise<CrmEmailOverviewResponse> {
+    const access = await this.access.begin(ctx);
+    await this.anyAccess(access);
+    const connect = new Set(access.sitesWith(MAILBOX_CONNECT));
+    const manage = new Set(access.sitesWith(MAILBOX_MANAGE));
+    const mailboxes = await this.mailboxes(access, {});
+    const mine = mailboxes.filter((m) => m.mine);
+    let reviewCount = 0;
+    const reviewSites = [...connect];
+    if (mine.length && reviewSites.length) {
+      reviewCount = await access.crmData({ siteIds: reviewSites, includePlatform: false }, (tx) =>
+        tx.crmEmailMessage
+          .findMany({
+            where: {
+              siteId: { in: reviewSites },
+              mailboxes: { some: { mailboxId: { in: mine.map((m) => m.id) } } },
+              links: { none: { confirmed: true } },
+            },
+            select: { id: true },
+            take: 100,
+          })
+          .then((r) => r.length),
+      );
+    }
+    await access.audit(access.db({ siteIds: [], includePlatform: true }), {
+      action: "email.overview_viewed",
+      resourceType: "crm_email",
+      resourceId: null,
+      siteId: null,
+      permission: MAILBOX_CONNECT,
+      metadata: { mailboxes: mailboxes.length, mine: mine.length, reviewCount },
+    });
+    return {
+      transport: this.config.transport,
+      providers: CRM_MAILBOX_PROVIDERS.map((provider) => ({
+        provider,
+        configured: providerConfigured(this.config, provider),
+      })),
+      sites: access.sites
+        .filter((s) => connect.has(s.id) || manage.has(s.id))
+        .map((s) => ({
+          id: s.id,
+          key: s.key,
+          canConnect: connect.has(s.id),
+          canManage: manage.has(s.id),
+        })),
+      mailboxes: [...mine, ...mailboxes.filter((m) => !m.mine)],
+      syncIntervalSeconds: this.config.transport === "off" ? 0 : this.config.syncIntervalSeconds,
+      reviewCount,
+    };
+  }
+
+  // --- connecting ------------------------------------------------------------------------------
+
+  async connect(ctx: RequestContext, body: unknown): Promise<CrmEmailConnectResponse> {
+    const access = await this.access.begin(ctx);
+    const input = parseBody(CrmEmailConnectInputSchema, body);
+    const siteId = input.siteId.toLowerCase();
+    await access.require(
+      MAILBOX_CONNECT,
+      { scope: "site", siteId },
+      { type: "crm_mailbox", id: null },
+    );
+    const adapter = this.adapters.get(input.provider);
+    if (!providerConfigured(this.config, input.provider) || !adapter || !this.config.keyring) {
+      throw conflict("provider_not_configured", "provider");
+    }
+    const state = randomBytes(32).toString("base64url");
+    const verifier = randomBytes(48).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const stateId = randomUUID();
+    const sealed = encryptSecret(
+      this.config.keyring,
+      Buffer.from(verifier, "utf8"),
+      oauthVerifierAad(stateId),
+    );
+    const ok = await access.staffData((tx) =>
+      sqlOauthStart(tx, {
+        id: stateId,
+        stateHash: sha256(state),
+        siteId,
+        provider: input.provider,
+        verifier: sealed,
+      }),
+    );
+    if (!ok) throw conflict("too_many_pending", "state");
+    await access.audit(access.db({ siteIds: [siteId], includePlatform: false }), {
+      action: "email.mailbox_connect_started",
+      resourceType: "crm_mailbox",
+      resourceId: null,
+      siteId,
+      permission: MAILBOX_CONNECT,
+      metadata: { provider: input.provider, stateId },
+    });
+    return {
+      authorizeUrl: adapter.authorizeUrl({
+        state,
+        codeChallenge: challenge,
+        redirectUri: this.config.redirectUri,
+      }),
+    };
+  }
+
+  async callback(ctx: RequestContext, body: unknown): Promise<CrmEmailCallbackResponse> {
+    const access = await this.access.begin(ctx);
+    await this.anyAccess(access);
+    const input = parseBody(CrmEmailCallbackInputSchema, body);
+    // The state is used up first, whatever happens next (a code is never tried twice).
+    const taken = await access.staffData((tx) => sqlOauthTake(tx, sha256(input.state)));
+    if (!taken) {
+      await access.denied(
+        MAILBOX_CONNECT,
+        { type: "crm_mailbox", id: null },
+        "oauth_state_invalid",
+      );
+      throw conflict("oauth_state_invalid", "state");
+    }
+    const fail = async (rule: string): Promise<never> => {
+      await access.audit(access.db({ siteIds: [taken.siteId], includePlatform: false }), {
+        action: "email.mailbox_connect_failed",
+        resourceType: "crm_mailbox",
+        resourceId: null,
+        siteId: taken.siteId,
+        permission: MAILBOX_CONNECT,
+        failure: { reason: rule },
+        metadata: { provider: taken.provider, stateId: taken.stateId },
+      });
+      throw conflict(rule, "provider");
+    };
+    if (input.error !== undefined || !input.code) return fail("consent_denied");
+    const adapter = this.adapters.get(taken.provider);
+    if (!adapter || !this.config.keyring || !providerConfigured(this.config, taken.provider)) {
+      return fail("provider_not_configured");
+    }
+    const verifier = decryptSecret(
+      this.config.keyring,
+      taken.verifier,
+      oauthVerifierAad(taken.stateId),
+    ).toString("utf8");
+    const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
+    let address: string;
+    let sealed: string;
+    try {
+      const tokens = await adapter.exchangeCode(
+        { code: input.code, codeVerifier: verifier, redirectUri: this.config.redirectUri },
+        { signal },
+      );
+      address = (await adapter.account(tokens.accessToken, { signal })).toLowerCase();
+      sealed = sealTokens(
+        this.config,
+        { siteId: taken.siteId, provider: taken.provider, address, ownerUserId: access.userId },
+        tokens,
+      );
+    } catch (error) {
+      return fail(error instanceof MailProviderError ? error.code : "oauth_failed");
+    }
+    const newId = randomUUID();
+    const result = await access.staffData((tx) =>
+      sqlMailboxConnect(tx, { stateId: taken.stateId, newId, address, ciphertext: sealed }),
+    );
+    if (result.outcome === "taken") return fail("mailbox_taken");
+    if (result.outcome === "refused" || !result.mailboxId) return fail("connect_refused");
+    const mailboxId = result.mailboxId;
+    await access.audit(access.db({ siteIds: [taken.siteId], includePlatform: false }), {
+      action: "email.mailbox_connected",
+      resourceType: "crm_mailbox",
+      resourceId: mailboxId,
+      siteId: taken.siteId,
+      permission: MAILBOX_CONNECT,
+      metadata: { provider: taken.provider, outcome: result.outcome },
+    });
+    const [mailbox] = await this.mailboxes(access, { id: mailboxId });
+    if (!mailbox) throw new ApiError("NOT_FOUND");
+    return { outcome: result.outcome, mailbox };
+  }
+
+  async disconnect(ctx: RequestContext, rawId: string): Promise<CrmMailboxResponse> {
+    const access = await this.access.begin(ctx);
+    await this.anyAccess(access);
+    const id = this.people.id(rawId);
+    const [current] = await this.mailboxes(access, { id });
+    if (!current) {
+      await access.denied(MAILBOX_CONNECT, { type: "crm_mailbox", id }, "not_found_or_other_site");
+      throw new ApiError("NOT_FOUND");
+    }
+    if (!current.mine) {
+      // Someone else's mailbox: email_admin:manage on its site (sensitive: fresh step-up).
+      await access.require(
+        MAILBOX_MANAGE,
+        { scope: "site", siteId: current.siteId },
+        { type: "crm_mailbox", id },
+      );
+    }
+    if (current.status === "DISCONNECTED") throw conflict("already_disconnected", "mailbox");
+    const gone = await access.staffData((tx) => sqlMailboxDisconnect(tx, id));
+    if (!gone) throw conflict("already_disconnected", "mailbox");
+    // Best effort: revoke the grant at the provider (Gmail); the tokens are gone either way.
+    let revoked = false;
+    const adapter = this.adapters.get(gone.provider);
+    if (adapter && gone.ciphertext && this.config.keyring) {
+      try {
+        const tokens = openTokens(this.config, gone, gone.ciphertext);
+        revoked = await adapter.revoke(tokens.refreshToken, {
+          signal: AbortSignal.timeout(10_000),
+        });
+      } catch {
+        revoked = false;
+      }
+    }
+    await access.audit(access.db({ siteIds: [gone.siteId], includePlatform: false }), {
+      action: "email.mailbox_disconnected",
+      resourceType: "crm_mailbox",
+      resourceId: id,
+      siteId: gone.siteId,
+      permission: current.mine ? MAILBOX_CONNECT : MAILBOX_MANAGE,
+      metadata: { provider: gone.provider, ownMailbox: current.mine, revokedAtProvider: revoked },
+    });
+    const [mailbox] = await this.mailboxes(access, { id });
+    if (!mailbox) throw new ApiError("NOT_FOUND");
+    return { mailbox };
+  }
+
+  // --- messages --------------------------------------------------------------------------------
+
+  /** Sites where the caller may see e-mails at all (linked ones, or their own mailboxes'). */
+  private messageSites(access: StaffAccess): string[] {
+    const read = new Set(this.sitesWith(access, EMAIL_READ, CRM_READ));
+    for (const s of access.sitesWith(MAILBOX_CONNECT)) read.add(s);
+    return [...read];
+  }
+
+  async review(
+    ctx: RequestContext,
+    rawCursor: string | undefined,
+  ): Promise<CrmEmailReviewResponse> {
+    const access = await this.access.begin(ctx);
+    const siteIds = access.sitesWith(MAILBOX_CONNECT);
+    if (siteIds.length === 0) {
+      await access.require(MAILBOX_CONNECT, { scope: "platform" }, { type: "crm_email", id: null });
+    }
+    const cursor = rawCursor ? decodeCursor(rawCursor) : null;
+    const mine = await this.myMailboxIds(access, siteIds);
+    const page = mine.size
+      ? await access.crmData({ siteIds, includePlatform: false }, async (tx) => {
+          const rows: (SummaryRow & { links: LinkRow[] })[] = await tx.crmEmailMessage.findMany({
+            where: {
+              siteId: { in: siteIds },
+              mailboxes: { some: { mailboxId: { in: [...mine] } } },
+              links: { none: { confirmed: true } },
+              ...(cursor
+                ? {
+                    OR: [
+                      { sentAt: { lt: cursor.at } },
+                      { sentAt: cursor.at, id: { lt: cursor.id } },
+                    ],
+                  }
+                : {}),
+            },
+            orderBy: [{ sentAt: "desc" }, { id: "desc" }],
+            take: CRM_EMAIL_REVIEW_PAGE_SIZE + 1,
+            select: { ...SUMMARY_SELECT, links: { select: LINK_SELECT } },
+          });
+          const items = [];
+          for (const r of rows.slice(0, CRM_EMAIL_REVIEW_PAGE_SIZE)) {
+            items.push({
+              message: this.summary(r, access, mine),
+              suggestions: await this.links(tx, access, r.siteId, r.links),
+            });
+          }
+          const last = rows[CRM_EMAIL_REVIEW_PAGE_SIZE - 1];
+          return {
+            items,
+            nextCursor:
+              rows.length > CRM_EMAIL_REVIEW_PAGE_SIZE && last
+                ? encodeCursor(last.sentAt, last.id)
+                : null,
+          };
+        })
+      : { items: [], nextCursor: null };
+    await access.audit(access.db({ siteIds: [], includePlatform: true }), {
+      action: "email.review_listed",
+      resourceType: "crm_email",
+      resourceId: null,
+      siteId: null,
+      permission: MAILBOX_CONNECT,
+      metadata: { count: page.items.length, paged: cursor !== null },
+    });
+    return page;
+  }
+
+  async message(ctx: RequestContext, rawId: string): Promise<CrmEmailMessageResponse> {
+    const access = await this.access.begin(ctx);
+    await this.anyAccess(access);
+    const id = this.people.id(rawId);
+    const siteIds = this.messageSites(access);
+    const mine = await this.myMailboxIds(access, siteIds);
+    const found = siteIds.length
+      ? await access.crmData({ siteIds, includePlatform: false }, async (tx) => {
+          const row = await tx.crmEmailMessage.findFirst({
+            where: { id, siteId: { in: siteIds } },
+            select: { ...SUMMARY_SELECT, bodyHtml: true, links: { select: LINK_SELECT } },
+          });
+          if (!row) return null;
+          const thread: SummaryRow[] = await tx.crmEmailMessage.findMany({
+            where: { siteId: row.siteId, threadKey: row.threadKey, id: { not: row.id } },
+            orderBy: [{ sentAt: "asc" }, { id: "asc" }],
+            take: THREAD_MESSAGES_MAX,
+            select: SUMMARY_SELECT,
+          });
+          const mailboxIds = row.mailboxes.map((m) => m.mailboxId).filter((m) => mine.has(m));
+          const own = mailboxIds.length
+            ? await tx.crmMailbox.findMany({
+                where: { id: { in: mailboxIds } },
+                select: { id: true, address: true },
+              })
+            : [];
+          return { row, thread, links: await this.links(tx, access, row.siteId, row.links), own };
+        })
+      : null;
+    if (!found) {
+      await access.denied(EMAIL_READ, { type: "crm_email_message", id }, "not_found_or_other_site");
+      throw new ApiError("NOT_FOUND");
+    }
+    const { row } = found;
+    await access.audit(access.db({ siteIds: [row.siteId], includePlatform: false }), {
+      action: "email.message_viewed",
+      resourceType: "crm_email_message",
+      resourceId: row.id,
+      siteId: row.siteId,
+      permission: EMAIL_READ,
+      metadata: {
+        links: found.links.filter((l) => l.confirmed).length,
+        suggestions: found.links.filter((l) => !l.confirmed).length,
+        ownMailbox: found.own.length > 0,
+        accessAssignmentIds: access.grantRefs(EMAIL_READ, [row.siteId]),
+      },
+    });
+    return {
+      siteId: row.siteId,
+      message: {
+        ...this.summary(row, access, mine),
+        bodyText: row.bodyText,
+        bodyHtml: row.bodyHtml ? neutralizeHtml(row.bodyHtml) : null,
+        attachments: attachmentsOf(row.attachments),
+      },
+      links: found.links,
+      thread: found.thread.map((t) => this.summary(t, access, mine)),
+      canLink: this.canLink(access, row.siteId),
+      inMyMailboxes: found.own.map((m) => ({ id: m.id, address: m.address })),
+    };
+  }
+
+  // --- links -----------------------------------------------------------------------------------
+
+  private async linkTarget(access: StaffAccess, rawId: string) {
+    const id = this.people.id(rawId);
+    const siteIds = this.messageSites(access).filter((s) => this.canLink(access, s));
+    if (siteIds.length === 0) {
+      await access.require(EMAIL_LINK, { scope: "platform" }, { type: "crm_email_message", id });
+    }
+    const row = await access.crmData({ siteIds, includePlatform: false }, (tx) =>
+      tx.crmEmailMessage.findFirst({
+        where: { id, siteId: { in: siteIds } },
+        select: { id: true, siteId: true },
+      }),
+    );
+    if (!row) {
+      await access.denied(EMAIL_LINK, { type: "crm_email_message", id }, "not_found_or_other_site");
+      throw new ApiError("NOT_FOUND");
+    }
+    return row;
+  }
+
+  private async writeLinks<T>(
+    access: StaffAccess,
+    message: { id: string; siteId: string },
+    fn: (tx: SiteScopedClient) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await access.crmData({ siteIds: [message.siteId], includePlatform: false }, fn);
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      const text = JSON.stringify(error, Object.getOwnPropertyNames(error ?? {})) + String(error);
+      if (
+        /row-level security|e-mail links: |violates (check|foreign key|unique) constraint|42501|23514|23503|P2002|P2003|P2025/.test(
+          text,
+        )
+      ) {
+        await access.denied(EMAIL_LINK, { type: "crm_email_message", id: message.id }, "db_guard", {
+          scope: "site",
+          siteId: message.siteId,
+        });
+        throw conflict("db_guard", "link");
+      }
+      throw error;
+    }
+  }
+
+  private async currentLinks(
+    tx: SiteScopedClient,
+    access: StaffAccess,
+    message: { id: string; siteId: string },
+  ) {
+    const rows: LinkRow[] = await tx.crmEmailLink.findMany({
+      where: { siteId: message.siteId, messageId: message.id },
+      select: LINK_SELECT,
+    });
+    return this.links(tx, access, message.siteId, rows);
+  }
+
+  async addLink(ctx: RequestContext, rawId: string, body: unknown): Promise<CrmEmailLinksResponse> {
+    const access = await this.access.begin(ctx);
+    await this.anyAccess(access);
+    const message = await this.linkTarget(access, rawId);
+    const input = parseBody(CrmEmailLinkInputSchema, body);
+    const siteId = message.siteId;
+    const links = await this.writeLinks(access, message, async (tx) => {
+      const targets: { personId: string | null; companyId: string | null }[] = [];
+      if ("personId" in input) {
+        const person = await tx.crmPerson.findFirst({
+          where: { id: input.personId.toLowerCase(), siteId },
+          select: PERSON_SELECT,
+        });
+        const shown = person
+          ? (await this.people.loadPeople(tx, [siteId], [person]))[0]
+          : undefined;
+        if (!person || !shown) throw invalid("personId", "not_here");
+        targets.push({ personId: person.id, companyId: null });
+        // The person's current company is linked with them (as the sync does).
+        if (person.companyId) targets.push({ personId: null, companyId: person.companyId });
+      } else {
+        const company = await tx.crmCompany.findFirst({
+          where: { id: input.companyId.toLowerCase(), siteId },
+          select: { id: true },
+        });
+        if (!company) throw invalid("companyId", "not_here");
+        targets.push({ personId: null, companyId: company.id });
+      }
+      for (const t of targets) {
+        const existing = await tx.crmEmailLink.findFirst({
+          where: { siteId, messageId: message.id, personId: t.personId, companyId: t.companyId },
+          select: { id: true, confirmed: true },
+        });
+        if (existing?.confirmed) continue;
+        if (existing) {
+          // Confirming a suggestion: the guard records the staff member (reason STAFF).
+          await tx.crmEmailLink.update({
+            where: { id: existing.id },
+            data: { confirmed: true, reason: "STAFF", actorUserId: access.userId },
+            select: { id: true },
+          });
+        } else {
+          await tx.crmEmailLink.create({
+            data: {
+              siteId,
+              messageId: message.id,
+              personId: t.personId,
+              companyId: t.companyId,
+              confirmed: true,
+              reason: "STAFF",
+              actorUserId: access.userId,
+            },
+            select: { id: true },
+          });
+        }
+      }
+      await access.audit(tx, {
+        action: "email.link_added",
+        resourceType: "crm_email_message",
+        resourceId: message.id,
+        siteId,
+        permission: EMAIL_LINK,
+        metadata: {
+          personId: targets.find((t) => t.personId)?.personId ?? null,
+          companyIds: targets.map((t) => t.companyId).filter(Boolean),
+          accessAssignmentIds: access.grantRefs(EMAIL_LINK, [siteId]),
+        },
+      });
+      return this.currentLinks(tx, access, message);
+    });
+    return { links };
+  }
+
+  async removeLink(
+    ctx: RequestContext,
+    rawId: string,
+    rawLinkId: string,
+  ): Promise<CrmEmailLinksResponse> {
+    const access = await this.access.begin(ctx);
+    await this.anyAccess(access);
+    const message = await this.linkTarget(access, rawId);
+    const linkId = this.people.id(rawLinkId);
+    const links = await this.writeLinks(access, message, async (tx) => {
+      const link = await tx.crmEmailLink.findFirst({
+        where: { id: linkId, siteId: message.siteId, messageId: message.id },
+        select: { id: true, personId: true, companyId: true, confirmed: true },
+      });
+      if (!link) throw new ApiError("NOT_FOUND");
+      await tx.crmEmailLink.delete({ where: { id: link.id }, select: { id: true } });
+      await access.audit(tx, {
+        action: "email.link_removed",
+        resourceType: "crm_email_message",
+        resourceId: message.id,
+        siteId: message.siteId,
+        permission: EMAIL_LINK,
+        metadata: {
+          linkId: link.id,
+          personId: link.personId,
+          companyId: link.companyId,
+          wasSuggestion: !link.confirmed,
+          accessAssignmentIds: access.grantRefs(EMAIL_LINK, [message.siteId]),
+        },
+      });
+      return this.currentLinks(tx, access, message);
+    });
+    return { links };
+  }
+
+  // --- conversations of a company or person ----------------------------------------------------
+
+  private async threads(
+    access: StaffAccess,
+    siteId: string,
+    where: Record<string, unknown>,
+    resource: { type: "crm_company" | "crm_person"; id: string },
+  ): Promise<CrmEmailThreadsResponse> {
+    if (!access.allows(EMAIL_READ, { scope: "site", siteId })) {
+      await access.require(EMAIL_READ, { scope: "site", siteId }, resource);
+    }
+    const mine = await this.myMailboxIds(access, [siteId]);
+    const rows: SummaryRow[] = await access.crmData(
+      { siteIds: [siteId], includePlatform: false },
+      (tx) =>
+        tx.crmEmailMessage.findMany({
+          where: { siteId, links: { some: { confirmed: true, ...where } } },
+          orderBy: [{ sentAt: "desc" }, { id: "desc" }],
+          take: THREAD_SCAN + 1,
+          select: SUMMARY_SELECT,
+        }),
+    );
+    const byThread = new Map<string, SummaryRow[]>();
+    for (const r of rows.slice(0, THREAD_SCAN)) {
+      byThread.set(r.threadKey, [...(byThread.get(r.threadKey) ?? []), r]);
+    }
+    const threads: CrmEmailThread[] = [...byThread.entries()]
+      .slice(0, CRM_EMAIL_THREADS_PAGE_SIZE)
+      .map(([threadKey, list]) => ({
+        threadKey,
+        subject: list[list.length - 1]?.subject || list[0]?.subject || "",
+        lastAt: (list[0] as SummaryRow).sentAt.toISOString(),
+        count: list.length,
+        messages: list.slice(0, THREAD_MESSAGES_MAX).map((r) => this.summary(r, access, mine)),
+      }));
+    const truncated = rows.length > THREAD_SCAN || byThread.size > CRM_EMAIL_THREADS_PAGE_SIZE;
+    await access.audit(access.db({ siteIds: [siteId], includePlatform: false }), {
+      action:
+        resource.type === "crm_company"
+          ? "email.company_threads_viewed"
+          : "email.person_threads_viewed",
+      resourceType: resource.type,
+      resourceId: resource.id,
+      siteId,
+      permission: EMAIL_READ,
+      metadata: {
+        threads: threads.length,
+        messages: threads.reduce((n, t) => n + t.count, 0),
+        truncated,
+        accessAssignmentIds: access.grantRefs(EMAIL_READ, [siteId]),
+      },
+    });
+    return { threads, truncated };
+  }
+
+  async companyThreads(ctx: RequestContext, rawId: string): Promise<CrmEmailThreadsResponse> {
+    const access = await this.access.begin(ctx);
+    const siteIds = await this.people.readSites(access);
+    const company = await this.people.companyIn(access, siteIds, rawId);
+    const peopleIds = await access.crmData(
+      { siteIds: [company.siteId], includePlatform: false },
+      (tx) =>
+        tx.crmPerson
+          .findMany({
+            where: { siteId: company.siteId, companyId: company.id },
+            select: { id: true },
+          })
+          .then((r) => r.map((p) => p.id)),
+    );
+    return this.threads(
+      access,
+      company.siteId,
+      {
+        OR: [
+          { companyId: company.id },
+          ...(peopleIds.length ? [{ personId: { in: peopleIds } }] : []),
+        ],
+      },
+      { type: "crm_company", id: company.id },
+    );
+  }
+
+  async personThreads(ctx: RequestContext, rawId: string): Promise<CrmEmailThreadsResponse> {
+    const access = await this.access.begin(ctx);
+    const siteIds = await this.people.readSites(access);
+    const id = this.people.id(rawId);
+    const person = await access.crmData({ siteIds, includePlatform: false }, (tx) =>
+      tx.crmPerson.findFirst({
+        where: { id, siteId: { in: siteIds } },
+        select: { id: true, siteId: true },
+      }),
+    );
+    if (!person) return this.people.notFound(access, "crm_person", id);
+    return this.threads(
+      access,
+      person.siteId,
+      { personId: person.id },
+      { type: "crm_person", id: person.id },
+    );
+  }
+
+  /** The provider names, for tests and the controller. */
+  static readonly PROVIDERS: readonly CrmMailboxProvider[] = CRM_MAILBOX_PROVIDERS;
+}

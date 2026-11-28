@@ -533,6 +533,23 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "crm_rls_owner_ok", owner: "dp_owner", lead: false },
       { f: "crm_rls_staff_manage_site_ids", owner: "dp_owner", lead: false },
       { f: "crm_rls_staff_read_site_ids", owner: "dp_owner", lead: false },
+      // CRM-6 (ADR-032 D15): the e-mail integration — consent start/take, connect and disconnect
+      // (staff session), the session's module sites and three booleans of the row-level
+      // security, and the sync worker's claim / tokens / fail / store (the store matches the
+      // other participants' addresses against people, live leads and companies of the site).
+      { f: "email_mailbox_connect", owner: "dp_owner", lead: false },
+      { f: "email_mailbox_disconnect", owner: "dp_owner", lead: false },
+      { f: "email_oauth_start", owner: "dp_owner", lead: false },
+      { f: "email_oauth_take", owner: "dp_owner", lead: false },
+      { f: "email_rls_has_confirmed_link", owner: "dp_owner", lead: false },
+      { f: "email_rls_in_own_mailbox", owner: "dp_owner", lead: false },
+      { f: "email_rls_mailbox_is_mine", owner: "dp_owner", lead: false },
+      { f: "email_rls_staff_sites", owner: "dp_owner", lead: false },
+      { f: "email_rls_user_sites", owner: "dp_owner", lead: false },
+      { f: "email_sync_claim", owner: "dp_owner", lead: false },
+      { f: "email_sync_fail", owner: "dp_owner", lead: false },
+      { f: "email_sync_store", owner: "dp_owner", lead: true },
+      { f: "email_sync_tokens", owner: "dp_owner", lead: false },
       { f: "iam_audit_event_protected_stream", owner: "dp_owner", lead: false },
       // DP-125 (ADR-012B part 2): the legacy sweep (K3), /enrol by raw token, the guards that
       // need every assignment (B1), the operator CLI (K1), the session-bound IAM readers.
@@ -823,6 +840,84 @@ describe("DP-103: what can step around row-level security", () => {
         { n: 0 },
       ]);
     }
+  });
+
+  it("CRM-6: keeps mailboxes, consents, e-mails and links behind row-level security; tokens unselectable, messages written only by functions", async () => {
+    const TABLES = [
+      "CrmEmailLink",
+      "CrmEmailMailboxMessage",
+      "CrmEmailMessage",
+      "CrmMailbox",
+      "CrmMailboxOAuthState",
+    ];
+    const list = TABLES.map((t) => `'${t}'`).join(", ");
+    const rls = await su.$queryRawUnsafe<{ t: string; rls: boolean }[]>(
+      `SELECT relname::text AS t, relrowsecurity AS rls FROM pg_class
+       WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname IN (${list}) ORDER BY 1`,
+    );
+    expect(rls).toEqual(TABLES.map((t) => ({ t, rls: true })));
+    const privileges = await su.$queryRawUnsafe<{ t: string; who: string; p: string }[]>(
+      `SELECT table_name::text AS t, grantee::text AS who,
+              string_agg(privilege_type, ',' ORDER BY privilege_type) AS p
+       FROM information_schema.role_table_grants
+       WHERE table_name IN (${list})
+         AND grantee IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention',
+                         'dp_migrator')
+       GROUP BY table_name, grantee ORDER BY 1, 2`,
+    );
+    // Retention has no privilege here: DP-340 decides (no period is invented).
+    expect(privileges).toEqual([
+      { t: "CrmEmailLink", who: "dp_app", p: "DELETE,INSERT,SELECT,UPDATE" },
+      { t: "CrmEmailMailboxMessage", who: "dp_app", p: "SELECT" },
+      { t: "CrmEmailMessage", who: "dp_app", p: "SELECT" },
+    ]);
+    const columns = await su.$queryRawUnsafe<{ c: string }[]>(
+      `SELECT column_name::text AS c FROM information_schema.column_privileges
+       WHERE grantee = 'dp_app' AND table_name = 'CrmMailbox' AND privilege_type = 'SELECT' ORDER BY 1`,
+    );
+    expect(columns.map((r) => r.c)).not.toContain("tokenCiphertext");
+    expect(columns.map((r) => r.c)).not.toContain("syncCursor");
+    expect(columns.map((r) => r.c)).toContain("address");
+    const policies = await su.$queryRawUnsafe<{ t: string; name: string; cmd: string }[]>(
+      `SELECT tablename::text AS t, policyname::text AS name, cmd::text AS cmd FROM pg_policies
+       WHERE tablename IN (${list}) ORDER BY 1, 2`,
+    );
+    expect(policies).toEqual([
+      { t: "CrmEmailLink", name: "crm_email_link_staff_delete", cmd: "DELETE" },
+      { t: "CrmEmailLink", name: "crm_email_link_staff_insert", cmd: "INSERT" },
+      { t: "CrmEmailLink", name: "crm_email_link_staff_read", cmd: "SELECT" },
+      { t: "CrmEmailLink", name: "crm_email_link_staff_update", cmd: "UPDATE" },
+      { t: "CrmEmailMailboxMessage", name: "crm_email_mailbox_message_staff_read", cmd: "SELECT" },
+      { t: "CrmEmailMessage", name: "crm_email_message_staff_read", cmd: "SELECT" },
+      { t: "CrmMailbox", name: "crm_mailbox_staff_read", cmd: "SELECT" },
+    ]);
+    const exec = await su.$queryRawUnsafe<{ f: string; who: string | null }[]>(
+      `SELECT p.proname::text AS f,
+              string_agg(r.rolname, ',' ORDER BY r.rolname) FILTER (
+                WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')) AS who
+       FROM pg_proc p CROSS JOIN pg_roles r
+       WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ '^email_' AND p.prosecdef
+         AND r.rolname IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention',
+                           'dp_migrator')
+       GROUP BY p.proname ORDER BY 1`,
+    );
+    // email_rls_user_sites (any user's sites) is internal: dp_app asks for the session's only.
+    expect(exec.find((e) => e.f === "email_rls_user_sites")?.who ?? null).toBeNull();
+    expect(
+      exec.filter((e) => e.f !== "email_rls_user_sites").every((e) => e.who === "dp_app"),
+    ).toBe(true);
+    // Without a session context dp_app sees nothing (fail closed) and cannot read a token.
+    for (const t of ["CrmEmailMessage", "CrmEmailMailboxMessage", "CrmEmailLink"]) {
+      await expect(app.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${t}"`)).resolves.toEqual([
+        { n: 0 },
+      ]);
+    }
+    await expect(
+      app.$queryRawUnsafe(`SELECT "tokenCiphertext" FROM "CrmMailbox"`),
+    ).rejects.toThrow();
+    await expect(
+      app.$queryRawUnsafe(`SELECT count(*) FROM "CrmMailboxOAuthState"`),
+    ).rejects.toThrow();
   });
 
   it("DP-288: keeps the AI tables behind row-level security, without DELETE, the key column unselectable", async () => {

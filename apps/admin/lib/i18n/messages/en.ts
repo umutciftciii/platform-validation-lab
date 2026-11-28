@@ -28,6 +28,7 @@ import { menus as contentMenus } from "./content/en/menus";
 import { seo } from "./seo/en";
 import { leads } from "./leads/en";
 import { crm } from "./crm/en";
+import { crmEmail } from "./crm-email/en";
 import { staff } from "./staff/en";
 import { owner } from "./owner/en";
 import { dashboard } from "./dashboard/en";
@@ -406,6 +407,8 @@ export const en = {
   leads,
   /** CRM-1 (ADR-032): CRM 360° — companies and account owners (./crm/). */
   crm,
+  /** CRM-6 (ADR-032 D15): the optional e-mail integration (./crm-email/). */
+  crmEmail,
   staff,
   owner,
   dashboard,

@@ -1,0 +1,181 @@
+/**
+ * CRM-6 (ADR-032 D15): the calls of the e-mail integration's SECURITY DEFINER functions
+ * (migration crm_6) — the only write path to mailboxes, consents, messages and where they were
+ * found. Tagged templates only (every value a bind parameter); no table query. The staff-session
+ * ones run in a transaction whose database context is the admin session (`inStaffContext`), the
+ * worker ones outside any request.
+ */
+import type { CrmMailboxProvider } from "@dream/contracts";
+import type { Db } from "../../iam/db.js";
+import type { StoreMessage } from "./normalize.js";
+
+export async function sqlOauthStart(
+  tx: Db,
+  input: {
+    id: string;
+    stateHash: string;
+    siteId: string;
+    provider: CrmMailboxProvider;
+    verifier: string;
+  },
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_oauth_start(${input.id}::uuid, ${input.stateHash}, ${input.siteId}::uuid,
+      ${input.provider}::"CrmMailboxProvider", ${input.verifier}) AS "ok"`;
+  return rows[0]?.ok === true;
+}
+
+export async function sqlOauthTake(
+  tx: Db,
+  stateHash: string,
+): Promise<{
+  stateId: string;
+  siteId: string;
+  provider: CrmMailboxProvider;
+  verifier: string;
+} | null> {
+  const rows = await tx.$queryRaw<
+    { state_id: string; site_id: string; provider: CrmMailboxProvider; verifier: string }[]
+  >`SELECT state_id, site_id, provider::text AS provider, verifier FROM email_oauth_take(${stateHash})`;
+  const r = rows[0];
+  return r
+    ? { stateId: r.state_id, siteId: r.site_id, provider: r.provider, verifier: r.verifier }
+    : null;
+}
+
+export async function sqlMailboxConnect(
+  tx: Db,
+  input: { stateId: string; newId: string; address: string; ciphertext: string },
+): Promise<{
+  mailboxId: string | null;
+  outcome: "connected" | "reconnected" | "taken" | "refused";
+}> {
+  const rows = await tx.$queryRaw<{ mailbox_id: string | null; outcome: string }[]>`
+    SELECT mailbox_id, outcome FROM email_mailbox_connect(${input.stateId}::uuid,
+      ${input.newId}::uuid, ${input.address}, ${input.ciphertext})`;
+  const r = rows[0];
+  const outcome = r?.outcome;
+  return {
+    mailboxId: r?.mailbox_id ?? null,
+    outcome:
+      outcome === "connected" || outcome === "reconnected" || outcome === "taken"
+        ? outcome
+        : "refused",
+  };
+}
+
+export async function sqlMailboxDisconnect(
+  tx: Db,
+  mailboxId: string,
+): Promise<{
+  siteId: string;
+  provider: CrmMailboxProvider;
+  address: string;
+  ownerUserId: string;
+  ciphertext: string | null;
+} | null> {
+  const rows = await tx.$queryRaw<
+    {
+      site_id: string;
+      provider: CrmMailboxProvider;
+      address: string;
+      owner_user_id: string;
+      token_ciphertext: string | null;
+    }[]
+  >`SELECT site_id, provider::text AS provider, address, owner_user_id, token_ciphertext
+    FROM email_mailbox_disconnect(${mailboxId}::uuid)`;
+  const r = rows[0];
+  return r
+    ? {
+        siteId: r.site_id,
+        provider: r.provider,
+        address: r.address,
+        ownerUserId: r.owner_user_id,
+        ciphertext: r.token_ciphertext,
+      }
+    : null;
+}
+
+export interface ClaimedMailbox {
+  mailboxId: string;
+  siteId: string;
+  provider: CrmMailboxProvider;
+  address: string;
+  ownerUserId: string;
+  ciphertext: string | null;
+  cursor: string | null;
+  lease: string;
+}
+
+export async function sqlSyncClaim(tx: Db, leaseSeconds: number): Promise<ClaimedMailbox | null> {
+  const rows = await tx.$queryRaw<
+    {
+      mailbox_id: string;
+      site_id: string;
+      provider: CrmMailboxProvider;
+      address: string;
+      owner_user_id: string;
+      token_ciphertext: string | null;
+      sync_cursor: string | null;
+      lease_token: string;
+    }[]
+  >`SELECT mailbox_id, site_id, provider::text AS provider, address, owner_user_id,
+           token_ciphertext, sync_cursor, lease_token
+    FROM email_sync_claim(${leaseSeconds}::int)`;
+  const r = rows[0];
+  return r
+    ? {
+        mailboxId: r.mailbox_id,
+        siteId: r.site_id,
+        provider: r.provider,
+        address: r.address,
+        ownerUserId: r.owner_user_id,
+        ciphertext: r.token_ciphertext,
+        cursor: r.sync_cursor,
+        lease: r.lease_token,
+      }
+    : null;
+}
+
+export async function sqlSyncTokens(tx: Db, mailboxId: string, lease: string, ciphertext: string) {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_sync_tokens(${mailboxId}::uuid, ${lease}::uuid, ${ciphertext}) AS "ok"`;
+  return rows[0]?.ok === true;
+}
+
+export async function sqlSyncFail(
+  tx: Db,
+  input: { mailboxId: string; lease: string; code: string; reauth: boolean; retrySeconds: number },
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_sync_fail(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.code},
+      ${input.reauth}, ${input.retrySeconds}::int) AS "ok"`;
+  return rows[0]?.ok === true;
+}
+
+export interface StoreResult {
+  outcome: "stored" | "module_off" | "lease_lost";
+  received?: number;
+  stored?: number;
+  duplicates?: number;
+  skipped?: number;
+  linked?: number;
+  suggested?: number;
+}
+
+export async function sqlSyncStore(
+  tx: Db,
+  input: {
+    mailboxId: string;
+    lease: string;
+    cursor: string;
+    messages: readonly StoreMessage[];
+    more: boolean;
+    nextSeconds: number;
+  },
+): Promise<StoreResult> {
+  const rows = await tx.$queryRaw<{ r: StoreResult | null }[]>`
+    SELECT email_sync_store(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.cursor},
+      ${JSON.stringify(input.messages)}::jsonb, ${input.more}, ${input.nextSeconds}::int) AS "r"`;
+  return rows[0]?.r ?? { outcome: "lease_lost" };
+}

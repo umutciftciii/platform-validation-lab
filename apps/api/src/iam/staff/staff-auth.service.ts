@@ -10,6 +10,7 @@
  */
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  EMAIL_TRACKING_MODULE,
   ADMIN_CHALLENGE_COOKIE,
   ADMIN_SESSION_COOKIE,
   LoginRequestSchema,
@@ -345,6 +346,8 @@ export class StaffAuthService {
         aiCenter: await this.aiCenterAvailable(ctx, s, now),
         // DP-298: presentation only; every legal-text route decides again.
         legalTexts: await this.legalTextsAvailable(ctx, s, now),
+        // CRM-6: presentation only; every e-mail route answers 404 while the module is off.
+        emailTracking: await this.emailTrackingAvailable(ctx, s, now),
       },
     };
   }
@@ -363,6 +366,28 @@ export class StaffAuthService {
     if (!snapshot) return false;
     return ["legal_text:edit", "legal_text:publish"].some(
       (p) => decide(snapshot, p, { scope: "platform" }, now).allowed,
+    );
+  }
+
+  /**
+   * CRM-6 (ADR-032 D15): the e-mail integration is shown only while the owner keeps it on and the
+   * user holds one of its permissions on some site (decide refuses them all while it is off).
+   * Off = one boolean read, no snapshot.
+   */
+  private async emailTrackingAvailable(
+    ctx: RequestContext,
+    s: ActiveSession,
+    now: Date,
+  ): Promise<boolean> {
+    if (!(await isPlatformModuleEnabled(this.prisma, EMAIL_TRACKING_MODULE))) return false;
+    const token = ctx.cookies.get(ADMIN_SESSION_COOKIE) ?? "";
+    const snapshot = await inStaffContext(this.prisma, token, (tx) =>
+      loadAuthorizationSnapshot(tx, s.userId, { mfaVerified: true }),
+    );
+    if (!snapshot) return false;
+    const sites = await this.prisma.site.findMany({ select: { id: true } });
+    return ["email:read", "email:link", "mailbox:connect", "email_admin:manage"].some((p) =>
+      sites.some((site) => decide(snapshot, p, { scope: "site", siteId: site.id }, now).allowed),
     );
   }
 
