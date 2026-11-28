@@ -5,10 +5,12 @@
  *   leads-cli.js retention --confirm-database <name> [--apply]
  *       Plan the retention run (default: DRY RUN, nothing changes) or apply it: anonymise leads
  *       past 24 months (not held), clear IP prefix HMACs after 90 days, delete unused grants 30
- *       days after expiry and expired rate-limit buckets. One audit event with counts.
+ *       days after expiry and expired rate-limit buckets; clear the own details of CRM people
+ *       whose leads are all anonymised (DP-343). One audit event with counts.
  *   leads-cli.js erase --email <address> --identity-check <ticket> --confirm-database <name> [--apply]
- *       Erasure request (GDPR Art. 17) for every live lead with this e-mail. Dry run unless
- *       --apply. Refused when a lead is held (customer, open opportunity, legal hold): a person
+ *       Erasure request (GDPR Art. 17) for every live lead with this e-mail, and the own
+ *       details of CRM people with this e-mail or whose leads are all anonymised (DP-343).
+ *       Dry run unless --apply. Refused when a lead is held (customer, open opportunity, legal hold): a person
  *       reviews the legal exception first. The identity check is the reference of the reply to
  *       the stored address, never an e-mail address.
  *   leads-cli.js hold --email <address> --site BV|CORPORATE (--set CUSTOMER|OPEN_OPPORTUNITY|LEGAL_HOLD | --clear)
