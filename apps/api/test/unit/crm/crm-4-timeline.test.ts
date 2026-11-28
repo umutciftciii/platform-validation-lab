@@ -90,7 +90,8 @@ describe("CRM-4 timeline filter and cursor", () => {
       Buffer.from("not json").toString("base64url"),
       forge({ t: AT }),
       forge({ t: "never", k: `crm:${ID}` }),
-      forge({ t: AT, k: `mail:${ID}` }),
+      // CRM-6 made `mail:` a source; an unknown one is still refused.
+      forge({ t: AT, k: `chat:${ID}` }),
       forge({ t: AT, k: "crm:1234" }),
     ]) {
       expect(() => decodeCursor(bad), bad).toThrow();

@@ -34,6 +34,8 @@ const MODULE_KEYS = [
   "integrations",
   "customer_portal",
   "ai",
+  // CRM-6 (ADR-032 D15).
+  "email_tracking",
 ] as const;
 type ModuleKey = (typeof MODULE_KEYS)[number];
 const isModuleKey = (key: string): key is ModuleKey =>

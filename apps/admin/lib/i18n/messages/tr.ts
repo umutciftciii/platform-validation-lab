@@ -26,6 +26,7 @@ import { menus as contentMenus } from "./content/tr/menus";
 import { seo } from "./seo/tr";
 import { leads } from "./leads/tr";
 import { crm } from "./crm/tr";
+import { crmEmail } from "./crm-email/tr";
 import { staff } from "./staff/tr";
 import { owner } from "./owner/tr";
 import { dashboard } from "./dashboard/tr";
@@ -413,6 +414,8 @@ export const tr: Messages = {
   seo,
   leads,
   crm,
+  /** CRM-6 (ADR-032 D15): the optional e-mail integration (./crm-email/). */
+  crmEmail,
   staff,
   owner,
   dashboard,
