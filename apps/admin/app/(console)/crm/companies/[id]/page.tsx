@@ -7,7 +7,7 @@ import {
   CrmCompanyDetailResponseSchema,
   CrmCompanyLeadsResponseSchema,
   CrmCompanyPeopleResponseSchema,
-  CrmContactHistoryResponseSchema,
+  CrmTimelineResponseSchema,
   LEAD_STATUSES,
   type CrmCompany,
 } from "@dream/contracts";
@@ -16,8 +16,13 @@ import { CompanyForm } from "../../../../../components/crm/company-form";
 import { CompanyHistory } from "../../../../../components/crm/company-history";
 import { CompanyNoteForm } from "../../../../../components/crm/company-note-form";
 import { CompanyPeople } from "../../../../../components/crm/company-people";
-import { ContactHistory } from "../../../../../components/crm/contact-history";
 import { LeadRecords } from "../../../../../components/crm/lead-records";
+import {
+  readTimelineCursor,
+  readTimelineType,
+  Timeline,
+} from "../../../../../components/crm/timeline";
+import { TimelineEntryForm } from "../../../../../components/crm/timeline-entry-form";
 import { readTab, ViewTabs } from "../../../../../components/crm/view-tabs";
 import { EmptyState, ErrorState, Panel, StatusPill } from "../../../../../components/ui";
 import { companyPlace, countryOptions, peopleListHref } from "../../../../../lib/crm-view";
@@ -112,7 +117,8 @@ function OwnerName({ company, t }: { company: CrmCompany; t: Translate }) {
  * staff with crm:manage on its site. CRM-2 adds its people (from their leads) and its history with
  * staff notes. CRM-3 (ADR-032 D11) turns it into the 360° view: tabs with their own address
  * (overview, people, leads and requests, notes, contact history, recent activity); each tab reads
- * only its own data (audited by the API).
+ * only its own data (audited by the API). CRM-4 (ADR-032 D12): the contact history is the unified
+ * timeline, with a short form to log a note, call, meeting or e-mail.
  */
 export default async function CompanyPage({
   params,
@@ -127,13 +133,25 @@ export default async function CompanyPage({
   const tab: Tab = readTab(query["tab"], TABS);
   const historyParam = query["history"];
   const historyCursor = typeof historyParam === "string" ? historyParam.slice(0, 40) : "";
+  // CRM-4: the contact history's type filter and page.
+  const timelineType = readTimelineType(query["type"]);
+  const timelineCursor = readTimelineCursor(query["tl"]);
+  const timelineQuery = new URLSearchParams({
+    ...(timelineType ? { type: timelineType } : {}),
+    ...(timelineCursor ? { cursor: timelineCursor } : {}),
+  }).toString();
   const base = `${ADMIN_CRM_COMPANIES_API}/${encodeURIComponent(id)}`;
   const empty = Promise.resolve(null);
   const [res, peopleRes, leadsRes, contactsRes, historyRes] = await Promise.all([
     serverRead(base, CrmCompanyDetailResponseSchema),
     tab === "people" ? serverRead(`${base}/people`, CrmCompanyPeopleResponseSchema) : empty,
     tab === "leads" ? serverRead(`${base}/leads`, CrmCompanyLeadsResponseSchema) : empty,
-    tab === "contacts" ? serverRead(`${base}/contacts`, CrmContactHistoryResponseSchema) : empty,
+    tab === "contacts"
+      ? serverRead(
+          `${base}/timeline${timelineQuery ? `?${timelineQuery}` : ""}`,
+          CrmTimelineResponseSchema,
+        )
+      : empty,
     tab === "notes"
       ? serverRead(`${base}/activities?kind=NOTE`, CrmActivityListResponseSchema)
       : tab === "activity"
@@ -412,22 +430,37 @@ export default async function CompanyPage({
           key="contacts"
           id="contacts"
           title={t("crm.detail.tabs.contacts")}
-          description={t("crm.contacts.description")}
+          description={t("crm.timeline.description")}
         >
           {contactsRes?.ok ? (
-            <div key="contacts" className="space-y-3">
-              <ContactHistory items={contactsRes.data.items} t={t} date={DATE} showPerson />
-              {contactsRes.data.truncated ? (
-                <p key="more" className="text-xs text-ink-3">
-                  {t("crm.contacts.truncated")}
+            <div key="timeline" className="space-y-6">
+              {contactsRes.data.canManage ? (
+                <div key="form" className="rounded-xl border border-line bg-surface-2/50 p-4">
+                  <TimelineEntryForm
+                    target={{ kind: "company", id: company.id }}
+                    people={contactsRes.data.people}
+                  />
+                </div>
+              ) : (
+                <p key="read-only" className="text-xs text-ink-3">
+                  {t("crm.timeline.readOnly")}
                 </p>
-              ) : null}
+              )}
+              <Timeline
+                data={contactsRes.data}
+                base={self}
+                type={timelineType}
+                cursor={timelineCursor}
+                t={t}
+                date={DATE}
+                showPerson
+              />
             </div>
           ) : contactsRes ? (
             <LoadFailed
               key="failed"
               status={contactsRes.status}
-              text={t("crm.contacts.loadError")}
+              text={t("crm.timeline.loadError")}
             />
           ) : null}
         </Panel>

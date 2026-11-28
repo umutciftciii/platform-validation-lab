@@ -492,6 +492,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     grant: { model: "DocumentDownloadGrant", list: false },
     downloads: { model: "LeadDocumentDownload", list: true },
     siteLocale: { model: "SiteLocale", list: false },
+    notification: { model: "LeadNotification", list: false },
   },
   LeadContactMessage: {
     lead: { model: "Lead", list: false },
@@ -503,6 +504,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     site: { model: "Site", list: false },
     lead: { model: "Lead", list: false },
     contactMessage: { model: "LeadContactMessage", list: false },
+    documentRequest: { model: "LeadDocumentRequest", list: false },
   },
   LeadNotificationSetting: {
     site: { model: "Site", list: false },
