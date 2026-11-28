@@ -80,6 +80,11 @@ export const owner: Messages["owner"] = {
       description:
         "CRM'e senkronize edilen Gmail ve Microsoft 365 posta kutuları (isteğe bağlı; sistem sahibi tarafından tüm platform için açılıp kapatılır)",
     },
+    calendar_sync: {
+      name: "Takvim entegrasyonu",
+      description:
+        "CRM toplantıları bağlı Google ve Microsoft Outlook takvimlerine yazılır (isteğe bağlı; sistem sahibi tarafından tüm platform için açılıp kapatılır)",
+    },
   },
   // Ek doğrulama istemi.
   stepUp: {

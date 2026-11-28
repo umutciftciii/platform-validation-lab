@@ -214,6 +214,17 @@ export const MODULES: readonly ModuleDef[] = [
     isCore: false,
     scope: "PLATFORM",
   },
+  // CRM R2 (ADR-032 D17): CRM meetings written to connected Google / Microsoft Outlook calendars.
+  // Platform-wide, switched only by the system owner; off by default (its migration creates the
+  // switch, off).
+  {
+    key: "calendar_sync",
+    name: "Calendar integration",
+    description:
+      "CRM meetings written to connected Google and Microsoft Outlook calendars (optional; switched platform-wide by the system owner)",
+    isCore: false,
+    scope: "PLATFORM",
+  },
 ];
 
 function perm(
@@ -406,6 +417,25 @@ export const PERMISSIONS: readonly PermissionDef[] = [
     {
       sensitive: true,
     },
+  ),
+  // CRM R2 (ADR-032 D17): the calendar integration. Refused for everyone while the owner keeps it
+  // off. Connecting copies one's meetings with customers to the provider (customer data); a
+  // connection manager sees the status of the site's connections, never an event.
+  perm(
+    "calendar",
+    "connect",
+    "calendar_sync",
+    "Connect and configure one's own external calendar",
+    {
+      customerData: true,
+    },
+  ),
+  perm(
+    "calendar_admin",
+    "manage",
+    "calendar_sync",
+    "See and disconnect the site's connected calendars",
+    { sensitive: true },
   ),
   // Optional modules.
   perm("automation", "manage", "automation", "Configure automations", { sensitive: true }),
@@ -603,6 +633,8 @@ export const ROLES: readonly RoleDef[] = [
       "email:read",
       "email:link",
       "mailbox:connect",
+      // CRM R2: refused while the calendar integration is off.
+      "calendar:connect",
     ],
   },
   {

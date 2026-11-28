@@ -66,6 +66,11 @@ export const StaffSessionResponseSchema = z.strictObject({
        * of its permissions; false hides its menu, tab and pages. The API answers 404 while off.
        */
       emailTracking: z.boolean().optional(),
+      /**
+       * CRM R2 (ADR-032 D17): the calendar integration is on (Owner Console) and the user reads or
+       * connects there; false hides its panel and pages. The API answers 404 while off.
+       */
+      calendarSync: z.boolean().optional(),
     })
     .optional(),
 });

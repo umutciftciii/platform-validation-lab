@@ -34,6 +34,9 @@ const INFRASTRUCTURE = [
   // through SECURITY DEFINER functions; system audit events), and the calls of those functions.
   "src/crm/email/email-sync.service.ts",
   "src/crm/email/email-sql.ts",
+  // CRM R2 (ADR-032 D17): the calendar sync worker, the same way (claim, tokens, done, fail).
+  "src/crm/calendar/calendar-sync.service.ts",
+  "src/crm/calendar/calendar-sql.ts",
   "test/**",
 ];
 // DP-291 (ADR-030 D8; design §2): the AI module reads no lead, member or content data and cannot
@@ -102,6 +105,10 @@ const RAW_SQL_ALLOWED = [
   // CRM-6 (ADR-032 D15): the calls of the e-mail integration's SECURITY DEFINER functions
   // (email_oauth_*, email_mailbox_*, email_sync_*); tagged templates only, no table access.
   "src/crm/email/email-sql.ts",
+  // CRM R2 (ADR-032 D17): the calls of the calendar integration's SECURITY DEFINER functions
+  // (calendar_oauth_*, calendar_connection_*, calendar_link_*, calendar_meeting_*,
+  // calendar_sync_*); tagged templates only, no table access.
+  "src/crm/calendar/calendar-sql.ts",
   "test/**",
 ];
 const RAW = "queryRaw|executeRaw|queryRawUnsafe|executeRawUnsafe|runCommandRaw|queryRawTyped";

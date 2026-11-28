@@ -152,3 +152,6 @@ export function mailboxTokenAad(m: {
 export function oauthVerifierAad(stateId: string): string {
   return `email-oauth|${stateId}`;
 }
+
+/** Shared with the calendar integration (CRM R2), which reads its own variables the same way. */
+export { client as oauthClientFromEnv, intEnv, otherKeys as platformSecretKeys };

@@ -44,8 +44,9 @@ function entries(name: string): { key: string; name: string; description: string
 describe("API catalogue texts in the dictionaries (ML-12e)", () => {
   it("has every module of the API with its English text (owner.modules.*)", () => {
     const modules = entries("MODULES");
-    // DP-287 adds the AI Center ("ai"); CRM-6 the e-mail integration ("email_tracking").
-    expect(modules.length).toBe(14);
+    // DP-287 adds the AI Center ("ai"); CRM-6 the e-mail integration ("email_tracking"); CRM R2
+    // the calendar integration ("calendar_sync").
+    expect(modules.length).toBe(15);
     const dict = owner.modules as Record<string, { name: string; description: string }>;
     for (const m of modules)
       expect(dict[m.key], m.key).toEqual({ name: m.name, description: m.description });

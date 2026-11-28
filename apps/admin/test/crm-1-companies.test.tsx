@@ -1512,6 +1512,7 @@ describe("CRM-1 static rules", () => {
       "lib/crm-view.ts",
       "lib/crm-client.ts",
       "lib/crm-meetings-client.ts",
+      "lib/crm-calendar-sync-client.ts",
     ]);
     // CRM-2 adds the people, history, note and lead panels (4 components); CRM-3 the layout,
     // the people list and profile, the section bar, tabs, lead records and contact history (7);
@@ -1522,7 +1523,9 @@ describe("CRM-1 static rules", () => {
     // links and callback components (+7).
     // CRM R1: the calendar, new, meeting and edit pages, the calendar view, meeting form and
     // actions, profile meetings and the meetings client (+9).
-    expect(files.length).toBe(41);
+    // CRM R2: the calendar callback page, the connections, callback and meeting calendar
+    // components, and the calendar-sync client (+5).
+    expect(files.length).toBe(46);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });
