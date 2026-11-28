@@ -30,7 +30,11 @@ describe("DP-287: the AI Center in the catalogue", () => {
   it("is an optional, platform-switched module with a platform read permission", () => {
     const ai = MODULE_BY_KEY.get("ai");
     expect(ai).toMatchObject({ key: "ai", isCore: false, scope: "PLATFORM" });
-    expect(MODULES.filter((m) => m.scope === "PLATFORM").map((m) => m.key)).toEqual(["ai"]);
+    // CRM-6 (ADR-032 D15): the e-mail integration is the second platform-switched module.
+    expect(MODULES.filter((m) => m.scope === "PLATFORM").map((m) => m.key)).toEqual([
+      "ai",
+      "email_tracking",
+    ]);
     // DP-288 adds usage reading and the three management permissions.
     expect(PERMISSIONS.filter((p) => p.module === "ai").map((p) => p.key)).toEqual([
       "ai:read",

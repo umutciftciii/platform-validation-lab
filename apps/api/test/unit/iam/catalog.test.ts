@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -194,14 +194,19 @@ describe("catalogue consistency", () => {
 
 describe("database guard matches the catalogue (F1-001B)", () => {
   it("lists the customer-data resources of the catalogue in iam_customer_data_resources()", () => {
-    const sql = readFileSync(
-      path.resolve(
-        path.dirname(fileURLToPath(import.meta.url)),
-        "../../../prisma/migrations/20261110210000_f1_001b_rbac_guards/migration.sql",
-      ),
-      "utf8",
+    // The latest definition (F1-001B created it; CRM-6 added the e-mail resources).
+    const dir = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../prisma/migrations",
     );
-    const m = /iam_customer_data_resources\(\)[\s\S]*?ARRAY\[([^\]]*)\]/.exec(sql);
+    const sql =
+      readdirSync(dir)
+        .filter((d) => /^\d{14}_/.test(d))
+        .sort()
+        .map((d) => readFileSync(path.join(dir, d, "migration.sql"), "utf8"))
+        .filter((text) => /FUNCTION iam_customer_data_resources\(\)/.test(text))
+        .pop() ?? "";
+    const m = /FUNCTION iam_customer_data_resources\(\)[\s\S]*?ARRAY\[([^\]]*)\]/.exec(sql);
     const inSql = (m?.[1] ?? "")
       .split(",")
       .map((x) => x.trim().replace(/'/g, ""))

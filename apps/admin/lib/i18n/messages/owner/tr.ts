@@ -75,6 +75,11 @@ export const owner: Messages["owner"] = {
       description:
         "Yapay zekâ sağlayıcıları, modeller, bütçeler ve kullanım (isteğe bağlı; sistem sahibi tarafından tüm platform için açılıp kapatılır)",
     },
+    email_tracking: {
+      name: "E-posta entegrasyonu",
+      description:
+        "CRM'e senkronize edilen Gmail ve Microsoft 365 posta kutuları (isteğe bağlı; sistem sahibi tarafından tüm platform için açılıp kapatılır)",
+    },
   },
   // Ek doğrulama istemi.
   stepUp: {

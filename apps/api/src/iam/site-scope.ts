@@ -99,6 +99,14 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   CrmPerson: { nullable: false },
   CrmPersonLead: { nullable: false },
   CrmActivity: { nullable: false },
+  // CRM-6 (ADR-032 D15): a site's connected mailboxes, consents, synchronised e-mails, where they
+  // were found and their links (customer data, row-level security; written by SECURITY DEFINER
+  // functions except links).
+  CrmMailbox: { nullable: false },
+  CrmMailboxOAuthState: { nullable: false },
+  CrmEmailMessage: { nullable: false },
+  CrmEmailMailboxMessage: { nullable: false },
+  CrmEmailLink: { nullable: false },
 };
 
 export interface RelationDef {
@@ -172,6 +180,10 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmActivities: { model: "CrmActivity", list: true },
     crmActivitiesFromOwner: { model: "CrmActivity", list: true },
     crmActivitiesToOwner: { model: "CrmActivity", list: true },
+    crmMailboxesOwned: { model: "CrmMailbox", list: true },
+    crmMailboxesDisconnected: { model: "CrmMailbox", list: true },
+    crmMailboxOAuthStates: { model: "CrmMailboxOAuthState", list: true },
+    crmEmailLinks: { model: "CrmEmailLink", list: true },
   },
   SystemOwner: {
     user: { model: "User", list: false },
@@ -221,6 +233,10 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmPeople: { model: "CrmPerson", list: true },
     crmPersonLeads: { model: "CrmPersonLead", list: true },
     crmActivities: { model: "CrmActivity", list: true },
+    crmMailboxes: { model: "CrmMailbox", list: true },
+    crmEmailMessages: { model: "CrmEmailMessage", list: true },
+    crmEmailMailboxMessages: { model: "CrmEmailMailboxMessage", list: true },
+    crmEmailLinks: { model: "CrmEmailLink", list: true },
   },
   Membership: {
     user: { model: "User", list: false },
@@ -593,6 +609,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     activities: { model: "CrmActivity", list: true },
     activitiesFrom: { model: "CrmActivity", list: true },
     activitiesTo: { model: "CrmActivity", list: true },
+    emailLinks: { model: "CrmEmailLink", list: true },
   },
   CrmPerson: {
     site: { model: "Site", list: false },
@@ -604,6 +621,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     activities: { model: "CrmActivity", list: true },
     activitiesFrom: { model: "CrmActivity", list: true },
     activitiesTo: { model: "CrmActivity", list: true },
+    emailLinks: { model: "CrmEmailLink", list: true },
   },
   CrmPersonLead: {
     site: { model: "Site", list: false },
@@ -623,12 +641,43 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     toPerson: { model: "CrmPerson", list: false },
     fromOwner: { model: "User", list: false },
     toOwner: { model: "User", list: false },
+    emailDuplicates: { model: "CrmEmailMessage", list: true },
+  },
+  // CRM-6 (ADR-032 D15).
+  CrmMailbox: {
+    site: { model: "Site", list: false },
+    owner: { model: "User", list: false },
+    disconnectedBy: { model: "User", list: false },
+    messages: { model: "CrmEmailMailboxMessage", list: true },
+  },
+  CrmMailboxOAuthState: {
+    user: { model: "User", list: false },
+  },
+  CrmEmailMessage: {
+    site: { model: "Site", list: false },
+    duplicateOf: { model: "CrmActivity", list: false },
+    mailboxes: { model: "CrmEmailMailboxMessage", list: true },
+    links: { model: "CrmEmailLink", list: true },
+  },
+  CrmEmailMailboxMessage: {
+    site: { model: "Site", list: false },
+    mailbox: { model: "CrmMailbox", list: false },
+    message: { model: "CrmEmailMessage", list: false },
+  },
+  CrmEmailLink: {
+    site: { model: "Site", list: false },
+    message: { model: "CrmEmailMessage", list: false },
+    person: { model: "CrmPerson", list: false },
+    company: { model: "CrmCompany", list: false },
+    actor: { model: "User", list: false },
   },
 };
 
 /** Json columns: their content is data, never relation arguments. */
 const JSON_FIELDS: Readonly<Record<string, readonly string[]>> = {
   AuditEvent: ["metadata"],
+  // CRM-6: attachment names, types and sizes.
+  CrmEmailMessage: ["attachments"],
   ProductImage: ["variants"],
   ProductPublication: ["snapshot"],
   CmsPage: ["content"],

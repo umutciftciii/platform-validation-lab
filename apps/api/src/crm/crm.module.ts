@@ -1,5 +1,12 @@
 import { Module } from "@nestjs/common";
 import { IamModule } from "../iam/iam.module.js";
+import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
+import { loadEmailConfig, type EmailConfig } from "./email/config.js";
+import { AdminCrmEmailController } from "./email/email.controller.js";
+import { EmailGateGuard } from "./email/email-gate.guard.js";
+import { CrmEmailService } from "./email/email.service.js";
+import { EmailSyncService } from "./email/email-sync.service.js";
+import { createMailAdapters, EMAIL_CONFIG, MAIL_ADAPTERS } from "./email/providers/registry.js";
 import { AdminCrmController } from "./crm.controller.js";
 import { Crm360Service } from "./crm-360.service.js";
 import { CrmCompaniesService } from "./crm-companies.service.js";
@@ -13,15 +20,31 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
 // the CRM history; CRM-3 (Crm360Service) reads the 360° views; CRM-4 (CrmTimelineService) the
 // unified contact history of companies and people, and contacts and e-mails logged by hand;
 // CRM-5 (CrmManualService) people entered by hand, duplicate suggestions and their web requests.
+// CRM-6 (ADR-032 D15): the optional e-mail integration (module "email_tracking", OFF by default,
+// switched by the system owner): mailbox connections, the synchronisation worker, e-mail links.
+// EMAIL_CONFIG is validated at start-up: with DP_EMAIL_TRANSPORT=off (default) nothing is needed.
 @Module({
   imports: [IamModule],
-  controllers: [AdminCrmController],
+  controllers: [AdminCrmController, AdminCrmEmailController],
   providers: [
     CrmCompaniesService,
     CrmPeopleService,
     Crm360Service,
     CrmTimelineService,
     CrmManualService,
+    {
+      provide: EMAIL_CONFIG,
+      inject: [API_CONFIG],
+      useFactory: (api: ApiConfig) => loadEmailConfig(process.env, api.adminBaseUrl),
+    },
+    {
+      provide: MAIL_ADAPTERS,
+      inject: [EMAIL_CONFIG],
+      useFactory: (config: EmailConfig) => createMailAdapters(config),
+    },
+    CrmEmailService,
+    EmailSyncService,
+    EmailGateGuard,
   ],
 })
 export class CrmModule {}

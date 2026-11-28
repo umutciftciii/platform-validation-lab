@@ -43,6 +43,11 @@ const TR = leaves(tr as unknown as Tree);
 
 /** Texts that are the same in both languages on purpose (names, brands, technical terms). */
 const SAME_IN_TR = new Set([
+  // CRM-6: provider names (brands) and "Site" (the same word in Turkish).
+  "crmEmail.providers.GMAIL",
+  "crmEmail.providers.MICROSOFT",
+  "crmEmail.connect.site",
+  "crmEmail.mailboxes.site",
   // DP-293: the same word in Turkish ("Limit", "Model", "Site", "Platform"), a range and "UTC".
   "ai.budgets.limit",
   "ai.budgets.limitField",
