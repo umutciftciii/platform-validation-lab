@@ -230,6 +230,7 @@ export const crm: Messages["crm"] = {
     overview: "Genel bakış",
     companies: "Firmalar",
     people: "Kişiler",
+    calendar: "Takvim",
   },
   overview: {
     title: "CRM genel bakış",
@@ -478,6 +479,8 @@ export const crm: Messages["crm"] = {
       saving: "Kaydediliyor…",
       saved: "İletişim geçmişine kaydedildi.",
       needSubjectOrSummary: "Bir konu veya özet yazın.",
+      notFuture:
+        "İletişim geçmişi gerçekleşmiş görüşmeleri kaydeder: zaman gelecekte olamaz. İleri tarihli bir toplantı için Toplantı planla'yı kullanın.",
       needEmail: "Konu, gönderen ve alıcıyı doldurun.",
       needNote: "Notu yazın.",
       failed: "Kayıt kaydedilemedi.",
@@ -580,10 +583,10 @@ export const crm: Messages["crm"] = {
       },
     },
     quick: {
-      label: "Hızlı ekle",
+      label: "Geçmiş aktivite kaydet",
       NOTE: "Not",
       CALL: "Arama",
-      MEETING: "Toplantı",
+      MEETING: "Geçmiş toplantı",
       EMAIL: "E-posta",
       close: "Kapat",
       addPerson: "Yeni kişi ekle",

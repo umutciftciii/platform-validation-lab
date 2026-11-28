@@ -48,6 +48,8 @@ const SAME_IN_TR = new Set([
   "crmEmail.providers.MICROSOFT",
   "crmEmail.connect.site",
   "crmEmail.mailboxes.site",
+  // CRM R1: "Site" (the same word in Turkish).
+  "crmMeetings.fields.siteId",
   // DP-293: the same word in Turkish ("Limit", "Model", "Site", "Platform"), a range and "UTC".
   "ai.budgets.limit",
   "ai.budgets.limitField",

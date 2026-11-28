@@ -1,7 +1,7 @@
 "use client";
 /**
- * CRM-3 (ADR-032 D11): the sections of the CRM — overview, companies, people — as one bar on top
- * of every CRM page. Links, so each section has its own address.
+ * CRM-3 (ADR-032 D11): the sections of the CRM — overview, companies, people, calendar (CRM R1) —
+ * as one bar on top of every CRM page. Links, so each section has its own address.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -11,12 +11,14 @@ import { cx } from "../ui";
 
 const SECTIONS: readonly {
   href: string;
-  key: "overview" | "companies" | "people";
+  key: "overview" | "companies" | "people" | "calendar";
   icon: IconKey;
 }[] = [
   { href: "/crm", key: "overview", icon: "overview" },
   { href: "/crm/companies", key: "companies", icon: "building" },
   { href: "/crm/people", key: "people", icon: "staff" },
+  // CRM R1 (DP-351, ADR-032 D16): meetings planned ahead.
+  { href: "/crm/calendar", key: "calendar", icon: "calendar" },
 ];
 
 /**

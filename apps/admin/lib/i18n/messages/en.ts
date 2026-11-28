@@ -29,6 +29,7 @@ import { seo } from "./seo/en";
 import { leads } from "./leads/en";
 import { crm } from "./crm/en";
 import { crmEmail } from "./crm-email/en";
+import { crmMeetings } from "./crm-meetings/en";
 import { staff } from "./staff/en";
 import { owner } from "./owner/en";
 import { dashboard } from "./dashboard/en";
@@ -409,6 +410,8 @@ export const en = {
   crm,
   /** CRM-6 (ADR-032 D15): the optional e-mail integration (./crm-email/). */
   crmEmail,
+  /** CRM R1 (DP-351, ADR-032 D16): meeting planning and the CRM calendar (./crm-meetings/). */
+  crmMeetings,
   staff,
   owner,
   dashboard,
