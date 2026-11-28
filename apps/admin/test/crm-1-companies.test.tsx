@@ -1412,8 +1412,11 @@ describe("CRM-5 people entered by hand, quick add and the dashboard", () => {
       "Met at the fair.",
       "Sanne Visser",
       "Entered by staff.",
-      "Quick add",
-      "Meeting",
+      // CRM R1: logging a past contact and planning a meeting are two separate actions.
+      "Log past activity",
+      "Past meeting",
+      "Plan meeting",
+      `href="/crm/calendar/new?personId=${PERSON}"`,
       "Edit",
       "Link to a company",
       "No web request is linked to this person yet.",
@@ -1428,7 +1431,13 @@ describe("CRM-5 people entered by hand, quick add and the dashboard", () => {
       PROFILE({ person: MANUAL, company: null, leads: [], canManage: false }),
     );
     const ro = await render(page.person(), "en");
-    for (const text of ["Quick add", ">Edit<", "Link to a company", "Link a web request"]) {
+    for (const text of [
+      "Log past activity",
+      "Plan meeting",
+      ">Edit<",
+      "Link to a company",
+      "Link a web request",
+    ]) {
       expect(ro, text).not.toContain(text);
     }
   });
@@ -1441,7 +1450,8 @@ describe("CRM-5 people entered by hand, quick add and the dashboard", () => {
     });
     reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/people`, { ...PEOPLE, canManage: true });
     const html = await render(page.detail({ tab: "people" }), "en");
-    expect(html).toContain("Quick add");
+    expect(html).toContain("Log past activity");
+    expect(html).toContain(`href="/crm/calendar/new?companyId=${ACME}"`);
     expect(html).toContain(`href="/crm/people/new?company=${ACME}"`);
     reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}`, {
       company: company(),
@@ -1450,7 +1460,8 @@ describe("CRM-5 people entered by hand, quick add and the dashboard", () => {
     });
     reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/people`, { ...PEOPLE, canManage: false });
     const ro = await render(page.detail({ tab: "people" }), "en");
-    expect(ro).not.toContain("Quick add");
+    expect(ro).not.toContain("Log past activity");
+    expect(ro).not.toContain("/crm/calendar/new");
     expect(ro).not.toContain("/crm/people/new");
   });
 
@@ -1500,6 +1511,7 @@ describe("CRM-1 static rules", () => {
       "components/crm",
       "lib/crm-view.ts",
       "lib/crm-client.ts",
+      "lib/crm-meetings-client.ts",
     ]);
     // CRM-2 adds the people, history, note and lead panels (4 components); CRM-3 the layout,
     // the people list and profile, the section bar, tabs, lead records and contact history (7);
@@ -1508,7 +1520,9 @@ describe("CRM-1 static rules", () => {
     // quick add (+6).
     // CRM-6: the e-mail integration, callback and message pages, and the mailboxes, e-mail parts,
     // links and callback components (+7).
-    expect(files.length).toBe(32);
+    // CRM R1: the calendar, new, meeting and edit pages, the calendar view, meeting form and
+    // actions, profile meetings and the meetings client (+9).
+    expect(files.length).toBe(41);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });

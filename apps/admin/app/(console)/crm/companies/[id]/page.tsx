@@ -9,6 +9,8 @@ import {
   CrmCompanyPeopleResponseSchema,
   CrmTimelineResponseSchema,
   CrmEmailThreadsResponseSchema,
+  ADMIN_CRM_MEETINGS_API,
+  CrmMeetingListResponseSchema,
   LEAD_STATUSES,
   type CrmCompany,
 } from "@dream/contracts";
@@ -19,6 +21,7 @@ import { CompanyNoteForm } from "../../../../../components/crm/company-note-form
 import { CompanyPeople } from "../../../../../components/crm/company-people";
 import { EmailThreads } from "../../../../../components/crm/email-parts";
 import { QuickActivity } from "../../../../../components/crm/quick-activity";
+import { PlanMeetingLink, ProfileMeetings } from "../../../../../components/crm/profile-meetings";
 import { Icon } from "../../../../../components/icons";
 import { LeadRecords } from "../../../../../components/crm/lead-records";
 import {
@@ -93,7 +96,17 @@ function Row({
 }
 
 // CRM-6: "emails" only while the e-mail integration is on for the user.
-const TABS = ["overview", "people", "leads", "notes", "contacts", "activity", "emails"] as const;
+// CRM R1: "meetings" — planned meetings ahead and the earlier ones.
+const TABS = [
+  "overview",
+  "people",
+  "leads",
+  "notes",
+  "contacts",
+  "meetings",
+  "activity",
+  "emails",
+] as const;
 type Tab = (typeof TABS)[number];
 
 /** A section that could not be loaded (403/404 show nothing: the page itself says why). */
@@ -149,26 +162,33 @@ export default async function CompanyPage({
   }).toString();
   const base = `${ADMIN_CRM_COMPANIES_API}/${encodeURIComponent(id)}`;
   const empty = Promise.resolve(null);
-  const [res, peopleRes, leadsRes, contactsRes, historyRes, emailsRes] = await Promise.all([
-    serverRead(base, CrmCompanyDetailResponseSchema),
-    tab === "people" ? serverRead(`${base}/people`, CrmCompanyPeopleResponseSchema) : empty,
-    tab === "leads" ? serverRead(`${base}/leads`, CrmCompanyLeadsResponseSchema) : empty,
-    tab === "contacts"
-      ? serverRead(
-          `${base}/timeline${timelineQuery ? `?${timelineQuery}` : ""}`,
-          CrmTimelineResponseSchema,
-        )
-      : empty,
-    tab === "notes"
-      ? serverRead(`${base}/activities?kind=NOTE`, CrmActivityListResponseSchema)
-      : tab === "activity"
+  const meetingsQuery = (mode: "upcoming" | "past") =>
+    `${ADMIN_CRM_MEETINGS_API}?${new URLSearchParams({ [mode]: "1", companyId: id }).toString()}`;
+  const [res, peopleRes, leadsRes, contactsRes, historyRes, emailsRes, upcomingRes, pastRes] =
+    await Promise.all([
+      serverRead(base, CrmCompanyDetailResponseSchema),
+      tab === "people" ? serverRead(`${base}/people`, CrmCompanyPeopleResponseSchema) : empty,
+      tab === "leads" ? serverRead(`${base}/leads`, CrmCompanyLeadsResponseSchema) : empty,
+      tab === "contacts"
         ? serverRead(
-            `${base}/activities${historyCursor ? `?cursor=${encodeURIComponent(historyCursor)}` : ""}`,
-            CrmActivityListResponseSchema,
+            `${base}/timeline${timelineQuery ? `?${timelineQuery}` : ""}`,
+            CrmTimelineResponseSchema,
           )
         : empty,
-    tab === "emails" ? serverRead(`${base}/emails`, CrmEmailThreadsResponseSchema) : empty,
-  ]);
+      tab === "notes"
+        ? serverRead(`${base}/activities?kind=NOTE`, CrmActivityListResponseSchema)
+        : tab === "activity"
+          ? serverRead(
+              `${base}/activities${historyCursor ? `?cursor=${encodeURIComponent(historyCursor)}` : ""}`,
+              CrmActivityListResponseSchema,
+            )
+          : empty,
+      tab === "emails" ? serverRead(`${base}/emails`, CrmEmailThreadsResponseSchema) : empty,
+      tab === "meetings"
+        ? serverRead(meetingsQuery("upcoming"), CrmMeetingListResponseSchema)
+        : empty,
+      tab === "meetings" ? serverRead(meetingsQuery("past"), CrmMeetingListResponseSchema) : empty,
+    ]);
   const back = { href: "/crm/companies", label: t("crm.detail.back") };
   if (!res.ok) {
     return (
@@ -216,6 +236,11 @@ export default async function CompanyPage({
             </span>
           </span>
         }
+        actions={
+          canManage ? (
+            <PlanMeetingLink key="plan" href={`/crm/calendar/new?companyId=${company.id}`} t={t} />
+          ) : undefined
+        }
       />
       {canManage ? (
         <QuickActivity key="quick" target={{ kind: "company", id: company.id }} />
@@ -226,7 +251,12 @@ export default async function CompanyPage({
         href={href}
         tabs={tabs.map((key) => ({
           key,
-          label: key === "emails" ? t("crmEmail.profile.tab") : t(`crm.detail.tabs.${key}`),
+          label:
+            key === "emails"
+              ? t("crmEmail.profile.tab")
+              : key === "meetings"
+                ? t("crmMeetings.profile.tab")
+                : t(`crm.detail.tabs.${key}`),
         }))}
       />
       {tab === "overview" ? (
@@ -489,6 +519,19 @@ export default async function CompanyPage({
             />
           ) : null}
         </Panel>
+      ) : null}
+      {tab === "meetings" ? (
+        <ProfileMeetings
+          key="meetings"
+          upcoming={upcomingRes?.ok ? upcomingRes.data.meetings : []}
+          earlier={pastRes?.ok ? pastRes.data.meetings : []}
+          failed={!upcomingRes?.ok || !pastRes?.ok}
+          planHref={canManage ? `/crm/calendar/new?companyId=${company.id}` : null}
+          calendarHref="/crm/calendar"
+          locale={locale}
+          t={t}
+          now={new Date().getTime()}
+        />
       ) : null}
       {tab === "emails" ? (
         <Panel key="emails" id="emails" title={t("crmEmail.profile.tab")}>

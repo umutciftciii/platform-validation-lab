@@ -11,6 +11,8 @@ import { AdminCrmController } from "./crm.controller.js";
 import { Crm360Service } from "./crm-360.service.js";
 import { CrmCompaniesService } from "./crm-companies.service.js";
 import { CrmManualService } from "./crm-manual.service.js";
+import { AdminCrmMeetingsController } from "./crm-meetings.controller.js";
+import { CrmMeetingsService } from "./crm-meetings.service.js";
 import { CrmPeopleService } from "./crm-people.service.js";
 import { CrmTimelineService } from "./crm-timeline.service.js";
 
@@ -22,16 +24,18 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
 // CRM-5 (CrmManualService) people entered by hand, duplicate suggestions and their web requests.
 // CRM-6 (ADR-032 D15): the optional e-mail integration (module "email_tracking", OFF by default,
 // switched by the system owner): mailbox connections, the synchronisation worker, e-mail links.
+// CRM R1 (DP-351, ADR-032 D16): CrmMeetingsService plans meetings and reads the CRM calendar.
 // EMAIL_CONFIG is validated at start-up: with DP_EMAIL_TRANSPORT=off (default) nothing is needed.
 @Module({
   imports: [IamModule],
-  controllers: [AdminCrmController, AdminCrmEmailController],
+  controllers: [AdminCrmController, AdminCrmMeetingsController, AdminCrmEmailController],
   providers: [
     CrmCompaniesService,
     CrmPeopleService,
     Crm360Service,
     CrmTimelineService,
     CrmManualService,
+    CrmMeetingsService,
     {
       provide: EMAIL_CONFIG,
       inject: [API_CONFIG],

@@ -98,6 +98,10 @@ export function crmErrorMessage(
     const rule = detail.rule as CrmRule;
     return { message: t(`crm.errors.${rule}`), field, rule };
   }
+  // CRM R1: a contact logged with a time in the future (the history records past contacts only).
+  if (code === "VALIDATION_FAILED" && path === "occurredAt") {
+    return { message: t("crm.timeline.form.notFuture"), field: null, rule: null };
+  }
   if (code === "VALIDATION_FAILED" && field) {
     return {
       message: t("crm.errors.invalidField", { field: fieldLabel(field, t) }),

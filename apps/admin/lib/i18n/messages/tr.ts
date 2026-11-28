@@ -27,6 +27,7 @@ import { seo } from "./seo/tr";
 import { leads } from "./leads/tr";
 import { crm } from "./crm/tr";
 import { crmEmail } from "./crm-email/tr";
+import { crmMeetings } from "./crm-meetings/tr";
 import { staff } from "./staff/tr";
 import { owner } from "./owner/tr";
 import { dashboard } from "./dashboard/tr";
@@ -416,6 +417,8 @@ export const tr: Messages = {
   crm,
   /** CRM-6 (ADR-032 D15): the optional e-mail integration (./crm-email/). */
   crmEmail,
+  /** CRM R1 (DP-351, ADR-032 D16): meeting planning and the CRM calendar (./crm-meetings/). */
+  crmMeetings,
   staff,
   owner,
   dashboard,

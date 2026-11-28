@@ -230,6 +230,7 @@ export const crm = {
     overview: "Overview",
     companies: "Companies",
     people: "People",
+    calendar: "Calendar",
   },
   /** CRM-3: the CRM's start page (real counts only). */
   overview: {
@@ -483,6 +484,8 @@ export const crm = {
       saving: "Saving…",
       saved: "Saved to the contact history.",
       needSubjectOrSummary: "Write a subject or a summary.",
+      notFuture:
+        "The contact history records contacts that already took place: the time cannot be in the future. To plan a meeting ahead, use Plan meeting.",
       needEmail: "Fill in subject, from and to.",
       needNote: "Write the note.",
       failed: "The entry could not be saved.",
@@ -585,10 +588,10 @@ export const crm = {
       },
     },
     quick: {
-      label: "Quick add",
+      label: "Log past activity",
       NOTE: "Note",
       CALL: "Call",
-      MEETING: "Meeting",
+      MEETING: "Past meeting",
       EMAIL: "E-mail",
       close: "Close",
       addPerson: "Add a new person",
