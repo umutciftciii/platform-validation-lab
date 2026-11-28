@@ -16,6 +16,8 @@ import { CompanyForm } from "../../../../../components/crm/company-form";
 import { CompanyHistory } from "../../../../../components/crm/company-history";
 import { CompanyNoteForm } from "../../../../../components/crm/company-note-form";
 import { CompanyPeople } from "../../../../../components/crm/company-people";
+import { QuickActivity } from "../../../../../components/crm/quick-activity";
+import { Icon } from "../../../../../components/icons";
 import { LeadRecords } from "../../../../../components/crm/lead-records";
 import {
   readTimelineCursor,
@@ -209,6 +211,9 @@ export default async function CompanyPage({
           </span>
         }
       />
+      {canManage ? (
+        <QuickActivity key="quick" target={{ kind: "company", id: company.id }} />
+      ) : null}
       <ViewTabs
         label={t("crm.detail.tabsLabel")}
         active={tab}
@@ -352,6 +357,17 @@ export default async function CompanyPage({
             />
           ) : peopleRes ? (
             <LoadFailed key="failed" status={peopleRes.status} text={t("crm.people.loadError")} />
+          ) : null}
+          {peopleRes?.ok && peopleRes.data.canManage ? (
+            <p key="new-person" className="mt-4 border-t border-line pt-4 text-sm">
+              <Link
+                href={`/crm/people/new?company=${company.id}`}
+                className="inline-flex items-center gap-1.5 font-medium text-petrol-strong underline-offset-2 hover:underline"
+              >
+                <Icon name="plus" size={15} />
+                {t("crm.manual.quick.addPerson")}
+              </Link>
+            </p>
           ) : null}
         </Panel>
       ) : null}

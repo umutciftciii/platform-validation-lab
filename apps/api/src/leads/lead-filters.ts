@@ -5,6 +5,8 @@
  * and the rows are read again through row-level security (access.leadData).
  */
 import {
+  LEAD_OPEN_STATUSES,
+  LEAD_STATUS_OPEN,
   LeadAssigneeFilterSchema,
   LeadDayFilterSchema,
   LeadSourceSchema,
@@ -82,11 +84,17 @@ export async function resolveLeadFilter(
     siteIds = [wanted];
   }
   const q = query.q?.trim().slice(0, 100) || undefined;
-  let status: LeadStatus | undefined;
-  if (query.status !== undefined) {
+  let status: LeadStatus | { in: LeadStatus[] } | undefined;
+  let statusAudit: string | undefined;
+  if (query.status === LEAD_STATUS_OPEN) {
+    // CRM-5 (DP-337): the open leads (the CRM dashboard links here).
+    status = { in: [...LEAD_OPEN_STATUSES] };
+    statusAudit = LEAD_STATUS_OPEN;
+  } else if (query.status !== undefined) {
     const parsed = LeadStatusSchema.safeParse(query.status);
     if (!parsed.success) throw invalid("status");
     status = parsed.data;
+    statusAudit = parsed.data;
   }
   let source: LeadSource | undefined;
   if (query.source !== undefined) {
@@ -133,7 +141,7 @@ export async function resolveLeadFilter(
     where,
     audit: {
       searched: Boolean(q),
-      ...(status ? { status } : {}),
+      ...(statusAudit ? { status: statusAudit } : {}),
       ...(source ? { source } : {}),
       ...(assigneeFilter ? { assignee: assigneeFilter } : {}),
       ...(from ? { from } : {}),

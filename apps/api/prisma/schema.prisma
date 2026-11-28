@@ -173,6 +173,7 @@ model User {
   crmCompaniesCreated         CrmCompany[]                  @relation("CrmCompanyCreatedBy")
   crmCompaniesUpdated         CrmCompany[]                  @relation("CrmCompanyUpdatedBy")
   crmPeopleCreated            CrmPerson[]                   @relation("CrmPersonCreatedBy")
+  crmPeopleOwned              CrmPerson[]                   @relation("CrmPersonOwner")
   crmPeopleUpdated            CrmPerson[]                   @relation("CrmPersonUpdatedBy")
   crmPersonLeadsLinked        CrmPersonLead[]
   crmActivities               CrmActivity[]                 @relation("CrmActivityActor")
@@ -2672,15 +2673,26 @@ model CrmCompany {
   @@index([updatedById])
 }
 
-/// CRM-2 (ADR-032 D6): a real person of one site. Holds no personal data itself: the name and
-/// e-mail come from the person's leads (one Lead per site and e-mail), so lead retention still
-/// clears them. A person works for at most one company of the same site at a time. Written only
+/// CRM-2 (ADR-032 D6): a real person of one site. The name and e-mail come from the person's
+/// leads (one Lead per site and e-mail), so lead retention still clears them; CRM-5 (D13) adds
+/// optional contact details staff enter themselves (a person may have no lead at all). A person works for at most one company of the same site at a time. Written only
 /// by staff with crm:manage on the site (database guard); never deleted.
 model CrmPerson {
   id          String   @id @default(uuid(7)) @db.Uuid
   siteId      String   @db.Uuid
   /// The current company (same site, composite foreign key); null when not linked.
   companyId   String?  @db.Uuid
+  /// CRM-5 (ADR-032 D13): the person's own contact details, entered by staff (all optional). They
+  /// are shown in front of what the person's leads say; the leads keep their own.
+  firstName   String?  @db.VarChar(100)
+  lastName    String?  @db.VarChar(100)
+  /// Lower case.
+  email       String?  @db.VarChar(254)
+  phone       String?  @db.VarChar(40)
+  title       String?  @db.VarChar(120)
+  description String?  @db.VarChar(2000)
+  /// CRM-5: the person's account owner, a staff user with crm:manage on the site (database guard).
+  ownerUserId String?  @db.Uuid
   /// Optimistic concurrency: +1 on every change (database).
   version     Int      @default(0)
   createdById String   @db.Uuid
@@ -2692,6 +2704,7 @@ model CrmPerson {
   company        CrmCompany?     @relation(fields: [companyId, siteId], references: [id, siteId], onDelete: Restrict)
   createdBy      User            @relation("CrmPersonCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   updatedBy      User            @relation("CrmPersonUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  owner          User?           @relation("CrmPersonOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
   leads          CrmPersonLead[]
   activities     CrmActivity[]   @relation("CrmActivityPerson")
   activitiesFrom CrmActivity[]   @relation("CrmActivityFromPerson")
@@ -2702,6 +2715,9 @@ model CrmPerson {
   @@index([companyId, siteId])
   @@index([createdById])
   @@index([updatedById])
+  @@index([siteId, email])
+  @@index([siteId, phone])
+  @@index([ownerUserId])
 }
 
 /// CRM-2 (ADR-032 D6): which person a lead belongs to (at most one). The lead rows themselves never
@@ -2794,6 +2810,10 @@ enum CrmActivityKind {
   LEAD_PERSON_CHANGED
   /// CRM-4: a phone call, meeting, e-mail or other contact logged by staff.
   CONTACT
+  /// CRM-5: a person entered by hand (with a name of their own).
+  PERSON_CREATED
+  /// CRM-5: a person's own account owner changed.
+  PERSON_OWNER_CHANGED
 }
 
 /// CRM-4: a logged e-mail was received from (INBOUND) or sent to (OUTBOUND) the customer.

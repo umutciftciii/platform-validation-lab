@@ -5,6 +5,7 @@
  */
 import {
   LEAD_SOURCES,
+  LEAD_STATUS_OPEN,
   LEAD_STATUSES,
   legalTextVersionLocale,
   type LeadContactChannel,
@@ -139,8 +140,10 @@ export function readLeadFilters(
     site: UUID.test(site) ? site.toLowerCase() : "",
     q: one(params["q"]).trim().slice(0, 100),
     cursor: CURSOR.test(cursor) ? cursor : "",
-    status: STATUS_SET.has(status) ? status : "",
-    assignee: assignee === "me" || assignee === "none" ? assignee : "",
+    // CRM-5: "OPEN" (new, contacted or qualified) comes from the CRM dashboard.
+    status: STATUS_SET.has(status) || status === LEAD_STATUS_OPEN ? status : "",
+    // CRM-5: a staff user's id comes from the dashboard's "customers per staff member".
+    assignee: assignee === "me" || assignee === "none" || UUID.test(assignee) ? assignee : "",
     source: SOURCE_SET.has(source) ? source : "",
     from,
     to,

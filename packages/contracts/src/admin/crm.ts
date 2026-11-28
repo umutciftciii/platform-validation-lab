@@ -292,11 +292,23 @@ export type CrmPersonLead = z.infer<typeof CrmPersonLeadSchema>;
 export const CrmPersonSchema = z.strictObject({
   id: UuidSchema,
   siteId: UuidSchema,
-  /** The name of the person's most recent live lead (null when every lead is anonymised). */
+  /**
+   * CRM-5: the person's own name when staff entered one, otherwise the name of the most recent
+   * live lead (null when there is neither).
+   */
   displayName: z.string().nullable(),
   company: CrmCompanyRefSchema.nullable(),
-  /** Most recent first. */
+  /** Most recent first (CRM-5: may be empty for a person entered by hand). */
   leads: z.array(CrmPersonLeadSchema),
+  /** CRM-5 (ADR-032 D13): the person's own contact details (null: not entered). */
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
+  email: z.string().nullable(),
+  phone: z.string().nullable(),
+  title: z.string().nullable(),
+  description: z.string().nullable(),
+  /** The person's own account owner (a staff user's id), or null. */
+  ownerUserId: UuidSchema.nullable(),
   version: z.number().int().min(0),
   updatedAt: IsoDate,
 });
@@ -309,8 +321,16 @@ export const CrmCompanyPeopleResponseSchema = z.strictObject({
 });
 export type CrmCompanyPeopleResponse = z.infer<typeof CrmCompanyPeopleResponseSchema>;
 
-/** Why a lead is suggested for a company: the typed company name or the e-mail domain matches. */
-export const CRM_SUGGESTION_REASONS = ["company_name", "email_domain"] as const;
+/**
+ * Why a lead is suggested: for a company the typed company name or the e-mail domain matches;
+ * CRM-5, for a person the e-mail address or the name matches the person's own details.
+ */
+export const CRM_SUGGESTION_REASONS = [
+  "company_name",
+  "email_domain",
+  "same_email",
+  "same_name",
+] as const;
 
 /** A live lead of the same site that may be linked (to a company, or as the same person). */
 export const CrmLeadCandidateSchema = z.strictObject({
@@ -375,6 +395,9 @@ export const CRM_ACTIVITY_KINDS = [
   "COMPANY_OWNER_CHANGED",
   "PERSON_COMPANY_CHANGED",
   "LEAD_PERSON_CHANGED",
+  /** CRM-5: a person entered by hand; the person's own account owner changed. */
+  "PERSON_CREATED",
+  "PERSON_OWNER_CHANGED",
 ] as const;
 export type CrmActivityKind = (typeof CRM_ACTIVITY_KINDS)[number];
 
@@ -442,6 +465,8 @@ export const CrmPersonSummarySchema = CrmPersonSchema.extend({
   siteKey: SiteKey,
   /** The account owner of the person's company (null: no company or no owner). */
   companyOwner: CrmCompanyOwnerSchema.nullable(),
+  /** CRM-5: the person's own account owner, or null. */
+  owner: CrmCompanyOwnerSchema.nullable(),
 });
 export type CrmPersonSummary = z.infer<typeof CrmPersonSummarySchema>;
 
@@ -450,6 +475,8 @@ export const CrmPeopleListResponseSchema = z.strictObject({
   nextCursor: z.string().nullable(),
   /** Sites the caller reads people of (crm:read and lead:read). */
   sites: z.array(CrmSiteSchema),
+  /** CRM-5: of those, the sites where the caller may add and change people (crm:manage). */
+  manageableSiteIds: z.array(UuidSchema),
 });
 export type CrmPeopleListResponse = z.infer<typeof CrmPeopleListResponseSchema>;
 
@@ -553,9 +580,15 @@ export const CrmPersonProfileResponseSchema = z.strictObject({
   siteKey: SiteKey,
   /** The person's company with its account owner, or null. */
   company: CrmCompanySummarySchema.nullable(),
-  /** The newest e-mail address of a live lead, and the newest phone typed into the contact form. */
+  /**
+   * The person's own e-mail and phone (CRM-5) when entered; otherwise the newest e-mail address of
+   * a live lead and the newest phone typed into the contact form.
+   */
   email: z.string().nullable(),
   phone: z.string().nullable(),
+  /** CRM-5: the person's own account owner, and the staff who may own it (empty unless canManage). */
+  owner: CrmCompanyOwnerSchema.nullable(),
+  owners: z.array(CrmOwnerCandidateSchema),
   leads: z.array(CrmLeadRecordSchema).max(CRM_360_LIMIT),
   contacts: z.array(CrmContactEntrySchema).max(CRM_360_LIMIT),
   notes: z.array(CrmLeadNoteSchema).max(CRM_360_LIMIT),
@@ -567,7 +600,28 @@ export const CrmPersonProfileResponseSchema = z.strictObject({
 });
 export type CrmPersonProfileResponse = z.infer<typeof CrmPersonProfileResponseSchema>;
 
-/** The CRM overview: real counts of the sites the caller reads, and recently changed companies. */
+/** CRM-5: entries of the overview's recent activity. */
+export const CRM_OVERVIEW_ACTIVITY = 10;
+/** CRM-5: staff rows of the overview's distribution (most customers first). */
+export const CRM_OVERVIEW_STAFF_MAX = 50;
+
+/**
+ * CRM-5 (DP-337): customers per staff member — the companies and people they own and the open
+ * leads assigned to them (null without lead:read). Real counts only.
+ */
+export const CrmStaffLoadSchema = z.strictObject({
+  staff: CrmCompanyOwnerSchema,
+  companies: z.number().int().min(0),
+  people: z.number().int().min(0).nullable(),
+  openLeads: z.number().int().min(0).nullable(),
+});
+export type CrmStaffLoad = z.infer<typeof CrmStaffLoadSchema>;
+
+/**
+ * The CRM overview: real counts of the sites the caller reads, and recently changed companies.
+ * CRM-5 (DP-337) makes it the dashboard: new and open leads, the latest activity of the sites
+ * (the CRM-4 timeline entries of every company, person and lead) and customers per staff member.
+ */
 export const CrmOverviewResponseSchema = z.strictObject({
   sites: z.array(CrmSiteSchema),
   counts: z.strictObject({
@@ -577,8 +631,15 @@ export const CrmOverviewResponseSchema = z.strictObject({
     /** Null without lead:read (people are shown through their leads). */
     people: z.number().int().min(0).nullable(),
     peopleWithoutCompany: z.number().int().min(0).nullable(),
+    /** CRM-5: leads with status NEW, and open leads (NEW, CONTACTED, QUALIFIED); null without lead:read. */
+    newLeads: z.number().int().min(0).nullable(),
+    openLeads: z.number().int().min(0).nullable(),
   }),
   recentCompanies: z.array(CrmCompanySummarySchema).max(CRM_OVERVIEW_RECENT),
+  /** CRM-5: newest first; empty without lead:read. */
+  recentActivity: z.array(z.lazy(() => CrmTimelineItemSchema)).max(CRM_OVERVIEW_ACTIVITY),
+  /** CRM-5: staff who own companies or people, or hold open leads (most first). */
+  staffLoad: z.array(CrmStaffLoadSchema).max(CRM_OVERVIEW_STAFF_MAX),
 });
 export type CrmOverviewResponse = z.infer<typeof CrmOverviewResponseSchema>;
 
@@ -631,6 +692,9 @@ export const CRM_TIMELINE_EVENTS = [
   "PERSON_COMPANY",
   "LEAD_PERSON",
   "PERSON_ADDED",
+  /** CRM-5: a person entered by hand; a person's own account owner changed. */
+  "PERSON_CREATED",
+  "PERSON_OWNER",
 ] as const;
 
 const LeadRef = z.strictObject({ id: UuidSchema, label: z.string().nullable() });
@@ -753,3 +817,123 @@ export type CrmTimelineEntry = z.output<typeof CrmTimelineEntryInputSchema>;
 
 export const CrmTimelineEntryResponseSchema = z.strictObject({ id: UuidSchema });
 export type CrmTimelineEntryResponse = z.infer<typeof CrmTimelineEntryResponseSchema>;
+
+// --- CRM-5: people entered by hand, their details and owner (ADR-032 D13) ----------------------
+//
+// A person may now exist without a lead and without a company: staff enter first name, last
+// name, e-mail, phone, job title and a description (all optional except a name). For a person
+// with leads the same fields are the person's own details, shown in front of what the leads say;
+// the lead rows never change. Duplicates are suggested, never merged: saving asks first when
+// another person or lead of the site has the same e-mail, phone or name (409 `possible_duplicate`,
+// `confirmDistinct` saves anyway). A lead joins a person by hand (`/people/:id/leads`).
+
+/** Field limits (the same as the database columns and CHECKs). */
+export const CRM_PERSON_LIMITS = {
+  firstName: 100,
+  lastName: 100,
+  email: 254,
+  phone: 40,
+  title: 120,
+  description: 2000,
+} as const;
+
+/** Possible duplicates per answer (people and leads each). */
+export const CRM_MATCHES_MAX = 10;
+
+const PersonFields = {
+  firstName: optional(z.string().max(CRM_PERSON_LIMITS.firstName).regex(SINGLE_LINE)),
+  lastName: optional(z.string().max(CRM_PERSON_LIMITS.lastName).regex(SINGLE_LINE)),
+  email: optional(CrmEmailSchema),
+  phone: optional(CrmPhoneSchema),
+  title: optional(z.string().max(CRM_PERSON_LIMITS.title).regex(SINGLE_LINE)),
+  description: optional(z.string().max(CRM_PERSON_LIMITS.description).regex(MULTI_LINE)),
+  /** The person's account owner (crm:manage on the person's site), or null for none. */
+  ownerUserId: z
+    .union([UuidSchema, z.literal(""), z.null()])
+    .optional()
+    .transform((v) => (v ? v.toLowerCase() : null)),
+};
+
+/** The fields of a person staff edit (for the audit: names of changed fields only). */
+export const CRM_PERSON_FIELDS = [
+  "firstName",
+  "lastName",
+  "email",
+  "phone",
+  "title",
+  "description",
+  "ownerUserId",
+] as const;
+export type CrmPersonField = (typeof CRM_PERSON_FIELDS)[number];
+
+const needsName = (v: { firstName: string | null; lastName: string | null }) =>
+  v.firstName !== null || v.lastName !== null;
+
+/** A new person, with or without a company of the same site. */
+export const CrmPersonCreateInputSchema = z
+  .strictObject({
+    siteId: UuidSchema,
+    ...PersonFields,
+    companyId: z
+      .union([UuidSchema, z.literal(""), z.null()])
+      .optional()
+      .transform((v) => (v ? v.toLowerCase() : null)),
+    confirmDistinct: z.boolean().optional(),
+  })
+  .refine(needsName, { message: "a first or last name is required", path: ["firstName"] });
+export type CrmPersonCreateInput = z.input<typeof CrmPersonCreateInputSchema>;
+
+/**
+ * Save a person's own details (every field: a save replaces them all). A person without leads
+ * keeps a name (409 `name_required` otherwise). The company has its own route (`/company`).
+ */
+export const CrmPersonUpdateInputSchema = z.strictObject({
+  version: z.number().int().min(0),
+  ...PersonFields,
+  confirmDistinct: z.boolean().optional(),
+});
+export type CrmPersonUpdateInput = z.input<typeof CrmPersonUpdateInputSchema>;
+
+/** Why another record may be the same person. */
+export const CRM_MATCH_REASONS = ["email", "phone", "name"] as const;
+export type CrmMatchReason = (typeof CRM_MATCH_REASONS)[number];
+
+/** A person of the site that may be the same human. */
+export const CrmPersonMatchSchema = z.strictObject({
+  id: UuidSchema,
+  displayName: z.string().nullable(),
+  email: z.string().nullable(),
+  company: CrmCompanyRefSchema.nullable(),
+  reasons: z.array(z.enum(CRM_MATCH_REASONS)).min(1),
+});
+export type CrmPersonMatch = z.infer<typeof CrmPersonMatchSchema>;
+
+/** A live lead of the site without a person that may be the same human. */
+export const CrmLeadMatchSchema = z.strictObject({
+  id: UuidSchema,
+  fullName: z.string(),
+  email: z.string(),
+  company: z.string().nullable(),
+  lastRequestAt: IsoDate,
+  reasons: z.array(z.enum(CRM_MATCH_REASONS)).min(1),
+});
+export type CrmLeadMatch = z.infer<typeof CrmLeadMatchSchema>;
+
+/** Possible duplicates of the details typed (`/people/matches`). */
+export const CrmPersonMatchesResponseSchema = z.strictObject({
+  people: z.array(CrmPersonMatchSchema).max(CRM_MATCHES_MAX),
+  leads: z.array(CrmLeadMatchSchema).max(CRM_MATCHES_MAX),
+});
+export type CrmPersonMatchesResponse = z.infer<typeof CrmPersonMatchesResponseSchema>;
+
+/** A lead (web request) joins this person. */
+export const CrmPersonLeadInputSchema = z.strictObject({
+  leadId: UuidSchema,
+  /** The lead belongs to another person: move it here (otherwise 409 `other_person`). */
+  confirmMove: z.boolean().optional(),
+});
+export type CrmPersonLeadInput = z.input<typeof CrmPersonLeadInputSchema>;
+
+/** The answer of a create: the new person. */
+export const CrmPersonCreatedResponseSchema = z.strictObject({ person: CrmPersonSchema });
+export type CrmPersonCreatedResponse = z.infer<typeof CrmPersonCreatedResponseSchema>;

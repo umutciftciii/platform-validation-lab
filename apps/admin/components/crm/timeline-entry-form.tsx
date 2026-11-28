@@ -22,7 +22,8 @@ import { useT } from "../i18n/locale-provider";
 import { buttonStyles, cx, Spinner } from "../ui";
 
 const KINDS = ["NOTE", "CALL", "MEETING", "EMAIL"] as const;
-type Kind = (typeof KINDS)[number];
+export type TimelineEntryKind = (typeof KINDS)[number];
+type Kind = TimelineEntryKind;
 
 /** `datetime-local` (the browser's time zone) to ISO; empty: now. */
 function toIso(local: string): string {
@@ -34,17 +35,23 @@ export function TimelineEntryForm({
   target,
   people = [],
   companyName = null,
+  initialKind = "CALL",
+  onSaved,
 }: {
   target: { kind: "company" | "person"; id: string };
   /** Company timeline: its people, one of whom the entry may name. */
   people?: readonly { id: string; displayName: string | null }[];
   /** Person timeline: the person's company (the entry is shown there too). */
   companyName?: string | null;
+  /** CRM-5: the kind chosen first (quick add from a profile). */
+  initialKind?: TimelineEntryKind;
+  /** CRM-5: called after a save (the quick-add panel closes itself). */
+  onSaved?: () => void;
 }) {
   const t = useT();
   const router = useRouter();
   const id = useId();
-  const [kind, setKind] = useState<Kind>("CALL");
+  const [kind, setKind] = useState<Kind>(initialKind);
   const [when, setWhen] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
@@ -107,6 +114,7 @@ export function TimelineEntryForm({
     setWhen("");
     setMessage({ kind: "success", text: t("crm.timeline.form.saved") });
     router.refresh();
+    onSaved?.();
   }
 
   const segment = (active: boolean) =>

@@ -51,8 +51,13 @@ describe("lead list filters", () => {
       status: "QUALIFIED",
       assignee: "me",
     });
+    // CRM-5: a staff user's id is a valid assignee (from the CRM dashboard); "OPEN" a status.
     expect(readLeadFilters({ status: "WON", assignee: SITE })).toMatchObject({
       status: "",
+      assignee: SITE,
+    });
+    expect(readLeadFilters({ status: "open", assignee: "someone" })).toMatchObject({
+      status: "OPEN",
       assignee: "",
     });
     expect(readLeadFilters({ q: "x".repeat(300) }).q).toHaveLength(100);

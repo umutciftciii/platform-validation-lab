@@ -43,8 +43,13 @@ describe("CRM-3 contracts", () => {
         companiesWithoutOwner: 0,
         people: null,
         peopleWithoutCompany: null,
+        // CRM-5 (DP-337): lead counts are null without lead access too.
+        newLeads: null,
+        openLeads: null,
       },
       recentCompanies: [],
+      recentActivity: [],
+      staffLoad: [],
     };
     expect(CrmOverviewResponseSchema.safeParse(base).success).toBe(true);
     expect(
