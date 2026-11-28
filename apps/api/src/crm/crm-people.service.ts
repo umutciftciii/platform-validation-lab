@@ -150,7 +150,7 @@ export class CrmPeopleService {
   }
 
   /** Sites where the caller links people (crm:manage and lead:read); none at all is a 403. */
-  private async manageSites(access: StaffAccess): Promise<string[]> {
+  async manageSites(access: StaffAccess): Promise<string[]> {
     const leads = new Set(access.sitesWith(LEAD_READ));
     const ids = access.sitesWith(CRM_MANAGE).filter((s) => leads.has(s));
     if (ids.length === 0) {
@@ -179,7 +179,7 @@ export class CrmPeopleService {
   }
 
   /** One CRM write in the session's context; database refusals become 409 (audited). */
-  private async write<T>(
+  async write<T>(
     access: StaffAccess,
     target: { type: string; id: string | null },
     siteId: string,
@@ -828,6 +828,8 @@ export class CrmPeopleService {
       const rows = await tx.crmActivity.findMany({
         where: {
           siteId,
+          // CRM-4: logged contacts are shown in the contact history (timeline) only.
+          kind: { not: "CONTACT" },
           ...where,
           ...(before !== null ? { seq: { lt: before } } : {}),
         },

@@ -166,6 +166,12 @@ export class LeadRequestsService {
             at: now,
           });
         }
+        // CRM-4: the staff notification (DP-221 outbox), delivered after commit by
+        // LeadNotificationSender; switched off or without mail it is skipped, never in the way.
+        const notification = await tx.leadNotification.create({
+          data: { siteId: site.siteId, leadId: lead.id, documentRequestId: request.id },
+          select: { id: true },
+        });
         const grant = await tx.documentDownloadGrant.create({
           data: {
             requestId: request.id,
@@ -189,6 +195,7 @@ export class LeadRequestsService {
             revisionId: target.revisionId,
             productId: target.productId,
             grantId: grant.id,
+            notificationId: notification.id,
             newLead: !existing,
             marketingConsent: input.marketingConsent,
             // ML-10: the form's language and the text versions stored as evidence (no personal data).

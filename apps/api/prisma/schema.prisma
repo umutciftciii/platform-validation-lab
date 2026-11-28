@@ -1626,6 +1626,8 @@ model LeadDocumentRequest {
   revision  ProductDocumentRevision @relation(fields: [revisionId, documentId], references: [id, documentId], onDelete: Restrict)
   grant     DocumentDownloadGrant?
   downloads LeadDocumentDownload[]
+  /// CRM-4: the staff notification of the request.
+  notification LeadNotification?
 
   @@index([siteId, createdAt])
   @@index([leadId, createdAt])
@@ -1679,7 +1681,9 @@ model LeadNotification {
   id               String                 @id @default(uuid(7)) @db.Uuid
   siteId           String                 @db.Uuid
   leadId           String                 @db.Uuid
-  contactMessageId String                 @unique @db.Uuid
+  /// The source: a contact-form message (DP-221) or, CRM-4, a document request (exactly one).
+  contactMessageId  String?                @unique @db.Uuid
+  documentRequestId String?                @unique @db.Uuid
   status           LeadNotificationStatus @default(PENDING)
   attempts         Int                    @default(0)
   nextAttemptAt    DateTime               @default(now()) @db.Timestamptz(3)
@@ -1693,7 +1697,8 @@ model LeadNotification {
 
   site           Site               @relation(fields: [siteId], references: [id], onDelete: Restrict)
   lead           Lead               @relation(fields: [leadId], references: [id], onDelete: Restrict)
-  contactMessage LeadContactMessage @relation(fields: [contactMessageId], references: [id], onDelete: Restrict)
+  contactMessage  LeadContactMessage?  @relation(fields: [contactMessageId], references: [id], onDelete: Restrict)
+  documentRequest LeadDocumentRequest? @relation(fields: [documentRequestId], references: [id], onDelete: Restrict)
 
   @@index([status, nextAttemptAt])
   @@index([siteId, createdAt])
@@ -2732,7 +2737,7 @@ model CrmActivity {
   personId        String?         @db.Uuid
   leadId          String?         @db.Uuid
   actorUserId     String          @db.Uuid
-  /// Note text (NOTE).
+  /// Note text (NOTE) or what a logged call, meeting or other contact was about (CONTACT).
   body            String?         @db.VarChar(4000)
   fromCompanyId   String?         @db.Uuid
   toCompanyId     String?         @db.Uuid
@@ -2740,6 +2745,16 @@ model CrmActivity {
   toPersonId      String?         @db.Uuid
   fromOwnerUserId String?         @db.Uuid
   toOwnerUserId   String?         @db.Uuid
+  /// CRM-4 (CONTACT): how and when the contact took place (not in the future), its subject; for
+  /// a logged e-mail its direction, sender and recipient as typed (no mailbox is read, CRM-6).
+  contactChannel  LeadContactChannel?
+  occurredAt      DateTime?          @db.Timestamptz(3)
+  subject         String?            @db.VarChar(200)
+  emailDirection  CrmEmailDirection?
+  emailFrom       String?            @db.VarChar(320)
+  emailTo         String?            @db.VarChar(1000)
+  /// The text of a logged e-mail (may be longer than a note).
+  emailBody       String?            @db.VarChar(20000)
   createdAt       DateTime        @default(now()) @db.Timestamptz(3)
   /// Insertion order (one change may write several rows within the same millisecond).
   seq             BigInt          @default(autoincrement())
@@ -2757,6 +2772,8 @@ model CrmActivity {
   toOwner     User?       @relation("CrmActivityToOwner", fields: [toOwnerUserId], references: [id], onDelete: Restrict)
 
   @@index([siteId, companyId, seq])
+  @@index([siteId, companyId, occurredAt])
+  @@index([siteId, personId, occurredAt])
   @@index([siteId, fromCompanyId])
   @@index([siteId, toCompanyId])
   @@index([siteId, personId, seq])
@@ -2775,4 +2792,12 @@ enum CrmActivityKind {
   COMPANY_OWNER_CHANGED
   PERSON_COMPANY_CHANGED
   LEAD_PERSON_CHANGED
+  /// CRM-4: a phone call, meeting, e-mail or other contact logged by staff.
+  CONTACT
+}
+
+/// CRM-4: a logged e-mail was received from (INBOUND) or sent to (OUTBOUND) the customer.
+enum CrmEmailDirection {
+  INBOUND
+  OUTBOUND
 }
