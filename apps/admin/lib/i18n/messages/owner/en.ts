@@ -70,6 +70,11 @@ export const owner = {
       description:
         "AI providers, models, budgets and usage (optional; switched platform-wide by the system owner)",
     },
+    email_tracking: {
+      name: "E-mail integration",
+      description:
+        "Gmail and Microsoft 365 mailboxes synchronised into the CRM (optional; switched platform-wide by the system owner)",
+    },
   },
   // Step-up prompt (components/owner/owner-actions.tsx).
   stepUp: {

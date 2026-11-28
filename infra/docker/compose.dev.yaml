@@ -189,12 +189,17 @@ services:
     # OOM. Measured cold builds (1 CPU, clean container): 896m/704 → cgroup peak 820 MiB, 15 MiB
     # heap left; 896m/768 → 854 MiB (95 %, too tight); 1024m/832 → 850 MiB (83 %), ~147 MiB heap
     # left. Now 1024 MiB / heap 832 MiB (+128 MiB for the dev plan). Lasting fix: DP-304.
-    mem_limit: 1024m
-    memswap_limit: 1024m
+    # CRM-6 (2026-11-28): the five e-mail models raised the cold build again: main f3dc116 needs
+    # 832 MiB of heap at the limit (Memory used 852 MiB, 26 s of GC), CRM-6 no longer builds there
+    # (public CI dev-up OOM). Measured cold builds (1 CPU): heap 896 → RSS peak 1039 MiB (above the
+    # 1024 MiB container); heap 960 → RSS peak 1093 MiB (85 % of 1280 MiB). Now 1280 MiB / heap
+    # 960 MiB (+256 MiB for the dev plan). DP-304 stays the lasting fix.
+    mem_limit: 1280m
+    memswap_limit: 1280m
     cpus: 1.0
     environment:
       <<: *dev-env
-      NODE_OPTIONS: --max-old-space-size=832
+      NODE_OPTIONS: --max-old-space-size=960
       DATABASE_URL: postgresql://dp_app:${DEV_DP_APP_PASSWORD}@postgres:5432/${DEV_POSTGRES_DB}?schema=public
       DB_ENV: dev
       DB_EXPECTED_NAME: ${DEV_POSTGRES_DB}

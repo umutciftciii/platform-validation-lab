@@ -204,6 +204,16 @@ export const MODULES: readonly ModuleDef[] = [
     isCore: false,
     scope: "PLATFORM",
   },
+  // CRM-6 (ADR-032 D9/D15): the automatic e-mail integration (Gmail, Microsoft 365). Platform-wide,
+  // switched only by the system owner; off by default (its migration creates the switch, off).
+  {
+    key: "email_tracking",
+    name: "E-mail integration",
+    description:
+      "Gmail and Microsoft 365 mailboxes synchronised into the CRM (optional; switched platform-wide by the system owner)",
+    isCore: false,
+    scope: "PLATFORM",
+  },
 ];
 
 function perm(
@@ -374,6 +384,29 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   perm("crm", "manage", "crm", "Create and change CRM companies and their account owners", {
     customerData: true,
   }),
+  // CRM-6 (ADR-032 D15): the e-mail integration. Refused for everyone while the owner keeps it off.
+  // Connecting a mailbox and reading synchronised e-mail are separate: a mailbox manager sees the
+  // status of the site's mailboxes, never their messages.
+  perm("email", "read", "email_tracking", "Read synchronised e-mails linked to CRM records", {
+    customerData: true,
+  }),
+  perm("email", "link", "email_tracking", "Link synchronised e-mails to CRM companies and people", {
+    customerData: true,
+  }),
+  perm("mailbox", "connect", "email_tracking", "Connect and disconnect one's own mailbox", {
+    customerData: true,
+  }),
+  // Status only (addresses, last sync, errors), never a message: not customer data, so a site
+  // admin administers the mailboxes of their site too.
+  perm(
+    "email_admin",
+    "manage",
+    "email_tracking",
+    "See and disconnect the site's connected mailboxes",
+    {
+      sensitive: true,
+    },
+  ),
   // Optional modules.
   perm("automation", "manage", "automation", "Configure automations", { sensitive: true }),
   perm("integration", "manage", "integrations", "Configure integrations and webhooks", {
@@ -492,7 +525,7 @@ export const ROLES: readonly RoleDef[] = [
     description: "Reads and exports customer and lead data of every site.",
     audience: "STAFF",
     scopeType: "PLATFORM",
-    permissions: ["lead:read", "lead:export", "membership:read", "crm:read"],
+    permissions: ["lead:read", "lead:export", "membership:read", "crm:read", "email:read"],
     customerDataAccess: true,
   },
   {
@@ -560,7 +593,17 @@ export const ROLES: readonly RoleDef[] = [
     description: "Works leads and the CRM of one site.",
     audience: "STAFF",
     scopeType: "SITE",
-    permissions: ["lead:read", "lead:manage", "membership:read", "crm:read", "crm:manage"],
+    permissions: [
+      "lead:read",
+      "lead:manage",
+      "membership:read",
+      "crm:read",
+      "crm:manage",
+      // CRM-6: refused while the e-mail integration is off.
+      "email:read",
+      "email:link",
+      "mailbox:connect",
+    ],
   },
   {
     key: "compliance_reviewer",

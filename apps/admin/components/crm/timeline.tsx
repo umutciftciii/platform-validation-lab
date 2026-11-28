@@ -4,6 +4,10 @@
  * status and owner changes, relationship changes — newest first, one entry per event. Rendered
  * on the server: the type filter and the pages are links (`?tab=contacts&type=…&tl=…`), and the
  * full text of an entry opens with a native <details> (no script).
+ *
+ * CRM-6 (ADR-032 D15): e-mails synchronised from connected mailboxes (source `mail`) are EMAIL
+ * entries marked "Synchronised", with a link to the message page; a possible repeat of an e-mail
+ * logged by hand is marked too (both are kept).
  */
 import Link from "next/link";
 import {
@@ -146,6 +150,16 @@ export function TimelineEntry({
               : t("crm.timeline.outbound")}
           </span>
         ) : null}
+        {e.mail ? (
+          <StatusPill key="synced" tone="neutral">
+            {t("crmEmail.timeline.synced")}
+          </StatusPill>
+        ) : null}
+        {e.mail?.possibleDuplicateOf ? (
+          <StatusPill key="dup" tone="amber">
+            {t("crmEmail.timeline.possibleDuplicate")}
+          </StatusPill>
+        ) : null}
         {e.type === "FORM_MESSAGE" || e.type === "DOCUMENT_REQUEST" ? (
           <StatusPill key="site" tone="neutral">
             {SITE_SHORT[e.siteKey]}
@@ -159,8 +173,27 @@ export function TimelineEntry({
         <span key="actor">
           {e.actor
             ? t("crm.timeline.by", { name: e.actor.displayName })
-            : t("crm.timeline.visitor")}
+            : e.mail
+              ? t("crmEmail.timeline.synced")
+              : t("crm.timeline.visitor")}
         </span>
+        {e.mail ? (
+          <span key="mail">
+            {" · "}
+            <Link
+              href={`/crm/email/messages/${encodeURIComponent(e.mail.messageId)}`}
+              className="text-petrol-strong underline-offset-2 hover:underline"
+            >
+              {t("crmEmail.timeline.openMessage")}
+            </Link>
+            {e.mail.attachmentCount > 0 ? (
+              <span key="att">
+                {" · "}
+                {t("crmEmail.timeline.attachments", { count: e.mail.attachmentCount })}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
         {showPerson && e.person ? (
           <span key="person">
             {" · "}

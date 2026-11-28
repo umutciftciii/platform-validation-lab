@@ -8,7 +8,10 @@
  *  - the lead history ("LeadActivity", DP-041): notes, logged contacts, status and assignment
  *    changes of the leads of the company's people / of the person;
  *  - contact-form messages ("LeadContactMessage", BV and Corporate) and document (PDF) requests
- *    ("LeadDocumentRequest") of those leads.
+ *    ("LeadDocumentRequest") of those leads;
+ *  - CRM-6 (ADR-032 D15): e-mails synchronised from connected mailboxes ("CrmEmailMessage") that
+ *    are linked to the company, its people or the person — only while the e-mail integration is
+ *    on and the caller holds email:read on the site (the database refuses them otherwise too).
  *
  * Paging is a keyset over (time, `<source>:<id>`) across the six queries (each source and time
  * column), so a page never repeats or skips an entry. One event is shown once: adding a person to
@@ -43,6 +46,10 @@ import type { SiteScopedClient } from "../iam/site-scope.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
 import { CRM_MANAGE, CRM_READ } from "./crm-companies.service.js";
 import { CrmPeopleService, PERSON_SELECT, type PersonRow } from "./crm-people.service.js";
+import { snippet } from "./email/html.js";
+
+/** CRM-6: characters of a synchronised e-mail's text in the timeline (the message page has all). */
+const MAIL_BODY_MAX = 4000;
 
 const FORMER = "Former staff member";
 const PAGE = CRM_TIMELINE_PAGE_SIZE;
@@ -50,7 +57,7 @@ const PAGE = CRM_TIMELINE_PAGE_SIZE;
 const invalid = (path: string, rule = "invalid") =>
   new ApiError("VALIDATION_FAILED", [{ path, rule }]);
 
-type Source = "crm" | "lead" | "form" | "document";
+type Source = "crm" | "lead" | "form" | "document" | "mail";
 type PersonRef = { id: string; displayName: string | null };
 type CrmWhere = NonNullable<
   NonNullable<Parameters<SiteScopedClient["crmActivity"]["findMany"]>[0]>["where"]
@@ -101,7 +108,7 @@ interface Cursor {
   id: string;
 }
 
-const KEY = /^(crm|lead|form|document):([0-9a-f-]{36})$/;
+const KEY = /^(crm|lead|form|document|mail):([0-9a-f-]{36})$/;
 
 export function encodeCursor(at: Date, key: string): string {
   return Buffer.from(JSON.stringify({ t: at.toISOString(), k: key })).toString("base64url");
@@ -165,6 +172,13 @@ interface Scope {
    * lead's person and that person's company, looked up for the page.
    */
   allLeads?: boolean;
+  /**
+   * CRM-6: which confirmed e-mail links belong to this timeline (null: no synchronised e-mail,
+   * e.g. the dashboard feed).
+   */
+  mail?: Record<string, unknown> | null;
+  /** CRM-6: the people a synchronised e-mail may name (the company's people / the person). */
+  mailPeople?: PersonRef[];
 }
 
 @Injectable()
@@ -215,6 +229,10 @@ export class CrmTimelineService {
         },
         personOf,
         company: { id: company.id, name: company.name },
+        mail: {
+          OR: [{ companyId: company.id }, ...(ids.length ? [{ personId: { in: ids } }] : [])],
+        },
+        mailPeople: here.map((p) => ({ id: p.id, displayName: p.displayName })),
       },
       people: here
         .map((p) => ({ id: p.id, displayName: p.displayName }))
@@ -294,6 +312,8 @@ export class CrmTimelineService {
       },
       personOf: new Map(person.leads.map((l) => [l.id, ref])),
       company: person.company,
+      mail: { personId: person.id },
+      mailPeople: [ref],
     };
     const page = await this.page(access, scope, types, cursor);
     await access.audit(access.db({ siteIds: [person.siteId], includePlatform: false }), {
@@ -375,88 +395,126 @@ export class CrmTimelineService {
     const anyLeads = allLeads || leadIds.length > 0;
     const take = PAGE + 1;
     const desc = (column: string) => [{ [column]: "desc" as const }, { id: "desc" as const }];
+    // CRM-6: synchronised e-mails (the module's permission is refused by `decide` while it is off).
+    const mailWhere =
+      wants("EMAIL") && scope.mail && access.allows("email:read", { scope: "site", siteId })
+        ? scope.mail
+        : null;
 
     const read = await access.crmData({ siteIds: [siteId], includePlatform: false }, async (tx) => {
       const none = Promise.resolve([]);
-      const [crmRows, crmContacts, leadRows, leadContacts, messages, requests] = await Promise.all([
-        crmKinds.length
-          ? tx.crmActivity.findMany({
-              where: {
-                siteId,
-                AND: [scope.crm, { kind: { in: crmKinds } }, olderThan(cursor, "crm", "createdAt")],
-              },
-              orderBy: desc("createdAt"),
-              take,
-            })
-          : none,
-        channels.length
-          ? tx.crmActivity.findMany({
-              where: {
-                siteId,
-                AND: [
-                  scope.crm,
-                  { kind: "CONTACT", contactChannel: { in: channels } },
-                  olderThan(cursor, "crm", "occurredAt"),
-                ],
-              },
-              orderBy: desc("occurredAt"),
-              take,
-            })
-          : none,
-        anyLeads && leadKinds.length
-          ? tx.leadActivity.findMany({
-              where: {
-                ...inLeads,
-                kind: { in: leadKinds },
-                ...olderThan(cursor, "lead", "createdAt"),
-              },
-              orderBy: desc("createdAt"),
-              take,
-            })
-          : none,
-        anyLeads && channels.length
-          ? tx.leadActivity.findMany({
-              where: {
-                ...inLeads,
-                kind: "CONTACT",
-                contactChannel: { in: channels },
-                ...olderThan(cursor, "lead", "contactedAt"),
-              },
-              orderBy: desc("contactedAt"),
-              take,
-            })
-          : none,
-        anyLeads && wants("FORM_MESSAGE")
-          ? tx.leadContactMessage.findMany({
-              where: { ...inLeads, ...olderThan(cursor, "form", "createdAt") },
-              orderBy: desc("createdAt"),
-              take,
-              select: {
-                id: true,
-                leadId: true,
-                createdAt: true,
-                subject: true,
-                message: true,
-                phone: true,
-                redactedAt: true,
-              },
-            })
-          : none,
-        anyLeads && wants("DOCUMENT_REQUEST")
-          ? tx.leadDocumentRequest.findMany({
-              where: { ...inLeads, ...olderThan(cursor, "document", "createdAt") },
-              orderBy: desc("createdAt"),
-              take,
-              select: {
-                id: true,
-                leadId: true,
-                createdAt: true,
-                productId: true,
-                documentId: true,
-              },
-            })
-          : none,
-      ]);
+      const [crmRows, crmContacts, leadRows, leadContacts, messages, requests, mails] =
+        await Promise.all([
+          crmKinds.length
+            ? tx.crmActivity.findMany({
+                where: {
+                  siteId,
+                  AND: [
+                    scope.crm,
+                    { kind: { in: crmKinds } },
+                    olderThan(cursor, "crm", "createdAt"),
+                  ],
+                },
+                orderBy: desc("createdAt"),
+                take,
+              })
+            : none,
+          channels.length
+            ? tx.crmActivity.findMany({
+                where: {
+                  siteId,
+                  AND: [
+                    scope.crm,
+                    { kind: "CONTACT", contactChannel: { in: channels } },
+                    olderThan(cursor, "crm", "occurredAt"),
+                  ],
+                },
+                orderBy: desc("occurredAt"),
+                take,
+              })
+            : none,
+          anyLeads && leadKinds.length
+            ? tx.leadActivity.findMany({
+                where: {
+                  ...inLeads,
+                  kind: { in: leadKinds },
+                  ...olderThan(cursor, "lead", "createdAt"),
+                },
+                orderBy: desc("createdAt"),
+                take,
+              })
+            : none,
+          anyLeads && channels.length
+            ? tx.leadActivity.findMany({
+                where: {
+                  ...inLeads,
+                  kind: "CONTACT",
+                  contactChannel: { in: channels },
+                  ...olderThan(cursor, "lead", "contactedAt"),
+                },
+                orderBy: desc("contactedAt"),
+                take,
+              })
+            : none,
+          anyLeads && wants("FORM_MESSAGE")
+            ? tx.leadContactMessage.findMany({
+                where: { ...inLeads, ...olderThan(cursor, "form", "createdAt") },
+                orderBy: desc("createdAt"),
+                take,
+                select: {
+                  id: true,
+                  leadId: true,
+                  createdAt: true,
+                  subject: true,
+                  message: true,
+                  phone: true,
+                  redactedAt: true,
+                },
+              })
+            : none,
+          anyLeads && wants("DOCUMENT_REQUEST")
+            ? tx.leadDocumentRequest.findMany({
+                where: { ...inLeads, ...olderThan(cursor, "document", "createdAt") },
+                orderBy: desc("createdAt"),
+                take,
+                select: {
+                  id: true,
+                  leadId: true,
+                  createdAt: true,
+                  productId: true,
+                  documentId: true,
+                },
+              })
+            : none,
+          mailWhere
+            ? tx.crmEmailMessage.findMany({
+                where: {
+                  siteId,
+                  links: { some: { confirmed: true, ...mailWhere } },
+                  ...olderThan(cursor, "mail", "sentAt"),
+                },
+                orderBy: desc("sentAt"),
+                take,
+                select: {
+                  id: true,
+                  threadKey: true,
+                  subject: true,
+                  fromAddress: true,
+                  toAddresses: true,
+                  ccAddresses: true,
+                  sentAt: true,
+                  bodyText: true,
+                  attachments: true,
+                  duplicateOfActivityId: true,
+                  mailboxes: { select: { direction: true }, take: 1 },
+                  links: {
+                    where: { confirmed: true, personId: { not: null } },
+                    select: { personId: true },
+                  },
+                },
+              })
+            : Promise.resolve([]),
+        ]);
 
       // The page: the newest PAGE rows of all sources together.
       type Raw = { source: Source; at: Date; id: string; key: string };
@@ -485,6 +543,12 @@ export class CrmTimelineService {
           id: r.id,
           key: `document:${r.id}`,
         })),
+        ...mails.map((r) => ({
+          source: "mail" as const,
+          at: r.sentAt,
+          id: r.id,
+          key: `mail:${r.id}`,
+        })),
       ].sort((a, b) => b.at.getTime() - a.at.getTime() || (a.key < b.key ? 1 : -1));
       const pageRaws = raws.slice(0, PAGE);
       const more = raws.length > PAGE;
@@ -493,6 +557,7 @@ export class CrmTimelineService {
       const leadPage = [...leadRows, ...leadContacts].filter((r) => keys.has(`lead:${r.id}`));
       const messagePage = messages.filter((r) => keys.has(`form:${r.id}`));
       const requestPage = requests.filter((r) => keys.has(`document:${r.id}`));
+      const mailPage = mails.filter((r) => keys.has(`mail:${r.id}`));
 
       // One event, one entry: a person added to a company with their lead.
       const added = crmPage.filter(
@@ -612,6 +677,7 @@ export class CrmTimelineService {
         leadRows: leadPage,
         messages: messagePage,
         requests: requestPage,
+        mails: mailPage,
         pageRaws,
         more,
         partnerOf,
@@ -877,6 +943,41 @@ export class CrmTimelineService {
           title: document?.title ?? "",
           type: document?.type ?? "OTHER",
           product: { code: product?.code ?? "", name: product?.name ?? "" },
+        },
+      });
+    }
+
+    // CRM-6: synchronised e-mails (read-only; no staff member wrote them).
+    const scopePeople = new Map<string, PersonRef>();
+    for (const p of scope.mailPeople ?? []) scopePeople.set(p.id, p);
+    for (const m of read.mails) {
+      const key = `mail:${m.id}`;
+      const personId = m.links.map((l) => l.personId).find((id) => id && scopePeople.has(id));
+      const attachments = Array.isArray(m.attachments) ? m.attachments.length : 0;
+      built.set(key, {
+        ...base,
+        key,
+        source: "mail",
+        id: m.id,
+        type: "EMAIL",
+        at: m.sentAt.toISOString(),
+        company: scope.company,
+        person: personId ? (scopePeople.get(personId) ?? null) : null,
+        lead: null,
+        actor: null,
+        channel: "EMAIL",
+        subject: m.subject,
+        body: m.bodyText.length > MAIL_BODY_MAX ? snippet(m.bodyText, MAIL_BODY_MAX) : m.bodyText,
+        email: {
+          direction: m.mailboxes[0]?.direction ?? "INBOUND",
+          from: m.fromAddress,
+          to: [...m.toAddresses, ...m.ccAddresses].join(", "),
+        },
+        mail: {
+          messageId: m.id,
+          threadKey: m.threadKey,
+          attachmentCount: attachments,
+          possibleDuplicateOf: m.duplicateOfActivityId,
         },
       });
     }

@@ -19,16 +19,23 @@ const SECTIONS: readonly {
   { href: "/crm/people", key: "people", icon: "staff" },
 ];
 
-export function CrmNav() {
+/**
+ * CRM-6 (ADR-032 D15): `email` adds the e-mail integration as one more section, only while the
+ * module is on and the user holds one of its permissions (session feature; the API decides too).
+ */
+export function CrmNav({ email = false }: { email?: boolean }) {
   const t = useT();
   const pathname = usePathname();
+  const sections = email
+    ? [...SECTIONS, { href: "/crm/email", key: "email" as const, icon: "mail" as const }]
+    : SECTIONS;
   return (
     <nav
       aria-label={t("crm.nav.label")}
       className="-mx-4 border-b border-line px-4 sm:mx-0 sm:px-0"
     >
       <ul className="-mb-px flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {SECTIONS.map((s) => {
+        {sections.map((s) => {
           const active = s.href === "/crm" ? pathname === "/crm" : pathname.startsWith(`${s.href}`);
           return (
             <li key={s.key} className="shrink-0">
@@ -43,7 +50,7 @@ export function CrmNav() {
                 )}
               >
                 <Icon name={s.icon} size={16} />
-                {t(`crm.nav.${s.key}`)}
+                {s.key === "email" ? t("crmEmail.nav") : t(`crm.nav.${s.key}`)}
               </Link>
             </li>
           );

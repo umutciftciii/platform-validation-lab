@@ -1506,7 +1506,9 @@ describe("CRM-1 static rules", () => {
     // CRM-4 replaces the contact history with the timeline and its entry form (+1).
     // CRM-5: the new-person page, the person form, details, company and requests panels and the
     // quick add (+6).
-    expect(files.length).toBe(25);
+    // CRM-6: the e-mail integration, callback and message pages, and the mailboxes, e-mail parts,
+    // links and callback components (+7).
+    expect(files.length).toBe(32);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });

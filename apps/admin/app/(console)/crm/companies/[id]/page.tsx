@@ -8,6 +8,7 @@ import {
   CrmCompanyLeadsResponseSchema,
   CrmCompanyPeopleResponseSchema,
   CrmTimelineResponseSchema,
+  CrmEmailThreadsResponseSchema,
   LEAD_STATUSES,
   type CrmCompany,
 } from "@dream/contracts";
@@ -16,6 +17,7 @@ import { CompanyForm } from "../../../../../components/crm/company-form";
 import { CompanyHistory } from "../../../../../components/crm/company-history";
 import { CompanyNoteForm } from "../../../../../components/crm/company-note-form";
 import { CompanyPeople } from "../../../../../components/crm/company-people";
+import { EmailThreads } from "../../../../../components/crm/email-parts";
 import { QuickActivity } from "../../../../../components/crm/quick-activity";
 import { Icon } from "../../../../../components/icons";
 import { LeadRecords } from "../../../../../components/crm/lead-records";
@@ -90,7 +92,8 @@ function Row({
   );
 }
 
-const TABS = ["overview", "people", "leads", "notes", "contacts", "activity"] as const;
+// CRM-6: "emails" only while the e-mail integration is on for the user.
+const TABS = ["overview", "people", "leads", "notes", "contacts", "activity", "emails"] as const;
 type Tab = (typeof TABS)[number];
 
 /** A section that could not be loaded (403/404 show nothing: the page itself says why). */
@@ -126,13 +129,15 @@ export default async function CompanyPage({
   params,
   searchParams,
 }: PageProps<"/crm/companies/[id]">) {
-  await requireStaffSession();
+  const session = await requireStaffSession();
+  const emailOn = session.features?.emailTracking === true;
+  const tabs = TABS.filter((k) => k !== "emails" || emailOn);
   const t = await getTranslator();
   const locale = await getAdminLocale();
   const DATE = dateTimeFormat(locale, DATE_OPTIONS);
   const { id } = await params;
   const query = await searchParams;
-  const tab: Tab = readTab(query["tab"], TABS);
+  const tab: Tab = readTab(query["tab"], tabs);
   const historyParam = query["history"];
   const historyCursor = typeof historyParam === "string" ? historyParam.slice(0, 40) : "";
   // CRM-4: the contact history's type filter and page.
@@ -144,7 +149,7 @@ export default async function CompanyPage({
   }).toString();
   const base = `${ADMIN_CRM_COMPANIES_API}/${encodeURIComponent(id)}`;
   const empty = Promise.resolve(null);
-  const [res, peopleRes, leadsRes, contactsRes, historyRes] = await Promise.all([
+  const [res, peopleRes, leadsRes, contactsRes, historyRes, emailsRes] = await Promise.all([
     serverRead(base, CrmCompanyDetailResponseSchema),
     tab === "people" ? serverRead(`${base}/people`, CrmCompanyPeopleResponseSchema) : empty,
     tab === "leads" ? serverRead(`${base}/leads`, CrmCompanyLeadsResponseSchema) : empty,
@@ -162,6 +167,7 @@ export default async function CompanyPage({
             CrmActivityListResponseSchema,
           )
         : empty,
+    tab === "emails" ? serverRead(`${base}/emails`, CrmEmailThreadsResponseSchema) : empty,
   ]);
   const back = { href: "/crm/companies", label: t("crm.detail.back") };
   if (!res.ok) {
@@ -218,7 +224,10 @@ export default async function CompanyPage({
         label={t("crm.detail.tabsLabel")}
         active={tab}
         href={href}
-        tabs={TABS.map((key) => ({ key, label: t(`crm.detail.tabs.${key}`) }))}
+        tabs={tabs.map((key) => ({
+          key,
+          label: key === "emails" ? t("crmEmail.profile.tab") : t(`crm.detail.tabs.${key}`),
+        }))}
       />
       {tab === "overview" ? (
         <div key="overview" className="space-y-6">
@@ -477,6 +486,19 @@ export default async function CompanyPage({
               key="failed"
               status={contactsRes.status}
               text={t("crm.timeline.loadError")}
+            />
+          ) : null}
+        </Panel>
+      ) : null}
+      {tab === "emails" ? (
+        <Panel key="emails" id="emails" title={t("crmEmail.profile.tab")}>
+          {emailsRes?.ok ? (
+            <EmailThreads key="threads" data={emailsRes.data} t={t} date={DATE} />
+          ) : emailsRes ? (
+            <LoadFailed
+              key="failed"
+              status={emailsRes.status}
+              text={t("crmEmail.page.loadFailed")}
             />
           ) : null}
         </Panel>

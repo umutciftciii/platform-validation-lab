@@ -179,6 +179,11 @@ model User {
   crmActivities               CrmActivity[]                 @relation("CrmActivityActor")
   crmActivitiesFromOwner      CrmActivity[]                 @relation("CrmActivityFromOwner")
   crmActivitiesToOwner        CrmActivity[]                 @relation("CrmActivityToOwner")
+  /// CRM-6 (ADR-032 D15): mailboxes this staff user connected, disconnected; e-mail links set.
+  crmMailboxesOwned           CrmMailbox[]                  @relation("CrmMailboxOwner")
+  crmMailboxesDisconnected    CrmMailbox[]                  @relation("CrmMailboxDisconnectedBy")
+  crmMailboxOAuthStates       CrmMailboxOAuthState[]
+  crmEmailLinks               CrmEmailLink[]
 
   @@index([kind, status])
 }
@@ -247,6 +252,11 @@ model Site {
   crmPeople                    CrmPerson[]
   crmPersonLeads               CrmPersonLead[]
   crmActivities                CrmActivity[]
+  // CRM-6 (ADR-032 D15): the site's connected mailboxes and synchronised e-mails.
+  crmMailboxes                 CrmMailbox[]
+  crmEmailMessages             CrmEmailMessage[]
+  crmEmailMailboxMessages      CrmEmailMailboxMessage[]
+  crmEmailLinks                CrmEmailLink[]
 }
 
 /// A user's relation to one site. Site-scoped role assignments only count while it is ACTIVE.
@@ -2662,6 +2672,7 @@ model CrmCompany {
   activities     CrmActivity[] @relation("CrmActivityCompany")
   activitiesFrom CrmActivity[] @relation("CrmActivityFromCompany")
   activitiesTo   CrmActivity[] @relation("CrmActivityToCompany")
+  emailLinks     CrmEmailLink[]
 
   @@unique([id, siteId])
   @@unique([siteId, identityKey])
@@ -2709,6 +2720,7 @@ model CrmPerson {
   activities     CrmActivity[]   @relation("CrmActivityPerson")
   activitiesFrom CrmActivity[]   @relation("CrmActivityFromPerson")
   activitiesTo   CrmActivity[]   @relation("CrmActivityToPerson")
+  emailLinks     CrmEmailLink[]
 
   @@unique([id, siteId])
   @@index([siteId, companyId])
@@ -2786,6 +2798,8 @@ model CrmActivity {
   toPerson    CrmPerson?  @relation("CrmActivityToPerson", fields: [toPersonId, siteId], references: [id, siteId], onDelete: Restrict)
   fromOwner   User?       @relation("CrmActivityFromOwner", fields: [fromOwnerUserId], references: [id], onDelete: Restrict)
   toOwner     User?       @relation("CrmActivityToOwner", fields: [toOwnerUserId], references: [id], onDelete: Restrict)
+  /// CRM-6: synchronised e-mails that may repeat this e-mail logged by hand.
+  emailDuplicates CrmEmailMessage[]
 
   @@index([siteId, companyId, seq])
   @@index([siteId, companyId, occurredAt])
@@ -2820,4 +2834,200 @@ enum CrmActivityKind {
 enum CrmEmailDirection {
   INBOUND
   OUTBOUND
+}
+
+// =============================================================================================
+// CRM-6 (DP-338, ADR-032 D15): the optional automatic e-mail integration ("email_tracking",
+// switched platform-wide by the system owner, OFF by default). Gmail / Google Workspace and
+// Microsoft 365 mailboxes connected through OAuth by the staff member who owns them; incoming and
+// outgoing messages that concern the site's CRM records are synchronised by polling. Tokens are
+// encrypted at rest (DP_EMAIL_ENC_KEYS) and never readable by dp_app (column privileges); every
+// write except links comes from SECURITY DEFINER functions of migration crm_6. Switching the
+// module off stops sync and hides the area; nothing stored is deleted.
+// =============================================================================================
+
+/// CRM-6: the mail provider of a mailbox.
+enum CrmMailboxProvider {
+  GMAIL
+  MICROSOFT
+}
+
+/// CRM-6: CONNECTED syncs; ERROR retries with back-off; REAUTH_REQUIRED waits for the owner to
+/// connect again (the provider refused the grant); DISCONNECTED keeps its messages, no tokens.
+enum CrmMailboxStatus {
+  CONNECTED
+  ERROR
+  REAUTH_REQUIRED
+  DISCONNECTED
+}
+
+/// CRM-6: why an e-mail is linked to (or suggested for) a CRM record.
+enum CrmEmailLinkReason {
+  /// The address is the e-mail of exactly one person of the site (own or a lead's): linked.
+  PERSON_EMAIL
+  /// The address is the general e-mail of exactly one company of the site: linked.
+  COMPANY_EMAIL
+  /// Suggestion only: the address belongs to several people or companies.
+  AMBIGUOUS
+  /// Suggestion only: the address's domain is the website domain of a company.
+  COMPANY_DOMAIN
+  /// A reply in a conversation that is already linked: same records.
+  THREAD
+  /// Set or confirmed by staff.
+  STAFF
+}
+
+/// CRM-6: a connected mailbox of a site (one staff member's Gmail or Microsoft 365 account).
+model CrmMailbox {
+  id                String             @id @db.Uuid
+  siteId            String             @db.Uuid
+  provider          CrmMailboxProvider
+  /// The mailbox's own address (lower case), as the provider reports it.
+  address           String             @db.VarChar(254)
+  /// The staff member who connected it; only they see its unlinked messages.
+  ownerUserId       String             @db.Uuid
+  status            CrmMailboxStatus   @default(CONNECTED)
+  /// Encrypted OAuth tokens (secret-box, DP_EMAIL_ENC_KEYS); no SELECT for dp_app. Null once
+  /// disconnected.
+  tokenCiphertext   String?
+  /// The provider's incremental-sync position (history id, delta links); no secret.
+  syncCursor        String?            @db.VarChar(8000)
+  lastSyncAt        DateTime?          @db.Timestamptz(3)
+  lastSuccessAt     DateTime?          @db.Timestamptz(3)
+  /// A reason code (never a provider message).
+  lastErrorCode     String?            @db.VarChar(64)
+  lastErrorAt       DateTime?          @db.Timestamptz(3)
+  failures          Int                @default(0)
+  nextSyncAt        DateTime           @default(now()) @db.Timestamptz(3)
+  leaseToken        String?            @db.Uuid
+  leaseUntil        DateTime?          @db.Timestamptz(3)
+  messagesStored    Int                @default(0)
+  connectedAt       DateTime           @default(now()) @db.Timestamptz(3)
+  disconnectedAt    DateTime?          @db.Timestamptz(3)
+  disconnectedById  String?            @db.Uuid
+  version           Int                @default(0)
+  createdAt         DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime           @default(now()) @db.Timestamptz(3)
+
+  site           Site                     @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  owner          User                     @relation("CrmMailboxOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  disconnectedBy User?                    @relation("CrmMailboxDisconnectedBy", fields: [disconnectedById], references: [id], onDelete: Restrict)
+  messages       CrmEmailMailboxMessage[]
+
+  @@unique([id, siteId])
+  @@index([siteId, provider, address])
+  @@index([ownerUserId])
+  @@index([disconnectedById])
+  @@index([status, nextSyncAt])
+}
+
+/// CRM-6: one OAuth consent in progress (10 minutes): the hashed state and the encrypted PKCE
+/// verifier, for the staff member who started it. Used once.
+model CrmMailboxOAuthState {
+  id                 String             @id @db.Uuid
+  stateHash          String             @unique @db.Char(64)
+  userId             String             @db.Uuid
+  siteId             String             @db.Uuid
+  provider           CrmMailboxProvider
+  verifierCiphertext String
+  expiresAt          DateTime           @db.Timestamptz(3)
+  usedAt             DateTime?          @db.Timestamptz(3)
+  mailboxId          String?            @db.Uuid
+  createdAt          DateTime           @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// CRM-6: a synchronised e-mail, once per site (the internet Message-ID), whatever mailbox it came
+/// from and however many CRM records it is linked to.
+model CrmEmailMessage {
+  id                    String             @id @db.Uuid
+  siteId                String             @db.Uuid
+  /// The RFC 5322 Message-ID (lower case, without brackets); null when the provider has none.
+  internetMessageId     String?            @db.VarChar(998)
+  /// The conversation: `<provider>:<thread or conversation id>` of the first mailbox.
+  threadKey             String             @db.VarChar(400)
+  subject               String             @db.VarChar(998)
+  fromAddress           String             @db.VarChar(320)
+  fromName              String?            @db.VarChar(320)
+  toAddresses           String[]
+  ccAddresses           String[]
+  sentAt                DateTime           @db.Timestamptz(3)
+  /// Plain text (the text part, or derived from the HTML part).
+  bodyText              String
+  /// The HTML part as received (shown only in a sandboxed frame without scripts or loads).
+  bodyHtml              String?
+  /// Attachment names, types and sizes (no content is stored).
+  attachments           Json
+  /// A possible repeat of an e-mail logged by hand (CRM-4 CONTACT/EMAIL); both are kept.
+  duplicateOfActivityId String?            @db.Uuid
+  createdAt             DateTime           @default(now()) @db.Timestamptz(3)
+
+  site        Site                     @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  duplicateOf CrmActivity?             @relation(fields: [duplicateOfActivityId], references: [id], onDelete: Restrict)
+  mailboxes   CrmEmailMailboxMessage[]
+  links       CrmEmailLink[]
+
+  @@unique([id, siteId])
+  @@unique([siteId, internetMessageId])
+  @@index([siteId, threadKey, sentAt])
+  @@index([siteId, sentAt])
+  @@index([duplicateOfActivityId])
+}
+
+/// CRM-6: where a message was found (mailbox, provider ids, direction); the provider id is unique
+/// per mailbox, so a message is never imported twice.
+model CrmEmailMailboxMessage {
+  mailboxId         String            @db.Uuid
+  providerMessageId String            @db.VarChar(400)
+  messageId         String            @db.Uuid
+  siteId            String            @db.Uuid
+  providerThreadId  String?           @db.VarChar(400)
+  direction         CrmEmailDirection
+  createdAt         DateTime          @default(now()) @db.Timestamptz(3)
+
+  site    Site            @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  mailbox CrmMailbox      @relation(fields: [mailboxId, siteId], references: [id, siteId], onDelete: Restrict)
+  message CrmEmailMessage @relation(fields: [messageId, siteId], references: [id, siteId], onDelete: Restrict)
+
+  @@id([mailboxId, providerMessageId])
+  @@unique([mailboxId, messageId])
+  @@index([messageId, siteId])
+  @@index([siteId])
+}
+
+/// CRM-6: an e-mail linked to (confirmed) or suggested for a person or a company of its site.
+model CrmEmailLink {
+  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  siteId         String             @db.Uuid
+  messageId      String             @db.Uuid
+  personId       String?            @db.Uuid
+  companyId      String?            @db.Uuid
+  /// Shown in the CRM only when confirmed; suggestions wait for staff.
+  confirmed      Boolean
+  reason         CrmEmailLinkReason
+  /// The address that matched (lower case); null when set by staff.
+  matchedAddress String?            @db.VarChar(320)
+  /// Staff who set or confirmed it; null when the sync linked it.
+  actorUserId    String?            @db.Uuid
+  createdAt      DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime           @default(now()) @db.Timestamptz(3)
+
+  site    Site            @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  message CrmEmailMessage @relation(fields: [messageId, siteId], references: [id, siteId], onDelete: Restrict)
+  person  CrmPerson?      @relation(fields: [personId, siteId], references: [id, siteId], onDelete: Restrict)
+  company CrmCompany?     @relation(fields: [companyId, siteId], references: [id, siteId], onDelete: Restrict)
+  actor   User?           @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@unique([messageId, personId])
+  @@unique([messageId, companyId])
+  @@index([siteId, personId, confirmed])
+  @@index([siteId, companyId, confirmed])
+  @@index([personId, siteId])
+  @@index([companyId, siteId])
+  @@index([messageId, siteId])
+  @@index([actorUserId])
 }

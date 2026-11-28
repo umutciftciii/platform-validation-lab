@@ -30,6 +30,10 @@ const INFRASTRUCTURE = [
   // DP-291 (ADR-030 D6–D8): the queue and workers of the AI operation service run outside any
   // request (engine calls, the key read, system audit events); no table query, no raw SQL.
   "src/ai/runner/runner.service.ts",
+  // CRM-6 (ADR-032 D15): the e-mail sync worker runs outside any request (claim, store, fail
+  // through SECURITY DEFINER functions; system audit events), and the calls of those functions.
+  "src/crm/email/email-sync.service.ts",
+  "src/crm/email/email-sql.ts",
   "test/**",
 ];
 // DP-291 (ADR-030 D8; design §2): the AI module reads no lead, member or content data and cannot
@@ -95,6 +99,9 @@ const RAW_SQL_ALLOWED = [
   // field-by-field anonymisation (UPDATE … SET column = cleared value, = ANY(uuid[])); tagged
   // templates only, never *Unsafe. The database limits the role (migration dp_096).
   "src/leads/retention.ts",
+  // CRM-6 (ADR-032 D15): the calls of the e-mail integration's SECURITY DEFINER functions
+  // (email_oauth_*, email_mailbox_*, email_sync_*); tagged templates only, no table access.
+  "src/crm/email/email-sql.ts",
   "test/**",
 ];
 const RAW = "queryRaw|executeRaw|queryRawUnsafe|executeRawUnsafe|runCommandRaw|queryRawTyped";

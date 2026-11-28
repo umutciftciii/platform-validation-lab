@@ -58,7 +58,15 @@ export const StaffSessionResponseSchema = z.strictObject({
    * Content → Legal texts). Optional for older API answers (read as false).
    */
   features: z
-    .strictObject({ aiCenter: z.boolean(), legalTexts: z.boolean().optional() })
+    .strictObject({
+      aiCenter: z.boolean(),
+      legalTexts: z.boolean().optional(),
+      /**
+       * CRM-6 (ADR-032 D15): the e-mail integration is on (Owner Console) and the user holds one
+       * of its permissions; false hides its menu, tab and pages. The API answers 404 while off.
+       */
+      emailTracking: z.boolean().optional(),
+    })
     .optional(),
 });
 export type StaffSessionResponse = z.infer<typeof StaffSessionResponseSchema>;

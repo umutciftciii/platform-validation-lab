@@ -222,10 +222,22 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     // CRM-1 (ADR-032) adds the CRM area (one module, crm.*) and its navigation entry.
     const crm1 = (k: string) => k.startsWith("crm.") || k.startsWith("nav.items.crm.");
     expect(Object.keys(before).filter(crm1)).toEqual([]);
+    // CRM-6 (ADR-032 D15) adds the e-mail integration (one module, crmEmail.*) and its Owner
+    // Console module texts; no existing text changes.
+    const crm6 = (k: string) =>
+      k.startsWith("crmEmail.") || k.startsWith("owner.modules.email_tracking.");
+    expect(Object.keys(before).filter(crm6)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
-        (k) => !(k in before) && !ml13b(k) && !dp287(k) && !dp298(k) && !com2b(k) && !crm1(k),
+        (k) =>
+          !(k in before) &&
+          !ml13b(k) &&
+          !dp287(k) &&
+          !dp298(k) &&
+          !com2b(k) &&
+          !crm1(k) &&
+          !crm6(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",
