@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
+  ADMIN_CRM_CALENDAR_SYNC_API,
   ADMIN_CRM_MEETINGS_API,
+  CrmCalendarOverviewResponseSchema,
   CrmMeetingListResponseSchema,
   type CrmMeetingStatus,
 } from "@dream/contracts";
@@ -12,6 +14,7 @@ import {
   MeetingList,
   type CalendarFormats,
 } from "../../../../components/crm/calendar-view";
+import { ConnectCalendar, ConnectionList } from "../../../../components/crm/calendar-connections";
 import { IcsButton } from "../../../../components/crm/meeting-actions";
 import { Icon } from "../../../../components/icons";
 import { buttonStyles, cx, EmptyState, ErrorState, Panel } from "../../../../components/ui";
@@ -52,6 +55,10 @@ function one(value: string | string[] | undefined): string | undefined {
  * staff member; the upcoming meetings beside it; overlaps marked. Staff who may plan start a
  * meeting from here (a day's "+" or "Plan meeting"); the shown range downloads as an .ics file.
  * Times are Amsterdam time (the admin's zone).
+ *
+ * CRM R2 (ADR-032 D17): with the calendar integration on, the "External calendars" panel below
+ * connects one's own Google / Microsoft calendar, chooses the target calendar and shows each
+ * connection's state, last successful sync and last error. The calendar above never depends on it.
  */
 export default async function CalendarPage({ searchParams }: PageProps<"/crm/calendar">) {
   const session = await requireStaffSession();
@@ -76,12 +83,17 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
     ...(statusParam ? { status: statusParam } : {}),
     ...(owner ? { ownerUserId: owner } : {}),
   }).toString();
-  const [res, upcomingRes] = await Promise.all([
+  const [res, upcomingRes, syncRes] = await Promise.all([
     serverRead(`${ADMIN_CRM_MEETINGS_API}?${listQuery}`, CrmMeetingListResponseSchema),
     serverRead(
       `${ADMIN_CRM_MEETINGS_API}?${new URLSearchParams({ upcoming: "1", ...(owner ? { ownerUserId: owner } : {}) }).toString()}`,
       CrmMeetingListResponseSchema,
     ),
+    // Only while the owner keeps the integration on (the API answers 404 otherwise) and for
+    // staff who connect or manage calendars (403 otherwise: the panel is not shown).
+    session.features?.calendarSync === true
+      ? serverRead(ADMIN_CRM_CALENDAR_SYNC_API, CrmCalendarOverviewResponseSchema)
+      : Promise.resolve(null),
   ]);
 
   const header = (actions?: ReactNode) => (
@@ -92,6 +104,57 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
       actions={actions}
     />
   );
+  // CRM R2: the external calendars panel; shown also to staff who manage the site's connections
+  // without reading the CRM (calendar_admin:manage, e.g. a site admin: the meetings answer 403).
+  const external =
+    syncRes && (syncRes.ok || (syncRes.status !== 403 && syncRes.status !== 404)) ? (
+      <Panel
+        key="external"
+        id="external"
+        title={t("crmCalendarSync.panel.title")}
+        description={t("crmCalendarSync.panel.description")}
+      >
+        {syncRes.ok ? (
+          <div key="ok" className="space-y-4">
+            <p className="rounded-xl border border-line bg-surface-2/60 px-4 py-3 text-sm text-ink-2">
+              {t(`crmCalendarSync.transport.${syncRes.data.transport}`)}{" "}
+              {syncRes.data.transport !== "off"
+                ? syncRes.data.syncIntervalSeconds > 0
+                  ? t("crmCalendarSync.transport.interval", {
+                      minutes: String(
+                        Math.max(1, Math.round(syncRes.data.syncIntervalSeconds / 60)),
+                      ),
+                    })
+                  : t("crmCalendarSync.transport.noWorker")
+                : null}
+            </p>
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+              {syncRes.data.sites.some((s) => s.canConnect) ? (
+                <section key="connect" aria-label={t("crmCalendarSync.connect.title")}>
+                  <h3 className="mb-3 text-sm font-semibold text-ink">
+                    {t("crmCalendarSync.connect.title")}
+                  </h3>
+                  <ConnectCalendar overview={syncRes.data} />
+                </section>
+              ) : null}
+              <section aria-label={t("crmCalendarSync.connections.title")}>
+                <h3 className="mb-3 text-sm font-semibold text-ink">
+                  {t("crmCalendarSync.connections.title")}
+                </h3>
+                <ConnectionList
+                  connections={syncRes.data.connections}
+                  invitesAllowed={syncRes.data.invitesAllowed}
+                />
+              </section>
+            </div>
+          </div>
+        ) : (
+          <p key="failed" role="alert" className="text-sm text-danger">
+            {t("crmCalendarSync.panel.loadFailed")}
+          </p>
+        )}
+      </Panel>
+    ) : null;
   if (!res.ok) {
     return (
       <div className="space-y-8">
@@ -107,6 +170,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
             </ErrorState>
           )}
         </div>
+        {external}
       </div>
     );
   }
@@ -313,6 +377,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
       {meetings.length === 0 ? (
         <p className="text-sm text-ink-3">{t("crmMeetings.calendar.empty")}</p>
       ) : null}
+      {external ? <div key="external">{external}</div> : null}
     </div>
   );
 }

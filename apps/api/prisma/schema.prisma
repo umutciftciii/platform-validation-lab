@@ -188,6 +188,10 @@ model User {
   crmMeetingsOwned            CrmMeeting[]                  @relation("CrmMeetingOwner")
   crmMeetingsCreated          CrmMeeting[]                  @relation("CrmMeetingCreatedBy")
   crmMeetingsUpdated          CrmMeeting[]                  @relation("CrmMeetingUpdatedBy")
+  // CRM R2 (DP-352, ADR-032 D17): calendar accounts this staff user connected, disconnected.
+  crmCalendarConnectionsOwned CrmCalendarConnection[]       @relation("CrmCalendarConnectionOwner")
+  crmCalendarConnectionsEnded CrmCalendarConnection[]       @relation("CrmCalendarConnectionDisconnectedBy")
+  crmCalendarOAuthStates      CrmCalendarOAuthState[]
 
   @@index([kind, status])
 }
@@ -263,6 +267,9 @@ model Site {
   crmEmailLinks                CrmEmailLink[]
   crmMeetings                  CrmMeeting[]
   crmMeetingPeople             CrmMeetingPerson[]
+  // CRM R2 (ADR-032 D17): the site's connected calendars and the meetings mapped to them.
+  crmCalendarConnections       CrmCalendarConnection[]
+  crmCalendarEventLinks        CrmCalendarEventLink[]
 }
 
 /// A user's relation to one site. Site-scoped role assignments only count while it is ACTIVE.
@@ -3093,6 +3100,8 @@ model CrmMeeting {
   updatedBy User               @relation("CrmMeetingUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
   activity  CrmActivity?       @relation(fields: [activityId], references: [id], onDelete: Restrict)
   people    CrmMeetingPerson[]
+  /// CRM R2: where the meeting is written in external calendars.
+  calendarLinks CrmCalendarEventLink[]
 
   @@unique([id, siteId])
   @@index([siteId, startsAt])
@@ -3118,4 +3127,143 @@ model CrmMeetingPerson {
   @@index([meetingId, siteId])
   @@index([personId, siteId])
   @@index([siteId])
+}
+
+/// CRM R2 (DP-352, ADR-032 D17): the external calendar providers.
+enum CrmCalendarProvider {
+  GOOGLE
+  MICROSOFT
+}
+
+/// CRM R2: CONNECTED writes; ERROR retries with back-off; REAUTH_REQUIRED waits for the owner to
+/// connect again (the provider refused the grant); DISCONNECTED keeps no tokens.
+enum CrmCalendarConnectionStatus {
+  CONNECTED
+  ERROR
+  REAUTH_REQUIRED
+  DISCONNECTED
+}
+
+/// CRM R2: a meeting's mapping to one calendar (see the contract crm-calendar-sync.ts).
+enum CrmCalendarLinkStatus {
+  PENDING
+  SYNCED
+  ERROR
+  CONFLICT
+  EXTERNAL_CHANGED
+  EXTERNAL_DELETED
+  CANCELLED
+  REMOVED
+}
+
+/// CRM R2: a staff member's connected calendar account on a site (Google Calendar, Microsoft
+/// Outlook Calendar). Written only by SECURITY DEFINER functions (migration crm_r2).
+model CrmCalendarConnection {
+  id               String                      @id @db.Uuid
+  siteId           String                      @db.Uuid
+  provider         CrmCalendarProvider
+  /// The account's address (lower case), as the provider reports it.
+  address          String                      @db.VarChar(254)
+  /// The staff member who connected it; their meetings on the site are written there.
+  ownerUserId      String                      @db.Uuid
+  status           CrmCalendarConnectionStatus @default(CONNECTED)
+  /// Encrypted OAuth tokens (secret-box, DP_CALENDAR_ENC_KEYS); no SELECT for dp_app. Null once
+  /// disconnected.
+  tokenCiphertext  String?
+  /// The target calendar (provider id) and its name; null until the owner chooses one.
+  calendarId       String?                     @db.VarChar(1024)
+  calendarName     String?                     @db.VarChar(300)
+  /// The owner switched invitations to attendees on (only where the deployment allows them).
+  inviteAttendees  Boolean                     @default(false)
+  lastSyncAt       DateTime?                   @db.Timestamptz(3)
+  lastSuccessAt    DateTime?                   @db.Timestamptz(3)
+  /// A reason code (never a provider message).
+  lastErrorCode    String?                     @db.VarChar(64)
+  lastErrorAt      DateTime?                   @db.Timestamptz(3)
+  connectedAt      DateTime                    @default(now()) @db.Timestamptz(3)
+  disconnectedAt   DateTime?                   @db.Timestamptz(3)
+  disconnectedById String?                     @db.Uuid
+  version          Int                         @default(0)
+  createdAt        DateTime                    @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime                    @default(now()) @db.Timestamptz(3)
+
+  site           Site                   @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  owner          User                   @relation("CrmCalendarConnectionOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  disconnectedBy User?                  @relation("CrmCalendarConnectionDisconnectedBy", fields: [disconnectedById], references: [id], onDelete: Restrict)
+  links          CrmCalendarEventLink[]
+
+  @@unique([id, siteId])
+  @@index([siteId, ownerUserId])
+  @@index([ownerUserId])
+  @@index([disconnectedById])
+}
+
+/// CRM R2: a calendar consent in progress (hashed state, encrypted PKCE verifier, 10 minutes,
+/// used once).
+model CrmCalendarOAuthState {
+  id                 String              @id @db.Uuid
+  stateHash          String              @unique @db.Char(64)
+  userId             String              @db.Uuid
+  siteId             String              @db.Uuid
+  provider           CrmCalendarProvider
+  verifierCiphertext String
+  expiresAt          DateTime            @db.Timestamptz(3)
+  usedAt             DateTime?           @db.Timestamptz(3)
+  connectionId       String?             @db.Uuid
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// CRM R2: the lasting mapping of a CRM meeting to the event written for it in one calendar of a
+/// connection. Queued by the meeting trigger, written by the sync worker (SECURITY DEFINER).
+model CrmCalendarEventLink {
+  id              String                @id @db.Uuid
+  siteId          String                @db.Uuid
+  meetingId       String                @db.Uuid
+  connectionId    String                @db.Uuid
+  /// The calendar the event lives in (a later change of the connection's calendar removes it).
+  calendarId      String                @db.VarChar(1024)
+  status          CrmCalendarLinkStatus @default(PENDING)
+  /// Creation round: part of the idempotent event id, +1 when an event deleted outside is
+  /// created again.
+  generation      Int                   @default(0)
+  externalEventId String?               @db.VarChar(1024)
+  /// The provider's version of the event as last written or accepted (etag / changeKey).
+  externalEtag    String?               @db.VarChar(300)
+  externalUrl     String?               @db.VarChar(2000)
+  /// The meeting version to write, and the one written last.
+  wantedVersion   Int                   @default(0)
+  syncedVersion   Int?
+  /// Why the event is to be removed (meeting_cancelled, owner_changed, calendar_changed), or null.
+  removal         String?               @db.VarChar(32)
+  /// A staff decision waiting for the worker: apply_crm, keep_external, recreate.
+  decision        String?               @db.VarChar(32)
+  invitesSent     Boolean               @default(false)
+  lastSyncedAt    DateTime?             @db.Timestamptz(3)
+  lastErrorCode   String?               @db.VarChar(64)
+  lastErrorAt     DateTime?             @db.Timestamptz(3)
+  failures        Int                   @default(0)
+  /// When the next write is due (null: nothing to write).
+  nextAttemptAt   DateTime?             @db.Timestamptz(3)
+  /// When the event is next read back (changed or deleted outside?).
+  nextCheckAt     DateTime?             @db.Timestamptz(3)
+  leaseToken      String?               @db.Uuid
+  leaseUntil      DateTime?             @db.Timestamptz(3)
+  createdAt       DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime              @default(now()) @db.Timestamptz(3)
+
+  site       Site                  @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  meeting    CrmMeeting            @relation(fields: [meetingId, siteId], references: [id, siteId], onDelete: Restrict)
+  connection CrmCalendarConnection @relation(fields: [connectionId, siteId], references: [id, siteId], onDelete: Restrict)
+
+  @@unique([meetingId, connectionId, calendarId])
+  @@index([meetingId, siteId])
+  @@index([connectionId, siteId])
+  @@index([siteId])
+  @@index([nextAttemptAt])
+  @@index([nextCheckAt])
 }

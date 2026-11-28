@@ -28,6 +28,7 @@ import { leads } from "./leads/tr";
 import { crm } from "./crm/tr";
 import { crmEmail } from "./crm-email/tr";
 import { crmMeetings } from "./crm-meetings/tr";
+import { crmCalendarSync } from "./crm-calendar-sync/tr";
 import { staff } from "./staff/tr";
 import { owner } from "./owner/tr";
 import { dashboard } from "./dashboard/tr";
@@ -419,6 +420,8 @@ export const tr: Messages = {
   crmEmail,
   /** CRM R1 (DP-351, ADR-032 D16): meeting planning and the CRM calendar (./crm-meetings/). */
   crmMeetings,
+  /** CRM R2 (DP-352, ADR-032 D17): the external calendar integration (./crm-calendar-sync/). */
+  crmCalendarSync,
   staff,
   owner,
   dashboard,
