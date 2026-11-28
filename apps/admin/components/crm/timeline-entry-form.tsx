@@ -5,6 +5,10 @@
  * show; the time defaults to now. An e-mail is logged by hand (direction, subject, sender,
  * recipient, the text): no mailbox is connected (CRM-6). The entry joins the contact history at
  * once; it is never changed or deleted.
+ *
+ * CRM R1 (DP-351, ADR-032 D16): the history records what took place, so a time in the future is
+ * refused here already (it was the API's generic "invalid request") with a pointer to planning a
+ * meeting instead.
  */
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
@@ -24,6 +28,9 @@ import { buttonStyles, cx, Spinner } from "../ui";
 const KINDS = ["NOTE", "CALL", "MEETING", "EMAIL"] as const;
 export type TimelineEntryKind = (typeof KINDS)[number];
 type Kind = TimelineEntryKind;
+
+/** Clock skew the API allows for a contact's time (CRM-4). */
+const FUTURE_SKEW_MS = 5 * 60_000;
 
 /** `datetime-local` (the browser's time zone) to ISO; empty: now. */
 function toIso(local: string): string {
@@ -94,6 +101,10 @@ export function TimelineEntryForm({
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (kind !== "NOTE" && when && Date.parse(toIso(when)) > Date.now() + FUTURE_SKEW_MS) {
+      setMessage({ kind: "error", text: t("crm.timeline.form.notFuture") });
+      return;
+    }
     const entry = input();
     if (typeof entry === "string") {
       setMessage({ kind: "error", text: entry });

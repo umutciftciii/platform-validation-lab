@@ -107,6 +107,9 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   CrmEmailMessage: { nullable: false },
   CrmEmailMailboxMessage: { nullable: false },
   CrmEmailLink: { nullable: false },
+  // CRM R1 (DP-351, ADR-032 D16): a site's planned meetings and their people.
+  CrmMeeting: { nullable: false },
+  CrmMeetingPerson: { nullable: false },
 };
 
 export interface RelationDef {
@@ -184,6 +187,10 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmMailboxesDisconnected: { model: "CrmMailbox", list: true },
     crmMailboxOAuthStates: { model: "CrmMailboxOAuthState", list: true },
     crmEmailLinks: { model: "CrmEmailLink", list: true },
+    // CRM R1: meetings the user is responsible for, created and last changed.
+    crmMeetingsOwned: { model: "CrmMeeting", list: true },
+    crmMeetingsCreated: { model: "CrmMeeting", list: true },
+    crmMeetingsUpdated: { model: "CrmMeeting", list: true },
   },
   SystemOwner: {
     user: { model: "User", list: false },
@@ -237,6 +244,8 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmEmailMessages: { model: "CrmEmailMessage", list: true },
     crmEmailMailboxMessages: { model: "CrmEmailMailboxMessage", list: true },
     crmEmailLinks: { model: "CrmEmailLink", list: true },
+    crmMeetings: { model: "CrmMeeting", list: true },
+    crmMeetingPeople: { model: "CrmMeetingPerson", list: true },
   },
   Membership: {
     user: { model: "User", list: false },
@@ -610,6 +619,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     activitiesFrom: { model: "CrmActivity", list: true },
     activitiesTo: { model: "CrmActivity", list: true },
     emailLinks: { model: "CrmEmailLink", list: true },
+    meetings: { model: "CrmMeeting", list: true },
   },
   CrmPerson: {
     site: { model: "Site", list: false },
@@ -622,6 +632,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     activitiesFrom: { model: "CrmActivity", list: true },
     activitiesTo: { model: "CrmActivity", list: true },
     emailLinks: { model: "CrmEmailLink", list: true },
+    meetings: { model: "CrmMeetingPerson", list: true },
   },
   CrmPersonLead: {
     site: { model: "Site", list: false },
@@ -642,6 +653,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     fromOwner: { model: "User", list: false },
     toOwner: { model: "User", list: false },
     emailDuplicates: { model: "CrmEmailMessage", list: true },
+    meeting: { model: "CrmMeeting", list: false },
   },
   // CRM-6 (ADR-032 D15).
   CrmMailbox: {
@@ -670,6 +682,21 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     person: { model: "CrmPerson", list: false },
     company: { model: "CrmCompany", list: false },
     actor: { model: "User", list: false },
+  },
+  // CRM R1 (DP-351, ADR-032 D16).
+  CrmMeeting: {
+    site: { model: "Site", list: false },
+    company: { model: "CrmCompany", list: false },
+    owner: { model: "User", list: false },
+    createdBy: { model: "User", list: false },
+    updatedBy: { model: "User", list: false },
+    activity: { model: "CrmActivity", list: false },
+    people: { model: "CrmMeetingPerson", list: true },
+  },
+  CrmMeetingPerson: {
+    site: { model: "Site", list: false },
+    meeting: { model: "CrmMeeting", list: false },
+    person: { model: "CrmPerson", list: false },
   },
 };
 

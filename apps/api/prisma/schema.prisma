@@ -184,6 +184,10 @@ model User {
   crmMailboxesDisconnected    CrmMailbox[]                  @relation("CrmMailboxDisconnectedBy")
   crmMailboxOAuthStates       CrmMailboxOAuthState[]
   crmEmailLinks               CrmEmailLink[]
+  // CRM R1 (DP-351, ADR-032 D16): meetings the user is responsible for, created and last changed.
+  crmMeetingsOwned            CrmMeeting[]                  @relation("CrmMeetingOwner")
+  crmMeetingsCreated          CrmMeeting[]                  @relation("CrmMeetingCreatedBy")
+  crmMeetingsUpdated          CrmMeeting[]                  @relation("CrmMeetingUpdatedBy")
 
   @@index([kind, status])
 }
@@ -257,6 +261,8 @@ model Site {
   crmEmailMessages             CrmEmailMessage[]
   crmEmailMailboxMessages      CrmEmailMailboxMessage[]
   crmEmailLinks                CrmEmailLink[]
+  crmMeetings                  CrmMeeting[]
+  crmMeetingPeople             CrmMeetingPerson[]
 }
 
 /// A user's relation to one site. Site-scoped role assignments only count while it is ACTIVE.
@@ -2673,6 +2679,7 @@ model CrmCompany {
   activitiesFrom CrmActivity[] @relation("CrmActivityFromCompany")
   activitiesTo   CrmActivity[] @relation("CrmActivityToCompany")
   emailLinks     CrmEmailLink[]
+  meetings       CrmMeeting[]
 
   @@unique([id, siteId])
   @@unique([siteId, identityKey])
@@ -2721,6 +2728,7 @@ model CrmPerson {
   activitiesFrom CrmActivity[]   @relation("CrmActivityFromPerson")
   activitiesTo   CrmActivity[]   @relation("CrmActivityToPerson")
   emailLinks     CrmEmailLink[]
+  meetings       CrmMeetingPerson[]
 
   @@unique([id, siteId])
   @@index([siteId, companyId])
@@ -2800,6 +2808,8 @@ model CrmActivity {
   toOwner     User?       @relation("CrmActivityToOwner", fields: [toOwnerUserId], references: [id], onDelete: Restrict)
   /// CRM-6: synchronised e-mails that may repeat this e-mail logged by hand.
   emailDuplicates CrmEmailMessage[]
+  /// CRM R1: the planned meeting this logged MEETING entry completed.
+  meeting         CrmMeeting?
 
   @@index([siteId, companyId, seq])
   @@index([siteId, companyId, occurredAt])
@@ -3030,4 +3040,82 @@ model CrmEmailLink {
   @@index([companyId, siteId])
   @@index([messageId, siteId])
   @@index([actorUserId])
+}
+
+// =============================================================================================
+// CRM R1 (DP-351, ADR-032 D16): meetings planned ahead and the CRM calendar. A meeting is not a
+// contact-history entry: it may lie in the future. Completing it writes the logged MEETING entry
+// ("CrmActivity" CONTACT) in the same transaction; a completed or cancelled meeting is final.
+// Written only by staff with crm:manage on the site (row-level security, guard); never deleted.
+// =============================================================================================
+
+enum CrmMeetingStatus {
+  PLANNED
+  COMPLETED
+  CANCELLED
+}
+
+model CrmMeeting {
+  id              String           @id @default(uuid(7)) @db.Uuid
+  siteId          String           @db.Uuid
+  /// The company it is with (same site), or null when it is with people only.
+  companyId       String?          @db.Uuid
+  title           String           @db.VarChar(200)
+  description     String?          @db.VarChar(4000)
+  startsAt        DateTime         @db.Timestamptz(3)
+  endsAt          DateTime         @db.Timestamptz(3)
+  location        String?          @db.VarChar(300)
+  /// An http(s) link of an online meeting.
+  onlineUrl       String?          @db.VarChar(500)
+  /// The responsible staff member: crm:manage on the site when set or changed (database).
+  ownerUserId     String           @db.Uuid
+  /// Minutes before the start (5, 10, 15, 30, 60, 120, 1440, 2880), or none.
+  reminderMinutes Int?
+  status          CrmMeetingStatus @default(PLANNED)
+  /// Outcome notes, written on completion.
+  notes           String?          @db.VarChar(4000)
+  cancelReason    String?          @db.VarChar(500)
+  completedAt     DateTime?        @db.Timestamptz(3)
+  cancelledAt     DateTime?        @db.Timestamptz(3)
+  /// The contact-history entry written on completion (same site).
+  activityId      String?          @unique @db.Uuid
+  /// Optimistic concurrency: +1 on every change (database).
+  version         Int              @default(0)
+  createdById     String           @db.Uuid
+  updatedById     String           @db.Uuid
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime         @default(now()) @db.Timestamptz(3)
+
+  site      Site               @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  company   CrmCompany?        @relation(fields: [companyId, siteId], references: [id, siteId], onDelete: Restrict)
+  owner     User               @relation("CrmMeetingOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  createdBy User               @relation("CrmMeetingCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User               @relation("CrmMeetingUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  activity  CrmActivity?       @relation(fields: [activityId], references: [id], onDelete: Restrict)
+  people    CrmMeetingPerson[]
+
+  @@unique([id, siteId])
+  @@index([siteId, startsAt])
+  @@index([siteId, ownerUserId, startsAt])
+  @@index([companyId, siteId])
+  @@index([ownerUserId])
+  @@index([createdById])
+  @@index([updatedById])
+}
+
+/// CRM R1: the people of a meeting (same site). Changed only while the meeting is PLANNED.
+model CrmMeetingPerson {
+  meetingId String   @db.Uuid
+  siteId    String   @db.Uuid
+  personId  String   @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  site    Site       @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  meeting CrmMeeting @relation(fields: [meetingId, siteId], references: [id, siteId], onDelete: Restrict)
+  person  CrmPerson  @relation(fields: [personId, siteId], references: [id, siteId], onDelete: Restrict)
+
+  @@id([meetingId, personId])
+  @@index([meetingId, siteId])
+  @@index([personId, siteId])
+  @@index([siteId])
 }

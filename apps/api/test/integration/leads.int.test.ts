@@ -50,6 +50,9 @@ import {
   CrmEmailReviewResponseSchema,
   CrmEmailThreadsResponseSchema,
   CrmMailboxResponseSchema,
+  CrmMeetingConflictsResponseSchema,
+  CrmMeetingListResponseSchema,
+  CrmMeetingResponseSchema,
   ErrorBodySchema,
   LEAD_CONTACT_NOTICE,
   LEAD_MARKETING_CONSENT,
@@ -8476,5 +8479,430 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     await switchModule(true);
     expect((await crm(officer, "GET", `/email/messages/${msgId["g1"]}`)).status).toBe(200);
     expect((await sync.runOnce()).stored).toBe(1);
+  });
+});
+
+describe("CRM R1 meetings and the CRM calendar (ADR-032 D16, DP-351)", () => {
+  let mgr: Staff; // sales_crm_user @ BV
+  let mgr2: Staff; // sales_crm_user @ BV
+  let mgrCom: Staff; // sales_crm_user @ CORPORATE
+  let officer: Staff; // platform_customer_data_officer: reads every site, plans nothing
+  let editor: Staff; // site_admin @ BV: no customer data
+  let company: string;
+  let other: string;
+  let pia: string; // works at `company`
+  let lars: string; // no company
+  let comPerson: string; // CORPORATE
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const plan = async (who: Staff, body: Record<string, unknown>, status = 201) => {
+    const r = await crm(who, "POST", "/meetings", body);
+    expect(r.status, JSON.stringify(r.body)).toBe(status);
+    return status < 300 ? CrmMeetingResponseSchema.parse(r.body).meeting : null;
+  };
+  const base = () => ({
+    siteId: BV,
+    title: "Plant visit",
+    description: "Tour of the blending plant",
+    startsAt: at(48),
+    endsAt: at(49),
+    location: "Rotterdam, Waalhaven",
+    ownerUserId: mgr.userId,
+    reminderMinutes: 30,
+    companyId: company,
+    personIds: [pia],
+  });
+
+  beforeAll(async () => {
+    mgr = await staff("r1-mgr", [], root.userId, undefined, { memberships: [BV] });
+    mgr2 = await staff("r1-mgr2", [], root.userId, undefined, { memberships: [BV] });
+    mgrCom = await staff("r1-com", [], root.userId, undefined, { memberships: [COM] });
+    officer = await staff("r1-officer", [], root.userId);
+    editor = await staff("r1-editor", [{ role: "site_admin", site: BV }], root.userId);
+    await assignRole(mgr, "sales_crm_user", BV);
+    await assignRole(mgr2, "sales_crm_user", BV);
+    await assignRole(mgrCom, "sales_crm_user", COM);
+    await assignRole(officer, "platform_customer_data_officer", null);
+    const make = async (who: Staff, siteId: string, name: string) => {
+      const r = await crm(who, "POST", "/companies", { siteId, name });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return CrmCompanyResponseSchema.parse(r.body).company.id;
+    };
+    company = await make(mgr, BV, "R1 Harbour Oils");
+    other = await make(mgr, BV, "R1 Other Fuels");
+    const person = async (who: Staff, siteId: string, firstName: string, companyId?: string) => {
+      const r = await crm(who, "POST", "/people", {
+        siteId,
+        firstName,
+        lastName: "R1",
+        ...(companyId ? { companyId } : {}),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return CrmPersonCreatedResponseSchema.parse(r.body).person.id;
+    };
+    pia = await person(mgr, BV, "Pia", company);
+    lars = await person(mgr, BV, "Lars");
+    comPerson = await person(mgrCom, COM, "Cora");
+  });
+
+  it("plans a meeting in the future with a company and people, audited without its text", async () => {
+    const m = (await plan(mgr, base()))!;
+    expect(m).toMatchObject({
+      status: "PLANNED",
+      title: "Plant visit",
+      company: { id: company, name: "R1 Harbour Oils" },
+      people: [{ id: pia, displayName: "Pia R1" }],
+      owner: { id: mgr.userId, active: true },
+      reminderMinutes: 30,
+      version: 0,
+      canManage: true,
+      activityId: null,
+    });
+    expect(Date.parse(m.remindAt!)).toBe(Date.parse(m.startsAt) - 30 * 60_000);
+    const row = await owner.crmMeeting.findUniqueOrThrow({ where: { id: m.id } });
+    expect(row.createdById).toBe(mgr.userId);
+    // A plan is not a contact: nothing joins the contact history yet.
+    expect(await owner.crmActivity.count({ where: { companyId: company, kind: "CONTACT" } })).toBe(
+      0,
+    );
+    const audit = await lastAudit("crm.meeting_created");
+    expect(audit).toMatchObject({ resourceType: "crm_meeting", resourceId: m.id, siteId: BV });
+    expect(audit?.metadata).toMatchObject({ companyId: company, personCount: 1, overlaps: 0 });
+    expect(JSON.stringify(audit)).not.toMatch(/Plant visit|blending|Waalhaven/);
+    // Read: the calendar, the meeting, a reader without planning rights.
+    const one = CrmMeetingResponseSchema.parse(
+      (await crm(officer, "GET", `/meetings/${m.id}`)).body,
+    );
+    expect(one.meeting.canManage).toBe(false);
+  });
+
+  it("refuses what cannot be planned, naming the field", async () => {
+    const bad = async (body: Record<string, unknown>, detail: { path: string; rule?: string }) => {
+      const r = await crm(mgr, "POST", "/meetings", body);
+      expectError(r, 400, "VALIDATION_FAILED");
+      const details = ErrorBodySchema.parse(r.body).error.details as {
+        path: string;
+        rule: string;
+      }[];
+      expect(
+        details.map((d) => d.path),
+        JSON.stringify(details),
+      ).toContain(detail.path);
+      if (detail.rule) expect(details).toContainEqual(detail);
+    };
+    await bad({ ...base(), endsAt: base().startsAt }, { path: "endsAt", rule: "custom" });
+    await bad({ ...base(), endsAt: at(48 + 15 * 24) }, { path: "endsAt", rule: "custom" });
+    await bad({ ...base(), companyId: null, personIds: [] }, { path: "companyId", rule: "custom" });
+    await bad({ ...base(), onlineUrl: "javascript:alert(1)" }, { path: "onlineUrl" });
+    await bad({ ...base(), reminderMinutes: 7 }, { path: "reminderMinutes" });
+    await bad({ ...base(), personIds: [comPerson] }, { path: "personIds", rule: "not_here" });
+    await bad(
+      { ...base(), ownerUserId: editor.userId },
+      { path: "ownerUserId", rule: "owner_not_eligible" },
+    );
+    // No customer-data role: no planning; another site's staff cannot plan here.
+    expect((await crm(editor, "POST", "/meetings", base())).status).toBe(403);
+    expect((await crm(officer, "POST", "/meetings", base())).status).toBe(403);
+    expect((await crm(mgrCom, "POST", "/meetings", base())).status).toBe(403);
+    expect(await owner.crmMeeting.count({ where: { title: "Plant visit" } })).toBe(1);
+  });
+
+  it("warns about an overlap with the same staff member or person and saves when confirmed", async () => {
+    const clash = {
+      ...base(),
+      title: "Price talk",
+      startsAt: at(48.5),
+      endsAt: at(49.5),
+      companyId: other,
+      personIds: [],
+    };
+    expectError(await crm(mgr, "POST", "/meetings", clash), 409, "CONFLICT_STATE", {
+      path: "startsAt",
+      rule: "meeting_conflict",
+    });
+    const q = new URLSearchParams({
+      siteId: BV,
+      startsAt: clash.startsAt,
+      endsAt: clash.endsAt,
+      ownerUserId: mgr.userId,
+    });
+    const found = CrmMeetingConflictsResponseSchema.parse(
+      (await crm(mgr, "GET", `/meetings/conflicts?${q.toString()}`)).body,
+    );
+    expect(found.conflicts).toHaveLength(1);
+    expect(found.conflicts[0]).toMatchObject({ title: "Plant visit", sameOwner: true });
+    // Another staff member with the same person overlaps too; a different person does not.
+    expectError(
+      await crm(mgr, "POST", "/meetings", { ...clash, ownerUserId: mgr2.userId, personIds: [pia] }),
+      409,
+      "CONFLICT_STATE",
+      { path: "startsAt", rule: "meeting_conflict" },
+    );
+    await plan(mgr, { ...clash, ownerUserId: mgr2.userId, personIds: [lars] });
+    const saved = (await plan(mgr, { ...clash, allowConflict: true }))!;
+    expect((await lastAudit("crm.meeting_created"))?.metadata).toMatchObject({ overlaps: 1 });
+    // Back to back is no overlap.
+    await plan(mgr, { ...clash, title: "Follow-up", startsAt: saved.endsAt, endsAt: at(50.5) });
+  });
+
+  it("changes a planned meeting (time, people, responsible) with optimistic concurrency", async () => {
+    const m = (await plan(mgr, {
+      ...base(),
+      title: "Contract review",
+      startsAt: at(96),
+      endsAt: at(97),
+    }))!;
+    const change = {
+      title: "Contract review (moved)",
+      startsAt: at(120),
+      endsAt: at(121.5),
+      onlineUrl: "https://meet.example/r1",
+      ownerUserId: mgr2.userId,
+      reminderMinutes: null,
+      companyId: company,
+      personIds: [lars],
+      version: 0,
+    };
+    const r = await crm(mgr, "POST", `/meetings/${m.id}`, change);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const after = CrmMeetingResponseSchema.parse(r.body).meeting;
+    expect(after).toMatchObject({
+      title: "Contract review (moved)",
+      version: 1,
+      owner: { id: mgr2.userId },
+      people: [{ id: lars }],
+      reminderMinutes: null,
+      remindAt: null,
+      onlineUrl: "https://meet.example/r1",
+      location: null,
+    });
+    expect((await lastAudit("crm.meeting_updated"))?.metadata).toMatchObject({
+      peopleAdded: 1,
+      peopleRemoved: 1,
+    });
+    expectError(await crm(mgr, "POST", `/meetings/${m.id}`, change), 409, "CONFLICT_STATE", {
+      path: "version",
+      rule: "stale",
+    });
+  });
+
+  it("reads the calendar by range, upcoming and earlier, by company (its people too) and person", async () => {
+    const range = (from: string, to: string, extra: Record<string, string> = {}) =>
+      crm(mgr, "GET", `/meetings?${new URLSearchParams({ from, to, ...extra }).toString()}`);
+    const res = await range(at(0), at(24 * 30));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const all = CrmMeetingListResponseSchema.parse(res.body);
+    expect(all.meetings.length).toBeGreaterThanOrEqual(5);
+    const starts = all.meetings.map((m) => Date.parse(m.startsAt));
+    expect([...starts].sort((a, b) => a - b)).toEqual(starts);
+    expect(all.sites.find((s) => s.site.id === BV)).toMatchObject({ canManage: true });
+    expect(all.sites.find((s) => s.site.id === BV)?.owners.map((o) => o.id)).toEqual(
+      expect.arrayContaining([mgr.userId, mgr2.userId]),
+    );
+    const mine = CrmMeetingListResponseSchema.parse(
+      (await range(at(0), at(24 * 30), { ownerUserId: mgr2.userId })).body,
+    );
+    expect(mine.meetings.every((m) => m.owner.id === mgr2.userId)).toBe(true);
+    // The company filter: the company's own meetings and those with its people (Pia).
+    const harbourRes = await crm(mgr, "GET", `/meetings?upcoming=1&companyId=${company}`);
+    expect(harbourRes.status, JSON.stringify(harbourRes.body)).toBe(200);
+    const harbour = CrmMeetingListResponseSchema.parse(harbourRes.body);
+    expect(harbour.meetings.map((m) => m.title)).toEqual(
+      expect.arrayContaining(["Plant visit", "Contract review (moved)"]),
+    );
+    const larsMeetings = CrmMeetingListResponseSchema.parse(
+      (await crm(mgr, "GET", `/meetings?upcoming=1&personId=${lars}`)).body,
+    );
+    expect(larsMeetings.meetings.every((m) => m.people.some((p) => p.id === lars))).toBe(true);
+    expectError(await range(at(0), at(24 * 46)), 400, "VALIDATION_FAILED", {
+      path: "to",
+      rule: "range",
+    });
+    expectError(await crm(mgr, "GET", "/meetings"), 400, "VALIDATION_FAILED", {
+      path: "from",
+      rule: "required",
+    });
+    // Another site's staff see none of them; the meeting itself is a 404 for them.
+    const com = CrmMeetingListResponseSchema.parse((await range(at(0), at(24 * 30))).body);
+    expect(com.meetings.length).toBeGreaterThan(0);
+    const comView = CrmMeetingListResponseSchema.parse(
+      (
+        await crm(
+          mgrCom,
+          "GET",
+          `/meetings?${new URLSearchParams({ from: at(0), to: at(24 * 30) }).toString()}`,
+        )
+      ).body,
+    );
+    expect(comView.meetings).toEqual([]);
+    expect((await crm(mgrCom, "GET", `/meetings/${com.meetings[0]!.id}`)).status).toBe(404);
+    expect((await crm(editor, "GET", `/meetings?upcoming=1`)).status).toBe(403);
+    expect((await lastAudit("crm.calendar_viewed"))?.metadata).toBeTruthy();
+  });
+
+  it("completes a meeting into the contact history (early: now), then keeps it final", async () => {
+    const m = (await plan(mgr, {
+      ...base(),
+      title: "Trial order talk",
+      startsAt: at(200),
+      endsAt: at(201),
+    }))!;
+    const r = await crm(mgr, "POST", `/meetings/${m.id}/complete`, {
+      version: 0,
+      notes: "Agreed on a trial order.",
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const done = CrmMeetingResponseSchema.parse(r.body).meeting;
+    expect(done).toMatchObject({
+      status: "COMPLETED",
+      notes: "Agreed on a trial order.",
+      version: 1,
+    });
+    expect(done.activityId).not.toBeNull();
+    const entry = await owner.crmActivity.findUniqueOrThrow({ where: { id: done.activityId! } });
+    expect(entry).toMatchObject({
+      kind: "CONTACT",
+      contactChannel: "MEETING",
+      subject: "Trial order talk",
+      body: "Agreed on a trial order.",
+      companyId: company,
+      personId: pia, // the one person of the meeting who works there
+      actorUserId: mgr.userId,
+    });
+    // Completed before its start: the history records it now (never in the future).
+    expect(entry.occurredAt!.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
+    const t = CrmTimelineResponseSchema.parse(
+      (await crm(mgr, "GET", `/companies/${company}/timeline?type=MEETING`)).body,
+    );
+    expect(t.items.some((i) => i.subject === "Trial order talk")).toBe(true);
+    // Final: no change, no second completion, no cancel.
+    for (const [p, body] of [
+      [`/meetings/${m.id}`, { ...base(), version: 1 }],
+      [`/meetings/${m.id}/complete`, { version: 1 }],
+      [`/meetings/${m.id}/cancel`, { version: 1 }],
+    ] as const) {
+      expectError(await crm(mgr, "POST", p, body), 409, "CONFLICT_STATE", {
+        path: "status",
+        rule: "meeting_final",
+      });
+    }
+    const audit = await lastAudit("crm.meeting_completed");
+    expect(audit?.metadata).toMatchObject({ early: true, activityIds: [done.activityId] });
+    expect(JSON.stringify(audit)).not.toMatch(/trial order/i);
+  });
+
+  it("logs a meeting with people only on each person (with their company)", async () => {
+    const m = (await plan(mgr, {
+      ...base(),
+      title: "Two people",
+      companyId: null,
+      personIds: [pia, lars],
+      startsAt: at(-3),
+      endsAt: at(-2),
+      allowConflict: true,
+    }))!;
+    const r = await crm(mgr, "POST", `/meetings/${m.id}/complete`, { version: 0 });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const rows = await owner.crmActivity.findMany({ where: { subject: "Two people" } });
+    expect(rows.map((x) => [x.personId, x.companyId]).sort()).toEqual(
+      [
+        [pia, company],
+        [lars, null],
+      ].sort(),
+    );
+    expect(Math.abs(rows[0]!.occurredAt!.getTime() - Date.parse(m.startsAt))).toBeLessThan(1000);
+    const past = CrmMeetingListResponseSchema.parse(
+      (await crm(mgr, "GET", `/meetings?past=1&personId=${lars}`)).body,
+    );
+    expect(past.meetings[0]?.title).toBe("Two people");
+  });
+
+  it("cancels a planned meeting with a reason; the database keeps final meetings and their people", async () => {
+    const m = (await plan(mgr, {
+      ...base(),
+      title: "To cancel",
+      startsAt: at(300),
+      endsAt: at(301),
+    }))!;
+    const r = await crm(mgr, "POST", `/meetings/${m.id}/cancel`, {
+      version: 0,
+      reason: "Customer asked",
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(CrmMeetingResponseSchema.parse(r.body).meeting).toMatchObject({
+      status: "CANCELLED",
+      cancelReason: "Customer asked",
+    });
+    const row = await owner.crmMeeting.findUniqueOrThrow({ where: { id: m.id } });
+    expect(row.cancelledAt).not.toBeNull();
+    // Even outside the API (dp_owner): a final meeting and its people do not change; no delete.
+    await rejectsDb(
+      owner.crmMeeting.update({ where: { id: m.id }, data: { title: "Changed" } }),
+      /meeting is final/,
+    );
+    await rejectsDb(
+      owner.crmMeetingPerson.create({ data: { meetingId: m.id, siteId: BV, personId: lars } }),
+      /no longer change/,
+    );
+    await rejectsDb(owner.crmMeeting.delete({ where: { id: m.id } }), /never deleted/);
+    // dp_app without staff context: nothing visible, nothing written (row-level security).
+    expect(await appIn({ staff: "" }, (tx) => tx.crmMeeting.count())).toBe(0);
+    await rejectsDb(
+      appIn({ staff: editor.token }, (tx) =>
+        tx.crmMeeting.create({
+          data: {
+            siteId: BV,
+            title: "Sneaky",
+            startsAt: new Date(at(10)),
+            endsAt: new Date(at(11)),
+            ownerUserId: mgr.userId,
+            companyId: company,
+            createdById: editor.userId,
+            updatedById: editor.userId,
+          },
+        }),
+      ),
+      /row-level security|crm:manage/,
+    );
+    // A completed meeting must name its logged entry of the same site (CHECK + guard).
+    const planned = (await plan(mgr, {
+      ...base(),
+      title: "Guarded",
+      startsAt: at(400),
+      endsAt: at(401),
+    }))!;
+    await rejectsDb(
+      owner.crmMeeting.update({ where: { id: planned.id }, data: { status: "COMPLETED" } }),
+      /names its logged meeting entry/,
+    );
+    await rejectsDb(
+      owner.crmMeeting.create({
+        data: {
+          siteId: BV,
+          title: "Too long",
+          startsAt: new Date(at(10)),
+          endsAt: new Date(at(10 + 15 * 24)),
+          ownerUserId: mgr.userId,
+          createdById: mgr.userId,
+          updatedById: mgr.userId,
+        },
+      }),
+      /CrmMeeting_times/,
+    );
+  });
+
+  it("still refuses a contact logged in the future in the contact history", async () => {
+    expectError(
+      await crm(mgr, "POST", `/companies/${company}/timeline`, {
+        type: "MEETING",
+        occurredAt: at(24),
+        subject: "Tomorrow",
+      }),
+      400,
+      "VALIDATION_FAILED",
+      { path: "occurredAt", rule: "custom" },
+    );
   });
 });

@@ -6,6 +6,8 @@ import {
   CrmPersonProfileResponseSchema,
   CrmTimelineResponseSchema,
   CrmEmailThreadsResponseSchema,
+  ADMIN_CRM_MEETINGS_API,
+  CrmMeetingListResponseSchema,
   type CrmLeadEvent,
 } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../../../components/catalog/parts";
@@ -16,6 +18,7 @@ import { PersonCompany } from "../../../../../components/crm/person-company";
 import { PersonDetails } from "../../../../../components/crm/person-details";
 import { PersonLeads } from "../../../../../components/crm/person-leads";
 import { QuickActivity } from "../../../../../components/crm/quick-activity";
+import { PlanMeetingLink, ProfileMeetings } from "../../../../../components/crm/profile-meetings";
 import {
   readTimelineCursor,
   readTimelineType,
@@ -48,7 +51,8 @@ const DATE_OPTIONS: Intl.DateTimeFormatOptions = {
 };
 
 // CRM-6: "emails" only while the e-mail integration is on for the user.
-const TABS = ["overview", "leads", "contacts", "notes", "activity", "emails"] as const;
+// CRM R1: "meetings" — planned meetings ahead and the earlier ones.
+const TABS = ["overview", "leads", "contacts", "meetings", "notes", "activity", "emails"] as const;
 type Tab = (typeof TABS)[number];
 
 function Row({ label, children, t }: { label: string; children: ReactNode; t: Translate }) {
@@ -113,7 +117,9 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
     ...(timelineCursor ? { cursor: timelineCursor } : {}),
   }).toString();
   const path = `${ADMIN_CRM_PEOPLE_API}/${encodeURIComponent(id)}`;
-  const [res, timelineRes, emailsRes] = await Promise.all([
+  const meetingsQuery = (mode: "upcoming" | "past") =>
+    `${ADMIN_CRM_MEETINGS_API}?${new URLSearchParams({ [mode]: "1", personId: id }).toString()}`;
+  const [res, timelineRes, emailsRes, upcomingRes, pastRes] = await Promise.all([
     serverRead(path, CrmPersonProfileResponseSchema),
     tab === "contacts"
       ? serverRead(
@@ -123,6 +129,12 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
       : Promise.resolve(null),
     tab === "emails"
       ? serverRead(`${path}/emails`, CrmEmailThreadsResponseSchema)
+      : Promise.resolve(null),
+    tab === "meetings"
+      ? serverRead(meetingsQuery("upcoming"), CrmMeetingListResponseSchema)
+      : Promise.resolve(null),
+    tab === "meetings"
+      ? serverRead(meetingsQuery("past"), CrmMeetingListResponseSchema)
       : Promise.resolve(null),
   ]);
   const back = { href: "/crm/people", label: t("crm.person.back") };
@@ -185,6 +197,11 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
             )}
           </span>
         }
+        actions={
+          p.canManage ? (
+            <PlanMeetingLink key="plan" href={`/crm/calendar/new?personId=${p.person.id}`} t={t} />
+          ) : undefined
+        }
       />
       {p.canManage ? (
         <QuickActivity
@@ -201,6 +218,7 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
           { key: "overview", label: t("crm.person.tabs.overview") },
           { key: "leads", label: t("crm.person.tabs.leads"), count: p.leads.length },
           { key: "contacts", label: t("crm.person.tabs.contacts") },
+          { key: "meetings", label: t("crmMeetings.profile.tab") },
           { key: "notes", label: t("crm.person.tabs.notes"), count: p.notes.length },
           {
             key: "activity",
@@ -401,6 +419,19 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
           )}
           <p className="mt-4 text-xs text-ink-3">{t("crm.person.notesHint")}</p>
         </Panel>
+      ) : null}
+      {tab === "meetings" ? (
+        <ProfileMeetings
+          key="meetings"
+          upcoming={upcomingRes?.ok ? upcomingRes.data.meetings : []}
+          earlier={pastRes?.ok ? pastRes.data.meetings : []}
+          failed={!upcomingRes?.ok || !pastRes?.ok}
+          planHref={p.canManage ? `/crm/calendar/new?personId=${p.person.id}` : null}
+          calendarHref="/crm/calendar"
+          locale={locale}
+          t={t}
+          now={new Date().getTime()}
+        />
       ) : null}
       {tab === "emails" ? (
         <Panel key="emails" id="emails" title={t("crmEmail.profile.tab")}>
