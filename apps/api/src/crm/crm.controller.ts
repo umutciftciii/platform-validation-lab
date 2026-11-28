@@ -8,6 +8,9 @@
  *
  * CRM-3 (ADR-032 D11): the 360° views — overview, people list, a person's profile, a company's
  * leads with their requests and its contact history. Read-only.
+ *
+ * CRM-4 (ADR-032 D12): the unified contact history (timeline) of a company and of a person, and
+ * the notes, calls, meetings and e-mails staff log there (POST to the timeline).
  */
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from "@nestjs/common";
 import type {
@@ -25,11 +28,14 @@ import type {
   CrmCompanyListResponse,
   CrmCompanyResponse,
   CrmOwnersResponse,
+  CrmTimelineEntryResponse,
+  CrmTimelineResponse,
 } from "@dream/contracts";
 import { Ctx, type RequestContext } from "../iam/http/request-context.js";
 import { Crm360Service } from "./crm-360.service.js";
 import { CrmCompaniesService } from "./crm-companies.service.js";
 import { CrmPeopleService } from "./crm-people.service.js";
+import { CrmTimelineService } from "./crm-timeline.service.js";
 
 function single(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
@@ -41,7 +47,54 @@ export class AdminCrmController {
     @Inject(CrmCompaniesService) private readonly companies: CrmCompaniesService,
     @Inject(CrmPeopleService) private readonly people: CrmPeopleService,
     @Inject(Crm360Service) private readonly views: Crm360Service,
+    @Inject(CrmTimelineService) private readonly timeline: CrmTimelineService,
   ) {}
+
+  // --- CRM-4 -----------------------------------------------------------------------------------
+
+  @Get("companies/:id/timeline")
+  companyTimeline(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<CrmTimelineResponse> {
+    return this.timeline.companyTimeline(ctx, id, {
+      type: single(query["type"]),
+      cursor: single(query["cursor"]),
+    });
+  }
+
+  @Post("companies/:id/timeline")
+  @HttpCode(201)
+  addCompanyEntry(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<CrmTimelineEntryResponse> {
+    return this.timeline.addCompanyEntry(ctx, id, body);
+  }
+
+  @Get("people/:id/timeline")
+  personTimeline(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<CrmTimelineResponse> {
+    return this.timeline.personTimeline(ctx, id, {
+      type: single(query["type"]),
+      cursor: single(query["cursor"]),
+    });
+  }
+
+  @Post("people/:id/timeline")
+  @HttpCode(201)
+  addPersonEntry(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<CrmTimelineEntryResponse> {
+    return this.timeline.addPersonEntry(ctx, id, body);
+  }
 
   // --- CRM-3 -----------------------------------------------------------------------------------
 

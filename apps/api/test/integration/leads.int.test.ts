@@ -38,6 +38,8 @@ import {
   CrmLeadResponseSchema,
   CrmOwnersResponseSchema,
   CrmPersonResponseSchema,
+  CrmTimelineEntryResponseSchema,
+  CrmTimelineResponseSchema,
   ErrorBodySchema,
   LEAD_CONTACT_NOTICE,
   LEAD_MARKETING_CONSENT,
@@ -3332,14 +3334,20 @@ describe("DP-221 contact form → CRM lead, source and staff notifications", () 
     expect(await owner.leadContactMessage.count()).toBe(before);
   });
 
-  it("keeps the document form's leads as they were: DOCUMENT_REQUEST, no notification", async () => {
+  it("keeps the document form's leads as they were: DOCUMENT_REQUEST (CRM-4: with its own notification)", async () => {
     const email = "pdf.only@firm.example";
     const res = await requestLead("bv", form({ documentId: leadDoc, email }));
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     LeadDocumentRequestResponseSchema.parse(res.body);
     const lead = await owner.lead.findFirstOrThrow({ where: { siteId: BV, email } });
     expect(lead).toMatchObject({ source: "DOCUMENT_REQUEST", requestCount: 1 });
-    expect(await owner.leadNotification.count({ where: { leadId: lead.id } })).toBe(0);
+    // CRM-4 (ADR-032 D12): a PDF request is notified too, as a request (never as a message).
+    const rows = await owner.leadNotification.findMany({ where: { leadId: lead.id } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      contactMessageId: null,
+      documentRequestId: expect.any(String),
+    });
   });
 
   it("never changes a lead's source, for dp_app or the owner", async () => {
@@ -3680,6 +3688,8 @@ describe("DP-221 contact form → CRM lead, source and staff notifications", () 
         "attempts",
         "contactMessageId",
         "createdAt",
+        // CRM-4: the second source (a document request); ids only.
+        "documentRequestId",
         "id",
         "leadId",
         "lockedUntil",
@@ -6281,7 +6291,8 @@ describe("CRM-2 people, leads and companies, history, same-named companies (ADR-
           },
         }),
       ),
-      /crm: only notes are written directly/,
+      // CRM-4: contacts logged by staff are written directly too.
+      /crm: only notes and contacts are written directly/,
     );
     await rejectsDb(
       appIn({ staff: mgr.token }, (tx) =>
@@ -6556,5 +6567,478 @@ describe("CRM-3 360° views: overview, people, a person, a company's leads and c
       company: null,
     });
     expect(p.contacts.find((c) => c.kind === "FORM_MESSAGE")?.lead.label).toBeNull();
+  });
+});
+
+describe("CRM-4 unified contact history: timeline, logged contacts, PDF notifications (ADR-032 D12)", () => {
+  let mgr: Staff; // sales_crm_user @ BV
+  let mgrCom: Staff; // sales_crm_user @ CORPORATE
+  let officer: Staff; // platform_customer_data_officer: reads every site, logs nothing
+  let editor: Staff; // site_admin @ BV: no customer data
+  let polar: string; // BV company
+  let other: string; // BV company
+  let personId: string;
+  let loneId: string; // a person without a company
+  const lead: Record<string, string> = {};
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const timeline = async (who: Staff, p: string) => {
+    const r = await crm(who, "GET", p);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return CrmTimelineResponseSchema.parse(r.body);
+  };
+  const log = async (who: Staff, p: string, body: unknown) => {
+    const r = await crm(who, "POST", p, body);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return CrmTimelineEntryResponseSchema.parse(r.body).id;
+  };
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+
+  beforeAll(async () => {
+    mgr = await staff("crm4-mgr", [], root.userId, undefined, { memberships: [BV] });
+    mgrCom = await staff("crm4-com", [], root.userId, undefined, { memberships: [COM] });
+    officer = await staff("crm4-officer", [], root.userId);
+    editor = await staff("crm4-editor", [{ role: "site_admin", site: BV }], root.userId);
+    await assignRole(mgr, "sales_crm_user", BV);
+    await assignRole(mgrCom, "sales_crm_user", COM);
+    await assignRole(officer, "platform_customer_data_officer", null);
+    const make = async (name: string) => {
+      const r = await crm(mgr, "POST", "/companies", { siteId: BV, name, ownerUserId: mgr.userId });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return CrmCompanyResponseSchema.parse(r.body).company.id;
+    };
+    polar = await make("Polar Lubes");
+    other = await make("Equator Oils");
+    for (const [key, email, name] of [
+      ["p1", "pia@polar.example", "Pia Polar"],
+      ["p2", "pia.home@mail.example", "Pia Polar"],
+      ["lone", "lone@solo.example", "Lone Wolf"],
+    ] as const) {
+      lead[key] = (
+        await owner.lead.create({
+          data: {
+            siteId: BV,
+            email,
+            fullName: name,
+            company: "Polar",
+            country: "NL",
+            source: "CONTACT_FORM",
+          },
+        })
+      ).id;
+    }
+    await owner.leadContactMessage.create({
+      data: {
+        leadId: lead["p1"]!,
+        siteId: BV,
+        fullName: "Pia Polar",
+        company: "Polar",
+        country: "NL",
+        phone: "+31 50 000 2222",
+        subject: "Grease for cranes",
+        message: "Which grease do you advise for harbour cranes?",
+        privacyNoticeVersion: LEAD_CONTACT_NOTICE.version,
+        privacyNoticeSha256: createHash("sha256").update(LEAD_CONTACT_NOTICE.text).digest("hex"),
+        createdAt: new Date(ago(300)),
+      },
+    });
+    await owner.leadDocumentRequest.create({
+      data: {
+        reference: "CRM4PDF1",
+        leadId: lead["p2"]!,
+        siteId: BV,
+        productId: P["p1"]!,
+        documentId: leadDoc,
+        revisionId: await activeRevisionId(leadDoc),
+        fullName: "Pia Polar",
+        company: "Polar",
+        country: "NL",
+        privacyNoticeVersion: LEAD_PRIVACY_NOTICE.version,
+        privacyNoticeSha256: "0".repeat(64),
+        marketingConsent: false,
+        createdAt: new Date(ago(240)),
+      },
+    });
+    const add = await crm(mgr, "POST", `/companies/${polar}/people`, { leadId: lead["p1"] });
+    expect(add.status, JSON.stringify(add.body)).toBe(200);
+    personId = CrmPersonResponseSchema.parse(add.body).person!.id;
+    const join = await crm(mgr, "POST", `/leads/${lead["p2"]}/person`, {
+      samePersonAsLeadId: lead["p1"],
+    });
+    expect(join.status, JSON.stringify(join.body)).toBe(200);
+    // A person without a company: added to a company, then removed from it.
+    const holder = await make("Lone Holder");
+    const lone = await crm(mgr, "POST", `/companies/${holder}/people`, { leadId: lead["lone"] });
+    expect(lone.status, JSON.stringify(lone.body)).toBe(200);
+    const loner = CrmPersonResponseSchema.parse(lone.body).person!;
+    loneId = loner.id;
+    const out = await crm(mgr, "POST", `/people/${loneId}/company`, {
+      companyId: null,
+      version: loner.version,
+    });
+    expect(out.status, JSON.stringify(out.body)).toBe(200);
+    // The lead history (DP-041): a call and a status change on the second lead.
+    const call = await mgr.admin("POST", `/leads/${lead["p2"]}/activities`, {
+      kind: "CONTACT",
+      channel: "PHONE",
+      contactedAt: ago(200),
+      body: "Called back about the crane grease.",
+    });
+    expect(call.status, JSON.stringify(call.body)).toBe(201);
+  });
+
+  it("logs calls, meetings, e-mails and notes on a company and a person, audited without text", async () => {
+    await log(mgr, `/companies/${polar}/timeline`, {
+      type: "MEETING",
+      occurredAt: ago(120),
+      subject: "Plant visit",
+      body: "Toured the blending plant.",
+    });
+    const mail = await log(mgr, `/people/${personId}/timeline`, {
+      type: "EMAIL",
+      direction: "INBOUND",
+      occurredAt: ago(60),
+      subject: "Re: crane grease offer",
+      from: "Pia Polar <pia@polar.example>",
+      to: "sales@dreampetroleum.example",
+      body: "Thanks, we accept the offer.",
+    });
+    await log(mgr, `/companies/${polar}/timeline`, {
+      type: "NOTE",
+      body: "Prefers invoices in English.",
+      personId,
+    });
+    await log(mgr, `/people/${loneId}/timeline`, {
+      type: "CALL",
+      occurredAt: ago(30),
+      subject: "Intro call",
+    });
+    const row = await owner.crmActivity.findUniqueOrThrow({ where: { id: mail } });
+    expect(row).toMatchObject({
+      kind: "CONTACT",
+      contactChannel: "EMAIL",
+      emailDirection: "INBOUND",
+      // The e-mail text has its own column; `body` stays for notes and summaries.
+      emailBody: "Thanks, we accept the offer.",
+      body: null,
+      personId,
+      companyId: polar, // the person's company is named with it
+      actorUserId: mgr.userId,
+    });
+    const audit = await lastAudit("crm.timeline_entry_added");
+    expect(audit).toMatchObject({ resourceType: "crm_person", resourceId: loneId, siteId: BV });
+    expect(audit?.metadata).toMatchObject({ type: "CALL", companyId: null, personId: loneId });
+    const all = JSON.stringify(
+      await owner.auditEvent.findMany({ where: { action: "crm.timeline_entry_added" } }),
+    );
+    expect(all).not.toMatch(/crane|Pia|polar\.example|Plant visit|invoices|Intro/);
+  });
+
+  it("shows one timeline from every source, newest first, each event once", async () => {
+    const t = await timeline(officer, `/companies/${polar}/timeline`);
+    expect(t.canManage).toBe(false);
+    expect(t.people).toEqual([{ id: personId, displayName: "Pia Polar" }]);
+    const types = t.items.map((i) => i.type);
+    for (const type of [
+      "EMAIL",
+      "MEETING",
+      "NOTE",
+      "CALL",
+      "DOCUMENT_REQUEST",
+      "FORM_MESSAGE",
+      "RELATION_CHANGE",
+    ] as const) {
+      expect(types, type).toContain(type);
+    }
+    const times = t.items.map((i) => Date.parse(i.at));
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+    expect(new Set(t.items.map((i) => i.key)).size).toBe(t.items.length);
+    // Adding the person with their lead wrote two CRM rows: one entry, with the lead.
+    const added = t.items.filter((i) => i.event === "PERSON_ADDED");
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ person: { id: personId }, lead: { id: lead["p1"] } });
+    expect(
+      t.items.filter((i) => i.event === "LEAD_PERSON" && i.lead?.id === lead["p1"]),
+    ).toHaveLength(0);
+    // The second lead joined later: its own entry.
+    expect(t.items.some((i) => i.event === "LEAD_PERSON" && i.lead?.id === lead["p2"])).toBe(true);
+    expect(t.items.find((i) => i.type === "EMAIL")).toMatchObject({
+      source: "crm",
+      subject: "Re: crane grease offer",
+      body: "Thanks, we accept the offer.",
+      email: { direction: "INBOUND", from: "Pia Polar <pia@polar.example>" },
+      actor: { id: mgr.userId },
+      person: { id: personId },
+      company: { id: polar },
+    });
+    expect(t.items.find((i) => i.type === "FORM_MESSAGE")).toMatchObject({
+      source: "form",
+      actor: null,
+      phone: "+31 50 000 2222",
+      siteKey: "BV",
+      lead: { id: lead["p1"], label: "Pia Polar <pia@polar.example>" },
+    });
+    expect(t.items.find((i) => i.type === "DOCUMENT_REQUEST")).toMatchObject({
+      source: "document",
+      document: { product: { code: "LEAD-A" } },
+      lead: { id: lead["p2"] },
+    });
+    expect(t.items.find((i) => i.type === "CALL")).toMatchObject({
+      source: "lead",
+      body: "Called back about the crane grease.",
+    });
+    // The person's own timeline has their entries, not another company's.
+    const p = await timeline(mgr, `/people/${personId}/timeline`);
+    expect(p.canManage).toBe(true);
+    expect(p.company).toEqual({ id: polar, name: "Polar Lubes" });
+    expect(p.items.map((i) => i.type)).toEqual(expect.arrayContaining(["EMAIL", "NOTE", "CALL"]));
+    expect(p.items.some((i) => i.type === "MEETING")).toBe(false); // logged on the company only
+    const lone = await timeline(mgr, `/people/${loneId}/timeline`);
+    expect(lone.company).toBeNull();
+    expect(lone.items.find((i) => i.type === "CALL")).toMatchObject({ subject: "Intro call" });
+    const audit = await lastAudit("crm.person_timeline_viewed");
+    expect(audit).toMatchObject({ resourceId: loneId, siteId: BV });
+    expect(JSON.stringify(audit?.metadata)).not.toMatch(/Intro|Lone/);
+  });
+
+  it("filters by type and pages without repeating or skipping", async () => {
+    const mails = await timeline(mgr, `/companies/${polar}/timeline?type=email`);
+    expect(mails.types).toEqual(["EMAIL"]);
+    expect(mails.items.map((i) => i.type)).toEqual(["EMAIL"]);
+    const two = await timeline(
+      mgr,
+      `/companies/${polar}/timeline?type=FORM_MESSAGE,document_request`,
+    );
+    expect(two.items.map((i) => i.type).sort()).toEqual(["DOCUMENT_REQUEST", "FORM_MESSAGE"]);
+    expectError(
+      await crm(mgr, "GET", `/companies/${polar}/timeline?type=lunch`),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(
+      await crm(mgr, "GET", `/companies/${polar}/timeline?cursor=abc`),
+      400,
+      "VALIDATION_FAILED",
+    );
+    // More than a page: 35 notes at the same moment and later, read page by page.
+    const at = ago(10);
+    for (let i = 0; i < 35; i += 1) {
+      await log(mgr, `/companies/${other}/timeline`, {
+        type: i % 2 ? "CALL" : "MEETING",
+        occurredAt: at,
+        subject: `Batch ${i}`,
+      });
+    }
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const q: string = cursor ? `?cursor=${cursor}` : "";
+      const page = await timeline(mgr, `/companies/${other}/timeline${q}`);
+      expect(page.items.length).toBeLessThanOrEqual(30);
+      seen.push(...page.items.map((i) => i.key));
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor && pages < 5);
+    expect(pages).toBe(2);
+    expect(new Set(seen).size).toBe(seen.length);
+    // 35 contacts and the company's creation.
+    expect(seen).toHaveLength(36);
+  });
+
+  it("checks access, the person of the company and what the database accepts", async () => {
+    const entry = { type: "NOTE", body: "x" };
+    expectError(
+      await crm(officer, "POST", `/companies/${polar}/timeline`, entry),
+      403,
+      "FORBIDDEN",
+    );
+    expectError(await crm(editor, "GET", `/companies/${polar}/timeline`), 403, "FORBIDDEN");
+    expectError(await crm(mgrCom, "GET", `/companies/${polar}/timeline`), 404, "NOT_FOUND");
+    expectError(await crm(mgrCom, "GET", `/people/${personId}/timeline`), 404, "NOT_FOUND");
+    expectError(await crm(mgrCom, "POST", `/people/${personId}/timeline`, entry), 404, "NOT_FOUND");
+    // A person of another company, or a person id on a person's timeline.
+    expectError(
+      await crm(mgr, "POST", `/companies/${other}/timeline`, { ...entry, personId }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(
+      await crm(mgr, "POST", `/people/${personId}/timeline`, { ...entry, personId: loneId }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(
+      await crm(mgr, "POST", `/companies/${polar}/timeline`, {
+        type: "CALL",
+        occurredAt: new Date(Date.now() + 3_600_000).toISOString(),
+        subject: "Tomorrow",
+      }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    // The database refuses the same directly: future contacts, a person with another company,
+    // an e-mail without addresses, a trigger kind written by hand, any change.
+    const base = { siteId: BV, actorUserId: mgr.userId };
+    await expect(
+      owner.crmActivity.create({
+        data: {
+          ...base,
+          kind: "CONTACT",
+          companyId: polar,
+          contactChannel: "PHONE",
+          occurredAt: new Date(Date.now() + 3_600_000),
+          subject: "Later",
+        },
+      }),
+    ).rejects.toThrow(/after it took place/);
+    await expect(
+      owner.crmActivity.create({
+        data: { ...base, kind: "NOTE", companyId: other, personId, body: "Wrong company" },
+      }),
+    ).rejects.toThrow(/company they work for/);
+    await expect(
+      owner.crmActivity.create({
+        data: {
+          ...base,
+          kind: "CONTACT",
+          companyId: polar,
+          contactChannel: "EMAIL",
+          occurredAt: new Date(),
+          subject: "No addresses",
+        },
+      }),
+    ).rejects.toThrow(/CrmActivity_email/);
+    await expect(
+      owner.crmActivity.create({
+        data: {
+          ...base,
+          kind: "COMPANY_OWNER_CHANGED",
+          companyId: polar,
+          toOwnerUserId: mgr.userId,
+        },
+      }),
+    ).rejects.toThrow(/only notes and contacts are written directly/);
+    const any = await owner.crmActivity.findFirstOrThrow({
+      where: { kind: "CONTACT", siteId: BV },
+    });
+    await expect(
+      owner.crmActivity.update({ where: { id: any.id }, data: { subject: "Changed" } }),
+    ).rejects.toThrow(/cannot change/);
+    // A person note is allowed now (CRM-4); the CRM-2 history leaves logged contacts out.
+    const history = await crm(mgr, "GET", `/companies/${polar}/activities`);
+    expect(history.status).toBe(200);
+    expect(
+      CrmActivityListResponseSchema.parse(history.body).items.map((a) => a.kind),
+    ).not.toContain("CONTACT");
+  });
+
+  it("hides an anonymised lead's message, phone and label in the timeline", async () => {
+    await owner.$transaction([
+      owner.$executeRawUnsafe('ALTER TABLE "Lead" DISABLE TRIGGER "Lead_guard"'),
+      owner.$executeRaw`UPDATE "Lead" SET "anonymisedAt" = now(), "fullName" = '', "company" = '',
+        "marketingConsentAt" = NULL, "email" = 'anonymised+' || "id"::text || '@anonymised.invalid'
+        WHERE "id" = ${lead["p1"]!}::uuid`,
+      owner.$executeRawUnsafe('ALTER TABLE "Lead" ENABLE TRIGGER "Lead_guard"'),
+    ]);
+    const t = await timeline(mgr, `/companies/${polar}/timeline?type=FORM_MESSAGE`);
+    expect(t.items).toHaveLength(1);
+    expect(t.items[0]).toMatchObject({
+      body: null,
+      phone: null,
+      subject: null,
+      lead: { label: null },
+    });
+  });
+
+  it("notifies the lead notification list of a PDF request, like a contact-form message", async () => {
+    interface Capture {
+      captured(): readonly { to: string[]; subject: string; text: string }[];
+      clear(): void;
+    }
+    const mailbox = () => app.get("DP_MAIL_SENDER") as Capture;
+    const sender = () =>
+      app.get("DP_LEAD_NOTIFICATION_SENDER") as { runOnce(): Promise<Record<string, number>> };
+    // Earlier PDF requests of this file are delivered or skipped first.
+    await sender().runOnce();
+    await sender().runOnce();
+    const current = await owner.leadNotificationSetting.findUnique({ where: { siteId: BV } });
+    if (current) {
+      await owner.leadNotificationSetting.update({
+        where: { siteId: BV },
+        data: { enabled: true, recipientUserIds: [mgr.userId], version: current.version + 1 },
+      });
+    } else {
+      await owner.leadNotificationSetting.create({
+        data: { siteId: BV, enabled: true, recipientUserIds: [mgr.userId] },
+      });
+    }
+    mailbox().clear();
+    // The notice version published now (DP-298 tests above publish newer ones).
+    const texts = PublicLegalTextsResponseSchema.parse(
+      (
+        await parse(
+          await fetch(`${base}/api/v1/public/legal-texts`, {
+            headers: { "x-dp-proxy-key": KEY.bv },
+          }),
+        )
+      ).body,
+    ).sets[0]!;
+    const res = await requestLead(
+      "bv",
+      form({
+        documentId: leadDoc,
+        email: "crm4.pdf@polar.example",
+        privacyNoticeVersion: texts.privacyNotice.version,
+      }),
+    );
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const request = await owner.leadDocumentRequest.findFirstOrThrow({
+      where: { siteId: BV, lead: { email: "crm4.pdf@polar.example" } },
+      include: { notification: true },
+    });
+    expect(request.notification).toMatchObject({
+      status: "PENDING",
+      contactMessageId: null,
+      leadId: request.leadId,
+    });
+    expect((await lastAudit("leads.document_request_created"))?.metadata).toMatchObject({
+      notificationId: request.notification!.id,
+    });
+    expect(await sender().runOnce()).toMatchObject({ sent: 1, failed: 0 });
+    const mails = mailbox().captured();
+    expect(mails).toHaveLength(1);
+    expect(mails[0]).toMatchObject({
+      to: ["crm4-mgr@staff.dp.test"],
+      subject: expect.stringMatching(/^New document request – /),
+    });
+    expect(mails[0]!.text).toContain(`/leads/${request.leadId}`);
+    expect(mails[0]!.text).not.toMatch(/crm4\.pdf|Ada|Analytical/);
+    // One source per notification, of the same lead and site (database).
+    await expect(
+      owner.leadNotification.create({
+        data: {
+          siteId: BV,
+          leadId: request.leadId,
+          documentRequestId: request.id,
+          contactMessageId: null,
+        },
+      }),
+    ).rejects.toThrow();
+    const msg = await owner.leadContactMessage.findFirstOrThrow({ where: { siteId: BV } });
+    await expect(
+      owner.leadNotification.create({
+        data: {
+          siteId: BV,
+          leadId: msg.leadId,
+          contactMessageId: msg.id,
+          documentRequestId: request.id,
+        },
+      }),
+    ).rejects.toThrow(/LeadNotification_source|Unique/);
+    await expect(
+      owner.leadNotification.create({ data: { siteId: BV, leadId: request.leadId } }),
+    ).rejects.toThrow(/LeadNotification_source/);
   });
 });

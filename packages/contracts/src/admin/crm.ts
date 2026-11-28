@@ -20,7 +20,7 @@
  */
 import { z } from "zod";
 import { EmailSchema, UuidSchema } from "../auth/common.js";
-import { CountryCodeSchema, LeadStatusSchema } from "../leads.js";
+import { CountryCodeSchema, LeadContactChannelSchema, LeadStatusSchema } from "../leads.js";
 
 const IsoDate = z.iso.datetime({ offset: true });
 
@@ -581,3 +581,175 @@ export const CrmOverviewResponseSchema = z.strictObject({
   recentCompanies: z.array(CrmCompanySummarySchema).max(CRM_OVERVIEW_RECENT),
 });
 export type CrmOverviewResponse = z.infer<typeof CrmOverviewResponseSchema>;
+
+// --- CRM-4: unified contact history (ADR-032 D12) ----------------------------------------------
+//
+// One timeline per company and per person, newest first, read from the existing records without
+// copying them: the CRM history (notes, logged contacts, company, owner and relation changes),
+// the lead history (DP-041 notes, contacts, status and assignment changes), contact-form messages
+// (BV and Corporate) and document (PDF) requests. One event is shown once: a person added to a
+// company with their lead (two CRM-2 history rows written together) is one entry. Reading needs
+// `crm:read` and `lead:read` on the site; staff with `crm:manage` (and `lead:read`) log notes,
+// calls, meetings and e-mails. E-mails are logged by hand: no mailbox is read (CRM-6).
+
+export const CRM_TIMELINE_PAGE_SIZE = 30;
+export const CRM_CONTACT_SUBJECT_MAX = 200;
+export const CRM_EMAIL_BODY_MAX = 20000;
+export const CRM_EMAIL_FROM_MAX = 320;
+export const CRM_EMAIL_TO_MAX = 1000;
+
+/** What an entry is (also the filter of the timeline, `type`, several separated by commas). */
+export const CRM_TIMELINE_TYPES = [
+  "CALL",
+  "MEETING",
+  "EMAIL",
+  "OTHER_CONTACT",
+  "NOTE",
+  "FORM_MESSAGE",
+  "DOCUMENT_REQUEST",
+  "STATUS_CHANGE",
+  "OWNER_CHANGE",
+  "RELATION_CHANGE",
+] as const;
+export const CrmTimelineTypeSchema = z.enum(CRM_TIMELINE_TYPES);
+export type CrmTimelineType = z.infer<typeof CrmTimelineTypeSchema>;
+
+/** Where an entry is stored: CRM history, lead history, contact form, document request. */
+export const CRM_TIMELINE_SOURCES = ["crm", "lead", "form", "document"] as const;
+
+/**
+ * The change an entry records (STATUS_CHANGE, OWNER_CHANGE, RELATION_CHANGE): a company was
+ * created, its account owner or a lead's assignee changed, a lead's status changed, a person
+ * joined, moved or left a company, a lead joined or left a person, or a person was added to a
+ * company with their lead (`PERSON_ADDED`, the two CRM-2 rows of one change as one entry).
+ */
+export const CRM_TIMELINE_EVENTS = [
+  "COMPANY_CREATED",
+  "COMPANY_OWNER",
+  "LEAD_ASSIGNEE",
+  "LEAD_STATUS",
+  "PERSON_COMPANY",
+  "LEAD_PERSON",
+  "PERSON_ADDED",
+] as const;
+
+const LeadRef = z.strictObject({ id: UuidSchema, label: z.string().nullable() });
+
+export const CrmTimelineItemSchema = z.strictObject({
+  /** Unique within a timeline: `<source>:<id>`. */
+  key: z.string(),
+  source: z.enum(CRM_TIMELINE_SOURCES),
+  id: UuidSchema,
+  type: CrmTimelineTypeSchema,
+  /** When it happened (a logged contact: when it took place). */
+  at: IsoDate,
+  siteKey: SiteKey,
+  /** The company and person it concerns, the lead it came through (label null: anonymised). */
+  company: CrmCompanyRefSchema.nullable(),
+  person: PersonRef.nullable(),
+  lead: LeadRef.nullable(),
+  /** The staff member who wrote it; null for what a visitor sent through a website form. */
+  actor: CrmStaffSchema.nullable(),
+  /** Contact channel of a logged contact (the lead history's or the CRM's). */
+  channel: LeadContactChannelSchema.nullable(),
+  subject: z.string().nullable(),
+  /** Note, summary, message or e-mail text; null when there is none or it was redacted. */
+  body: z.string().nullable(),
+  /** A logged e-mail: direction, sender and recipient as typed. */
+  email: z
+    .strictObject({
+      direction: z.enum(["INBOUND", "OUTBOUND"]),
+      from: z.string(),
+      to: z.string(),
+    })
+    .nullable(),
+  /** The phone typed into a contact-form message. */
+  phone: z.string().nullable(),
+  /** A document request: the document and its product. */
+  document: z
+    .strictObject({
+      title: z.string(),
+      type: z.string(),
+      product: z.strictObject({ code: z.string(), name: z.string() }),
+    })
+    .nullable(),
+  event: z.enum(CRM_TIMELINE_EVENTS).nullable(),
+  fromStatus: LeadStatusSchema.nullable(),
+  toStatus: LeadStatusSchema.nullable(),
+  /** Account owner or lead assignee before and after (OWNER_CHANGE). */
+  fromStaff: CrmStaffSchema.nullable(),
+  toStaff: CrmStaffSchema.nullable(),
+  fromCompany: CrmCompanyRefSchema.nullable(),
+  toCompany: CrmCompanyRefSchema.nullable(),
+  fromPerson: PersonRef.nullable(),
+  toPerson: PersonRef.nullable(),
+});
+export type CrmTimelineItem = z.infer<typeof CrmTimelineItemSchema>;
+
+export const CrmTimelineResponseSchema = z.strictObject({
+  items: z.array(CrmTimelineItemSchema).max(CRM_TIMELINE_PAGE_SIZE),
+  /** Older entries (`cursor`), or null on the last page. */
+  nextCursor: z.string().nullable(),
+  /** The filter that was applied (empty: every type). */
+  types: z.array(CrmTimelineTypeSchema),
+  /** crm:manage and lead:read on the site: the caller logs entries. */
+  canManage: z.boolean(),
+  /** Company timeline: its people (to name one on a new entry). Person timeline: empty. */
+  people: z.array(PersonRef),
+  /** Person timeline: the person's company (new entries name it too). Company timeline: null. */
+  company: CrmCompanyRefSchema.nullable(),
+});
+export type CrmTimelineResponse = z.infer<typeof CrmTimelineResponseSchema>;
+
+const EntryText = (max: number) =>
+  z.string().transform(clean).pipe(z.string().min(1).max(max).regex(MULTI_LINE));
+const OptionalEntryText = (max: number) => optional(z.string().max(max).regex(MULTI_LINE));
+/** When the contact took place: not in the future (5 minutes of clock skew allowed). */
+const OccurredAt = IsoDate.refine((v) => Date.parse(v) <= Date.now() + 5 * 60_000, {
+  message: "not in the future",
+}).refine((v) => Date.parse(v) >= Date.UTC(2000, 0, 1), { message: "too early" });
+/** Company timeline only: the person of the company the entry is about (optional). */
+const PersonId = z
+  .union([UuidSchema, z.literal(""), z.null()])
+  .optional()
+  .transform((v) => (v ? v.toLowerCase() : null));
+
+/**
+ * A new timeline entry: a note, a phone call, a meeting, another contact or an e-mail logged by
+ * hand. A call, meeting or other contact needs a subject or a summary; an e-mail its direction,
+ * subject, sender and recipient (the message is optional).
+ */
+export const CrmTimelineEntryInputSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("NOTE"),
+    body: EntryText(CRM_NOTE_MAX),
+    personId: PersonId,
+  }),
+  z
+    .strictObject({
+      type: z.enum(["CALL", "MEETING", "OTHER_CONTACT"]),
+      occurredAt: OccurredAt,
+      subject: optional(z.string().max(CRM_CONTACT_SUBJECT_MAX).regex(SINGLE_LINE)),
+      body: OptionalEntryText(CRM_NOTE_MAX),
+      personId: PersonId,
+    })
+    .refine((v) => v.subject !== null || v.body !== null, {
+      message: "subject or body is required",
+      path: ["subject"],
+    }),
+  z.strictObject({
+    type: z.literal("EMAIL"),
+    direction: z.enum(["INBOUND", "OUTBOUND"]),
+    occurredAt: OccurredAt,
+    subject: requiredLine(CRM_CONTACT_SUBJECT_MAX),
+    from: requiredLine(CRM_EMAIL_FROM_MAX),
+    to: requiredLine(CRM_EMAIL_TO_MAX),
+    body: OptionalEntryText(CRM_EMAIL_BODY_MAX),
+    personId: PersonId,
+  }),
+]);
+export type CrmTimelineEntryInput = z.input<typeof CrmTimelineEntryInputSchema>;
+export type CrmTimelineEntry = z.output<typeof CrmTimelineEntryInputSchema>;
+
+export const CrmTimelineEntryResponseSchema = z.strictObject({ id: UuidSchema });
+export type CrmTimelineEntryResponse = z.infer<typeof CrmTimelineEntryResponseSchema>;

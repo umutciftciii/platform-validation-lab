@@ -15,7 +15,8 @@ import {
   ADMIN_CRM_PEOPLE_API,
   type CrmActivityListResponse,
   type CrmCompanyLeadsResponse,
-  type CrmContactHistoryResponse,
+  type CrmTimelineItem,
+  type CrmTimelineResponse,
   type CrmOverviewResponse,
   type CrmPeopleListResponse,
   type CrmPersonProfileResponse,
@@ -338,34 +339,117 @@ const RECORDS: CrmCompanyLeadsResponse = {
   ],
   truncated: false,
 };
-const CONTACTS: CrmContactHistoryResponse = {
+const NOTE_ID = "0190f3a0-0000-7000-8000-00000000e004";
+const MAIL = "0190f3a0-0000-7000-8000-00000000e005";
+const DOCREQ = "0190f3a0-0000-7000-8000-00000000e006";
+const ADDED = "0190f3a0-0000-7000-8000-00000000e007";
+const entry = (over: Partial<CrmTimelineItem> & Pick<CrmTimelineItem, "source" | "id" | "type">) =>
+  ({
+    key: `${over.source}:${over.id}`,
+    at: AT,
+    siteKey: "BV",
+    company: { id: ACME, name: "Acme Lubricants B.V." },
+    person: personRef,
+    lead: null,
+    actor: staffRef(VIEWER, "Sanne Visser"),
+    channel: null,
+    subject: null,
+    body: null,
+    email: null,
+    phone: null,
+    document: null,
+    event: null,
+    fromStatus: null,
+    toStatus: null,
+    fromStaff: null,
+    toStaff: null,
+    fromCompany: null,
+    toCompany: null,
+    fromPerson: null,
+    toPerson: null,
+    ...over,
+  }) satisfies CrmTimelineItem;
+const TIMELINE: CrmTimelineResponse = {
   items: [
-    {
+    entry({
+      source: "crm",
+      id: MAIL,
+      type: "EMAIL",
+      at: LATER,
+      channel: "EMAIL",
+      subject: "Re: drum prices for Q1",
+      body: "Dear Sanne,\nthe new prices are fine for us.",
+      email: {
+        direction: "INBOUND",
+        from: "Ann Jansen <ann@acme.example>",
+        to: "sales@dreampetroleum.example",
+      },
+    }),
+    entry({
+      source: "form",
       id: MSG,
-      kind: "FORM_MESSAGE",
+      type: "FORM_MESSAGE",
       at: LATER,
       lead: leadRef,
-      person: personRef,
       actor: null,
-      channel: "CONTACT_FORM",
       subject: "Price for 200 drums",
       body: "Please send a quote for 200 drums.",
       phone: "+31 6 1234 5678",
-    },
-    {
-      id: CALL,
-      kind: "LOGGED_CONTACT",
-      at: AT,
+    }),
+    entry({
+      source: "document",
+      id: DOCREQ,
+      type: "DOCUMENT_REQUEST",
       lead: leadRef,
-      person: personRef,
-      actor: staffRef(VIEWER, "Sanne Visser"),
+      actor: null,
+      subject: "Technical data sheet",
+      document: {
+        title: "Technical data sheet",
+        type: "TDS",
+        product: { code: "DP-4T-10W40", name: "Dream Moto 4T 10W-40" },
+      },
+    }),
+    entry({
+      source: "lead",
+      id: CALL,
+      type: "CALL",
+      lead: leadRef,
       channel: "PHONE",
-      subject: null,
       body: "Called about delivery dates.",
-      phone: null,
-    },
+    }),
+    entry({ source: "crm", id: NOTE_ID, type: "NOTE", body: "Prefers e-mail over calls." }),
+    entry({
+      source: "lead",
+      id: "0190f3a0-0000-7000-8000-00000000e008",
+      type: "STATUS_CHANGE",
+      lead: leadRef,
+      event: "LEAD_STATUS",
+      fromStatus: "NEW",
+      toStatus: "CONTACTED",
+    }),
+    entry({
+      source: "crm",
+      id: ADDED,
+      type: "RELATION_CHANGE",
+      lead: leadRef,
+      actor: staffRef(OTHER, "Jan de Vries"),
+      event: "PERSON_ADDED",
+      toCompany: { id: ACME, name: "Acme Lubricants B.V." },
+    }),
+    entry({
+      source: "crm",
+      id: "0190f3a0-0000-7000-8000-00000000e009",
+      type: "OWNER_CHANGE",
+      person: null,
+      event: "COMPANY_OWNER",
+      toStaff: staffRef(VIEWER, "Sanne Visser"),
+    }),
   ],
-  truncated: false,
+  nextCursor: "b2xkZXI",
+  types: [],
+  canManage: true,
+  people: [personRef],
+  company: null,
 };
 const OVERVIEW: CrmOverviewResponse = {
   sites: [BV, COM],
@@ -390,7 +474,7 @@ const PROFILE = (over: Partial<CrmPersonProfileResponse> = {}): CrmPersonProfile
   email: "ann@acme.example",
   phone: "+31 6 1234 5678",
   leads: RECORDS.leads,
-  contacts: CONTACTS.items,
+  contacts: [],
   notes: [
     {
       id: NOTE,
@@ -466,7 +550,7 @@ function isData(text: string): boolean {
     if (typeof v === "string") data.push(v.replace(/\s+/g, " "));
     else if (v && typeof v === "object") Object.values(v).forEach(walk);
   };
-  walk([LIST, OWNERS, DETAIL(), PEOPLE, HISTORY, RECORDS, CONTACTS, PEOPLE_LIST, PROFILE()]);
+  walk([LIST, OWNERS, DETAIL(), PEOPLE, HISTORY, RECORDS, TIMELINE, PEOPLE_LIST, PROFILE()]);
   // Country names that Intl writes the same in both languages (e.g. "Malta").
   const trNames = new Set(view.countryOptions("tr").map((c) => c.name));
   const same = (p: string) =>
@@ -707,7 +791,7 @@ describe("CRM-3 the company's 360° tabs", () => {
   beforeEach(() => {
     reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}`, DETAIL());
     reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/leads`, RECORDS);
-    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/contacts`, CONTACTS);
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/timeline`, TIMELINE);
   });
 
   it("has one tab per section, each with its own address", async () => {
@@ -750,22 +834,67 @@ describe("CRM-3 the company's 360° tabs", () => {
     expect(await render(page.detail({ tab: "leads" }), "en")).toContain("No leads yet");
   });
 
-  it("shows the contact history: form messages and logged contacts", async () => {
+  it("shows the unified contact history: one entry per event, newest first, with details", async () => {
     const html = await render(page.detail({ tab: "contacts" }), "en");
     for (const text of [
+      "E-mail",
+      "Received",
+      "Re: drum prices for Q1",
+      "From: Ann Jansen &lt;ann@acme.example&gt;",
+      "To: sales@dreampetroleum.example",
+      "the new prices are fine for us.",
       "Contact form",
-      "Message from Ann Jansen &lt;ann@acme.example&gt;",
-      "Please send a quote for 200 drums.",
+      "Price for 200 drums",
+      "sent by the visitor",
       "Phone: +31 6 1234 5678",
-      "Sanne Visser logged a contact with Ann Jansen &lt;ann@acme.example&gt;",
+      "PDF request",
+      "Requested: Technical data sheet",
+      "Product: DP-4T-10W40 · Dream Moto 4T 10W-40",
+      "Phone call",
       "Called about delivery dates.",
+      "by Sanne Visser",
+      "Prefers e-mail over calls.",
+      "Lead Ann Jansen &lt;ann@acme.example&gt; set to Contacted",
+      "Ann Jansen added to Acme Lubricants B.V.",
+      "Account owner changed to Sanne Visser",
+      "Older entries",
+      "Log a contact",
     ]) {
       expect(html, text).toContain(text);
     }
-    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/contacts`, { items: [], truncated: true });
-    const empty = await render(page.detail({ tab: "contacts" }), "en");
+    // Newest first, as the API sent them; the details open natively.
+    expect(html.indexOf("Re: drum prices")).toBeLessThan(html.indexOf("Called about delivery"));
+    expect(html).toContain("<details");
+    expect(html).toContain(`href="/crm/people/${PERSON}"`);
+    expect(html).toContain(`href="/leads/${LEAD_A}"`);
+    // The filter and the pages are links of the tab.
+    expect(html).toContain(`href="/crm/companies/${ACME}?tab=contacts&amp;type=EMAIL"`);
+    expect(html).toContain(`href="/crm/companies/${ACME}?tab=contacts&amp;tl=b2xkZXI"`);
+    // The form offers the company's people.
+    expect(html).toContain("The company (no one person)");
+  });
+
+  it("filters by type, pages with the cursor and hides the form from readers", async () => {
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/timeline?type=EMAIL&cursor=b2xkZXI`, {
+      ...TIMELINE,
+      items: [],
+      nextCursor: null,
+      types: ["EMAIL"],
+      canManage: false,
+    });
+    const html = await render(page.detail({ tab: "contacts", type: "email", tl: "b2xkZXI" }), "en");
+    expect(html).toContain("Nothing of this kind yet.");
+    expect(html).toMatch(/aria-current="page"[^>]*>E-mails/);
+    expect(html).toContain(`href="/crm/companies/${ACME}?tab=contacts&amp;type=EMAIL"`);
+    expect(html).toContain("Newest");
+    expect(html).not.toContain("Log a contact");
+    expect(html).toContain("logging contacts needs CRM management rights");
+    // A bad type or cursor is left out (never sent to the API).
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/timeline`, { ...TIMELINE, items: [] });
+    const empty = await render(page.detail({ tab: "contacts", type: "x", tl: "a b" }), "en");
     expect(empty).toContain("No contacts yet");
-    expect(empty).toContain("Only the newest 100 are shown.");
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/timeline`, FORBIDDEN);
+    expect(await render(page.detail({ tab: "contacts" }), "en")).not.toContain("Log a contact");
   });
 });
 
@@ -846,8 +975,15 @@ describe("CRM-3 overview, people and a person", () => {
     const leads = await render(page.person({ tab: "leads" }), "en");
     expect(leads).toContain("Technical data sheet");
     expect(leads).not.toContain("Person: Ann Jansen");
+    reads.set(`${ADMIN_CRM_PEOPLE_API}/${PERSON}/timeline`, {
+      ...TIMELINE,
+      people: [],
+      company: { id: ACME, name: "Acme Lubricants B.V." },
+    });
     const contacts = await render(page.person({ tab: "contacts" }), "en");
     expect(contacts).toContain("Called about delivery dates.");
+    expect(contacts).toContain("Also shown in the contact history of Acme Lubricants B.V.");
+    expect(contacts).toContain(`href="/crm/people/${PERSON}?tab=contacts&amp;type=NOTE"`);
     const notes = await render(page.person({ tab: "notes" }), "en");
     expect(notes).toContain("Wants samples before ordering.");
     expect(notes).toContain("Jan de Vries on Ann Jansen &lt;ann@acme.example&gt;");
@@ -924,6 +1060,21 @@ describe("CRM-2 browser client", () => {
     await client.setLeadPerson(LEAD_B, { samePersonAsLeadId: LEAD_A });
     await client.searchCompanies(BV.id, "acme");
     await client.addCompanyNote(ACME, "Called.");
+    await client.addTimelineEntry(
+      { kind: "company", id: ACME },
+      { type: "CALL", occurredAt: AT, subject: "Delivery", body: "", personId: PERSON },
+    );
+    await client.addTimelineEntry(
+      { kind: "person", id: PERSON },
+      {
+        type: "EMAIL",
+        direction: "OUTBOUND",
+        occurredAt: AT,
+        subject: "Quote",
+        from: "sales@dreampetroleum.example",
+        to: "ann@acme.example",
+      },
+    );
     expect(calls).toEqual([
       { url: `${ADMIN_CRM_COMPANIES_API}/${ACME}/candidates`, method: "GET", body: null },
       {
@@ -952,6 +1103,23 @@ describe("CRM-2 browser client", () => {
         url: `${ADMIN_CRM_COMPANIES_API}/${ACME}/notes`,
         method: "POST",
         body: { body: "Called." },
+      },
+      {
+        url: `${ADMIN_CRM_COMPANIES_API}/${ACME}/timeline`,
+        method: "POST",
+        body: { type: "CALL", occurredAt: AT, subject: "Delivery", body: "", personId: PERSON },
+      },
+      {
+        url: `${ADMIN_CRM_PEOPLE_API}/${PERSON}/timeline`,
+        method: "POST",
+        body: {
+          type: "EMAIL",
+          direction: "OUTBOUND",
+          occurredAt: AT,
+          subject: "Quote",
+          from: "sales@dreampetroleum.example",
+          to: "ann@acme.example",
+        },
       },
     ]);
   });
@@ -984,7 +1152,8 @@ describe("CRM-1 Turkish", () => {
     reads.set(ADMIN_CRM_OWNERS_API, OWNERS);
     reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/activities?kind=NOTE`, HISTORY);
     reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/leads`, RECORDS);
-    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/contacts`, CONTACTS);
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/timeline`, TIMELINE);
+    reads.set(`${ADMIN_CRM_PEOPLE_API}/${PERSON}/timeline`, TIMELINE);
     reads.set(ADMIN_CRM_OVERVIEW_API, OVERVIEW);
     reads.set(ADMIN_CRM_PEOPLE_API, PEOPLE_LIST);
     reads.set(`${ADMIN_CRM_PEOPLE_API}/${PERSON}`, PROFILE());
@@ -1078,8 +1247,9 @@ describe("CRM-1 static rules", () => {
       "lib/crm-client.ts",
     ]);
     // CRM-2 adds the people, history, note and lead panels (4 components); CRM-3 the layout,
-    // the people list and profile, the section bar, tabs, lead records and contact history (7).
-    expect(files.length).toBe(18);
+    // the people list and profile, the section bar, tabs, lead records and contact history (7);
+    // CRM-4 replaces the contact history with the timeline and its entry form (+1).
+    expect(files.length).toBe(19);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });
