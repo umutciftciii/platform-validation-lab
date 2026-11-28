@@ -80,6 +80,14 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
         icon="staff"
         title={t("crm.peopleList.title")}
         description={t("crm.peopleList.description")}
+        actions={
+          list.data.manageableSiteIds.length > 0 ? (
+            <Link href="/crm/people/new" className={buttonStyles.primary}>
+              <Icon name="plus" size={16} />
+              <span>{t("crm.peopleList.newPerson")}</span>
+            </Link>
+          ) : null
+        }
       />
       <Panel
         id="people"
@@ -98,7 +106,7 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
           aria-label={t("crm.peopleList.filterLabel")}
           className="border-b border-line px-5 pb-4 sm:px-6"
         >
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))_auto]">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-[minmax(0,2fr)_repeat(5,minmax(0,1fr))_auto]">
             <label className="relative block">
               <span className="sr-only">{t("crm.peopleList.searchLabel")}</span>
               <Icon
@@ -146,6 +154,17 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
               </select>
             </label>
             <label>
+              <span className="sr-only">{t("crm.peopleList.personOwner")}</span>
+              <select name="personOwner" defaultValue={filters.personOwner} className={FIELD}>
+                <option value="">{t("crm.peopleList.anyPersonOwner")}</option>
+                <option value="me">{t("crm.peopleList.personOwnedByMe")}</option>
+                <option value="none">{t("crm.peopleList.personNoOwner")}</option>
+                {filters.personOwner && !["me", "none"].includes(filters.personOwner) ? (
+                  <option value={filters.personOwner}>{t("crm.peopleList.personOwner")}</option>
+                ) : null}
+              </select>
+            </label>
+            <label>
               <span className="sr-only">{t("crm.peopleList.status")}</span>
               <select name="status" defaultValue={filters.status} className={FIELD}>
                 <option value="">{t("crm.peopleList.anyStatus")}</option>
@@ -174,7 +193,7 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
             icon="staff"
             title={filtered ? t("crm.peopleList.noMatches") : t("crm.peopleList.empty")}
           >
-            {filtered ? t("crm.list.noMatchesText") : t("crm.peopleList.emptyText")}
+            {filtered ? t("crm.list.noMatchesText") : t("crm.peopleList.emptyTextManual")}
           </EmptyState>
         ) : (
           <ul key="list" className="divide-y divide-line">
@@ -192,7 +211,13 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
                         {p.displayName ?? t("crm.people.anonymisedPerson")}
                       </span>
                       <span className="block truncate text-sm text-ink-3">
-                        {[live?.email, t("crm.people.leadCount", { n: p.leads.length })]
+                        {[
+                          p.email ?? live?.email,
+                          p.title,
+                          p.leads.length
+                            ? t("crm.people.leadCount", { n: p.leads.length })
+                            : t("crm.peopleList.noLeads"),
+                        ]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
@@ -218,13 +243,28 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
                           {t("crm.peopleList.owner", { name: p.companyOwner.displayName })}
                         </span>
                       ) : null}
+                      {p.owner ? (
+                        <span
+                          key="person-owner"
+                          className={cx(
+                            "block truncate text-xs text-ink-3",
+                            p.owner.active ? undefined : "line-through",
+                          )}
+                        >
+                          {t("crm.peopleList.personOwnerOf", { name: p.owner.displayName })}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="flex flex-wrap items-center gap-2 text-sm text-ink-3 sm:justify-end">
                       {latest ? (
                         <StatusPill key="status" tone={STATUS_TONE[latest.status]}>
                           {statusLabel(latest.status, t)}
                         </StatusPill>
-                      ) : null}
+                      ) : (
+                        <StatusPill key="manual" tone="neutral">
+                          {t("crm.peopleList.enteredByHand")}
+                        </StatusPill>
+                      )}
                       <StatusPill tone="neutral">{SITE_SHORT[p.siteKey]}</StatusPill>
                       {latest ? (
                         <span key="date" className="tabular-nums">

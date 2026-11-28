@@ -600,6 +600,12 @@ export const LEADS_PAGE_SIZE = 50;
 /** Where a lead is in the sales workflow. Every lead starts as NEW. */
 export const LEAD_STATUSES = ["NEW", "CONTACTED", "QUALIFIED", "UNQUALIFIED", "CONVERTED"] as const;
 export const LeadStatusSchema = z.enum(LEAD_STATUSES);
+/**
+ * CRM-5 (DP-337): the open leads — not yet closed as unqualified or converted. The lead list
+ * filters them with `status=OPEN`.
+ */
+export const LEAD_OPEN_STATUSES = ["NEW", "CONTACTED", "QUALIFIED"] as const;
+export const LEAD_STATUS_OPEN = "OPEN";
 export type LeadStatus = z.infer<typeof LeadStatusSchema>;
 
 /**

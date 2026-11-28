@@ -3,6 +3,7 @@ import Link from "next/link";
 import {
   LEAD_EXPORT_SUMMARY_PATH,
   LEAD_SOURCES,
+  LEAD_STATUS_OPEN,
   LEAD_STATUSES,
   LeadExportSummaryResponseSchema,
   LeadListResponseSchema,
@@ -150,6 +151,7 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
               <span className="sr-only">{t("leads.list.status")}</span>
               <select name="status" defaultValue={filters.status} className={FIELD}>
                 <option value="">{t("leads.list.anyStatus")}</option>
+                <option value={LEAD_STATUS_OPEN}>{t("leads.list.openStatus")}</option>
                 {LEAD_STATUSES.map((s) => (
                   <option key={s} value={s}>
                     {statusLabel(s, t)}
@@ -174,6 +176,11 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
                 <option value="">{t("leads.list.anyone")}</option>
                 <option value="me">{t("leads.list.assignedToMe")}</option>
                 <option value="none">{t("leads.common.unassigned")}</option>
+                {filters.assignee && !["me", "none"].includes(filters.assignee) ? (
+                  <option key="staff" value={filters.assignee}>
+                    {t("leads.list.assignedToStaff")}
+                  </option>
+                ) : null}
               </select>
             </label>
             <button type="submit" className={buttonStyles.primary}>

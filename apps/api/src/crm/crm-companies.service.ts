@@ -37,6 +37,7 @@ import { ApiError, parseBody } from "../iam/http/api-error.js";
 import type { RequestContext } from "../iam/http/request-context.js";
 import type { SiteScopedClient } from "../iam/site-scope.js";
 import { StaffAccessService, type AccessSite, type StaffAccess } from "../iam/staff/access.js";
+import { SHOWN_PERSON } from "./crm-shown.js";
 
 export const CRM_READ = "crm:read";
 export const CRM_MANAGE = "crm:manage";
@@ -384,7 +385,8 @@ export class CrmCompaniesService {
                   where: {
                     siteId: { in: countSites },
                     companyId: { in: ids },
-                    leads: { some: {} },
+                    // CRM-5: people entered by hand count too.
+                    ...SHOWN_PERSON,
                   },
                   _count: { _all: true },
                 })

@@ -100,6 +100,9 @@ export const leads: Messages["leads"] = {
     allSites: "Tüm sitelerim",
     status: "Durum",
     anyStatus: "Tüm durumlar",
+    // CRM-5: CRM panosundan.
+    openStatus: "Açık (yeni, iletişime geçildi, nitelikli)",
+    assignedToStaff: "Bu personele atanmış",
     source: "Kaynak",
     anySource: "Tüm kaynaklar",
     anyone: "Herkes",
@@ -304,11 +307,11 @@ export const leads: Messages["leads"] = {
     },
   },
 
-  // --- İletişim formu bildirimleri ---------------------------------------------------------------
+  // --- Talep bildirimleri: iletişim formu mesajları ve PDF talepleri (DP-342) ---------------------
   notifications: {
     title: "Talep bildirimleri",
     description:
-      "Biri bir sitenin iletişim formuyla yazdığında satış ekibine e-posta gönderin. Her mesaj önce talep olarak saklanır; e-posta yalnızca ona bağlantı verir.",
+      "Biri bir sitenin iletişim formuyla yazdığında veya bir PDF belge talep ettiğinde satış ekibine e-posta gönderin. Her mesaj ve talep önce talep kaydı olarak saklanır; e-posta yalnızca ona bağlantı verir.",
     transport: {
       capture:
         "Bu ortam gerçek e-posta göndermez: bildirimler kaydedilir ve test için platform içinde tutulur.",
@@ -316,7 +319,7 @@ export const leads: Messages["leads"] = {
     },
     forbiddenTitle: "Bildirimleri yalnız talep yöneticileri değiştirir",
     forbiddenText:
-      "Bir sitenin talepleri üzerinde çalışan personel (orada Satış / CRM kullanıcısı) ve platform yöneticileri, yeni iletişim formu mesajları için kime e-posta gönderileceğini seçer.",
+      "Bir sitenin talepleri üzerinde çalışan personel (orada Satış / CRM kullanıcısı) ve platform yöneticileri, yeni iletişim formu mesajları ve PDF talepleri için kime e-posta gönderileceğini seçer.",
     loadError: "Ayarlar yüklenemedi",
     lastChanged: "Son değişiklik: {date}.",
     lastChangedBy: "Son değişiklik: {date}, {name}.",
@@ -325,9 +328,9 @@ export const leads: Messages["leads"] = {
     last30Label: "Son 30 günün bildirimleri",
     form: {
       label: "{site} bildirimleri",
-      enable: "Yeni iletişim formu mesajlarında personele e-posta gönder",
+      enable: "Yeni iletişim formu mesajlarında ve PDF taleplerinde personele e-posta gönder",
       enableHint:
-        "E-posta yalnızca bir mesaj geldiğini söyler ve buradaki talebe bağlantı verir. Adlar, e-posta adresleri ve mesaj CRM'de kalır.",
+        "E-posta yalnızca bir mesajın veya PDF talebinin geldiğini söyler ve buradaki talebe bağlantı verir. Adlar, e-posta adresleri ve mesaj CRM'de kalır.",
       who: "E-postayı kimler alır",
       whoCount: "({n} / en fazla {max})",
       nobody:
@@ -338,7 +341,7 @@ export const leads: Messages["leads"] = {
       save: "Kaydet",
       undo: "Değişiklikleri geri al",
       chooseOne: "En az bir kişi seçin veya e-postayı kapatın.",
-      saved: "Kaydedildi. Yeni mesajlar bu ayarlara göre işlenir.",
+      saved: "Kaydedildi. Yeni mesajlar ve PDF talepleri bu ayarlara göre işlenir.",
     },
   },
 };

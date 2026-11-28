@@ -111,6 +111,8 @@ const SAME_IN_TR = new Set([
   // CRM-2: the lead page's CRM panel is titled "CRM" in both languages.
   "crm.leadPanel.title",
   "crm.list.site",
+  // CRM-5: "Site" is the same word in Turkish.
+  "crm.manual.site",
   // ML-13b: the word "Site", the technical term CMS, and a format made only of parameters
   "translationPackages.export.site",
   "translationPackages.types.cms",

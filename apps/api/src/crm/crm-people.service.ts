@@ -38,6 +38,7 @@ import type { RequestContext } from "../iam/http/request-context.js";
 import type { SiteScopedClient } from "../iam/site-scope.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
 import { CRM_MANAGE, CRM_READ } from "./crm-companies.service.js";
+export { SHOWN_PERSON } from "./crm-shown.js";
 
 const LEAD_READ = "lead:read";
 const FORMER = "Former staff member";
@@ -83,7 +84,7 @@ export function websiteDomain(website: string | null): string | null {
 /** The comparison key of a company name, as the database writes it (crm_normalize_name). */
 const normalize = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();
 
-const LEAD_SELECT = {
+export const LEAD_SELECT = {
   id: true,
   siteId: true,
   fullName: true,
@@ -96,7 +97,7 @@ const LEAD_SELECT = {
   freeMailDomain: true,
 } as const;
 
-interface LeadRow {
+export interface LeadRow {
   id: string;
   siteId: string;
   fullName: string;
@@ -113,6 +114,14 @@ export interface PersonRow {
   id: string;
   siteId: string;
   companyId: string | null;
+  /** CRM-5 (ADR-032 D13): the person's own details (null: not entered). */
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
+  phone: string | null;
+  title: string | null;
+  description: string | null;
+  ownerUserId: string | null;
   version: number;
   updatedAt: Date;
 }
@@ -121,9 +130,21 @@ export const PERSON_SELECT = {
   id: true,
   siteId: true,
   companyId: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  phone: true,
+  title: true,
+  description: true,
+  ownerUserId: true,
   version: true,
   updatedAt: true,
 } as const;
+
+/** CRM-5: the name staff entered for a person ("First Last", or the one that is set), or null. */
+export function ownName(p: { firstName: string | null; lastName: string | null }): string | null {
+  return [p.firstName, p.lastName].filter(Boolean).join(" ") || null;
+}
 
 /** Cursor of the history: base64url of the last row's `seq`. */
 function decodeSeq(raw: string): bigint {
@@ -197,7 +218,10 @@ export class CrmPeopleService {
 
   // --- loading ---------------------------------------------------------------------------------
 
-  /** People with their leads (most recent first) and companies; people without leads are left out. */
+  /**
+   * People with their leads (most recent first) and companies; people without leads are left out
+   * unless they have a name of their own (CRM-5: entered by hand).
+   */
   async loadPeople(
     tx: SiteScopedClient,
     siteIds: readonly string[],
@@ -231,7 +255,7 @@ export class CrmPeopleService {
       byPerson.set(pid, [...(byPerson.get(pid) ?? []), lead]);
     }
     return persons
-      .filter((p) => (byPerson.get(p.id) ?? []).length > 0)
+      .filter((p) => (byPerson.get(p.id) ?? []).length > 0 || ownName(p) !== null)
       .map((p) => {
         const own = byPerson.get(p.id) ?? [];
         const live = own.find((l) => !l.anonymisedAt);
@@ -239,7 +263,7 @@ export class CrmPeopleService {
         return {
           id: p.id,
           siteId: p.siteId,
-          displayName: live?.fullName ?? null,
+          displayName: ownName(p) ?? live?.fullName ?? null,
           company: company ? { id: company.id, name: company.name } : null,
           leads: own.map((l) => ({
             id: l.id,
@@ -251,13 +275,20 @@ export class CrmPeopleService {
             lastRequestAt: l.lastRequestAt.toISOString(),
             anonymised: Boolean(l.anonymisedAt),
           })),
+          firstName: p.firstName,
+          lastName: p.lastName,
+          email: p.email,
+          phone: p.phone,
+          title: p.title,
+          description: p.description,
+          ownerUserId: p.ownerUserId,
           version: p.version,
           updatedAt: p.updatedAt.toISOString(),
         } satisfies CrmPerson;
       });
   }
 
-  private async personOfLead(
+  async personOfLead(
     tx: SiteScopedClient,
     siteId: string,
     leadId: string,
@@ -270,7 +301,7 @@ export class CrmPeopleService {
     return tx.crmPerson.findFirst({ where: { siteId, id: link.personId }, select: PERSON_SELECT });
   }
 
-  private async onePerson(
+  async onePerson(
     tx: SiteScopedClient,
     siteId: string,
     person: PersonRow | null,
@@ -330,17 +361,37 @@ export class CrmPeopleService {
     return { people, canManage: this.canManage(access, company.siteId) };
   }
 
-  /** Live leads of a site matching a search, with the person and company they already have. */
-  private async candidates(
+  /**
+   * Live leads of a site matching a search, with the person and company they already have.
+   * Without a search: suggestions for a company (`suggest`) or, CRM-5, for a person entered by
+   * hand (`forPerson`: the same e-mail address or the same name).
+   */
+  async candidates(
     tx: SiteScopedClient,
     siteId: string,
     q: string | undefined,
     exclude: { leadIds: readonly string[] },
     suggest: { name: string; domain: string | null } | null,
+    forPerson: { email: string | null; name: string | null } | null = null,
   ): Promise<CrmLeadCandidate[]> {
     const base = { siteId, anonymisedAt: null, id: { notIn: [...exclude.leadIds] } };
     let rows: LeadRow[];
-    if (q) {
+    if (!q && forPerson) {
+      const or = [
+        ...(forPerson.email ? [{ email: forPerson.email }] : []),
+        ...(forPerson.name
+          ? [{ fullName: { equals: forPerson.name, mode: "insensitive" as const } }]
+          : []),
+      ];
+      rows = or.length
+        ? await tx.lead.findMany({
+            where: { ...base, OR: or },
+            select: LEAD_SELECT,
+            orderBy: [{ lastRequestAt: "desc" }, { id: "asc" }],
+            take: CRM_CANDIDATES_MAX,
+          })
+        : [];
+    } else if (q) {
       rows = await tx.lead.findMany({
         where: {
           ...base,
@@ -404,9 +455,13 @@ export class CrmPeopleService {
       const company = person?.companyId ? companyById.get(person.companyId) : undefined;
       const reason: CrmLeadCandidate["reason"] = q
         ? null
-        : suggest?.domain && r.email.endsWith(`@${suggest.domain}`) && !r.freeMailDomain
-          ? "email_domain"
-          : "company_name";
+        : forPerson
+          ? forPerson.email && r.email === forPerson.email
+            ? "same_email"
+            : "same_name"
+          : suggest?.domain && r.email.endsWith(`@${suggest.domain}`) && !r.freeMailDomain
+            ? "email_domain"
+            : "company_name";
       return {
         id: r.id,
         fullName: r.fullName,
@@ -467,7 +522,7 @@ export class CrmPeopleService {
   }
 
   /** A live lead of one of the sites (404 otherwise; anonymised leads are never linked). */
-  private async liveLead(
+  async liveLead(
     access: StaffAccess,
     siteIds: readonly string[],
     rawId: string,
