@@ -784,8 +784,22 @@ describe("DP-103: what can step around row-level security", () => {
     expect(privileges).toEqual([
       { t: "CrmActivity", who: "dp_app", p: "INSERT,SELECT" },
       { t: "CrmPerson", who: "dp_app", p: "INSERT,SELECT,UPDATE" },
+      // DP-343: retention reads people and links and clears a person's own details (columns).
+      { t: "CrmPerson", who: "dp_lead_retention", p: "SELECT" },
       { t: "CrmPersonLead", who: "dp_app", p: "DELETE,INSERT,SELECT,UPDATE" },
+      { t: "CrmPersonLead", who: "dp_lead_retention", p: "SELECT" },
     ]);
+    const retentionColumns = await su.$queryRawUnsafe<{ t: string; c: string }[]>(
+      `SELECT table_name::text AS t, column_name::text AS c FROM information_schema.column_privileges
+       WHERE grantee = 'dp_lead_retention' AND privilege_type = 'UPDATE'
+         AND table_name IN ('CrmPerson', 'CrmPersonLead', 'CrmActivity', 'CrmCompany') ORDER BY 1, 2`,
+    );
+    expect(retentionColumns).toEqual(
+      ["description", "email", "firstName", "lastName", "phone", "title"].map((c) => ({
+        t: "CrmPerson",
+        c,
+      })),
+    );
     const policies = await su.$queryRawUnsafe<{ t: string; name: string; cmd: string }[]>(
       `SELECT tablename::text AS t, policyname::text AS name, cmd::text AS cmd FROM pg_policies
        WHERE tablename IN ('CrmPerson', 'CrmPersonLead', 'CrmActivity') ORDER BY 1, 2`,
@@ -793,9 +807,12 @@ describe("DP-103: what can step around row-level security", () => {
     expect(policies).toEqual([
       { t: "CrmActivity", name: "crm_activity_staff_insert", cmd: "INSERT" },
       { t: "CrmActivity", name: "crm_activity_staff_read", cmd: "SELECT" },
+      { t: "CrmPerson", name: "crm_person_retention_read", cmd: "SELECT" },
+      { t: "CrmPerson", name: "crm_person_retention_update", cmd: "UPDATE" },
       { t: "CrmPerson", name: "crm_person_staff_insert", cmd: "INSERT" },
       { t: "CrmPerson", name: "crm_person_staff_read", cmd: "SELECT" },
       { t: "CrmPerson", name: "crm_person_staff_update", cmd: "UPDATE" },
+      { t: "CrmPersonLead", name: "crm_person_lead_retention_read", cmd: "SELECT" },
       { t: "CrmPersonLead", name: "crm_person_lead_staff_delete", cmd: "DELETE" },
       { t: "CrmPersonLead", name: "crm_person_lead_staff_insert", cmd: "INSERT" },
       { t: "CrmPersonLead", name: "crm_person_lead_staff_read", cmd: "SELECT" },
