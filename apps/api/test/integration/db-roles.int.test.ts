@@ -920,6 +920,47 @@ describe("DP-103: what can step around row-level security", () => {
     ).rejects.toThrow();
   });
 
+  it("CRM R1: keeps meetings and their people behind row-level security; no delete of meetings, people added or removed only", async () => {
+    const TABLES = ["CrmMeeting", "CrmMeetingPerson"];
+    const list = TABLES.map((t) => `'${t}'`).join(", ");
+    const rls = await su.$queryRawUnsafe<{ t: string; rls: boolean; force: boolean }[]>(
+      `SELECT relname::text AS t, relrowsecurity AS rls, relforcerowsecurity AS force FROM pg_class
+       WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname IN (${list}) ORDER BY 1`,
+    );
+    expect(rls).toEqual(TABLES.map((t) => ({ t, rls: true, force: false })));
+    const privileges = await su.$queryRawUnsafe<{ t: string; who: string; p: string }[]>(
+      `SELECT table_name::text AS t, grantee::text AS who,
+              string_agg(privilege_type, ',' ORDER BY privilege_type) AS p
+       FROM information_schema.role_table_grants
+       WHERE table_name IN (${list})
+         AND grantee IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention',
+                         'dp_migrator')
+       GROUP BY table_name, grantee ORDER BY 1, 2`,
+    );
+    expect(privileges).toEqual([
+      { t: "CrmMeeting", who: "dp_app", p: "INSERT,SELECT,UPDATE" },
+      { t: "CrmMeetingPerson", who: "dp_app", p: "DELETE,INSERT,SELECT" },
+    ]);
+    const policies = await su.$queryRawUnsafe<{ t: string; name: string; cmd: string }[]>(
+      `SELECT tablename::text AS t, policyname::text AS name, cmd::text AS cmd FROM pg_policies
+       WHERE tablename IN (${list}) ORDER BY 1, 2`,
+    );
+    expect(policies).toEqual([
+      { t: "CrmMeeting", name: "crm_meeting_staff_insert", cmd: "INSERT" },
+      { t: "CrmMeeting", name: "crm_meeting_staff_read", cmd: "SELECT" },
+      { t: "CrmMeeting", name: "crm_meeting_staff_update", cmd: "UPDATE" },
+      { t: "CrmMeetingPerson", name: "crm_meeting_person_staff_delete", cmd: "DELETE" },
+      { t: "CrmMeetingPerson", name: "crm_meeting_person_staff_insert", cmd: "INSERT" },
+      { t: "CrmMeetingPerson", name: "crm_meeting_person_staff_read", cmd: "SELECT" },
+    ]);
+    // Without a session context dp_app sees nothing (fail closed).
+    for (const t of TABLES) {
+      await expect(app.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${t}"`)).resolves.toEqual([
+        { n: 0 },
+      ]);
+    }
+  });
+
   it("DP-288: keeps the AI tables behind row-level security, without DELETE, the key column unselectable", async () => {
     const rls = await su.$queryRawUnsafe<{ t: string; rls: boolean; force: boolean }[]>(
       `SELECT relname::text AS t, relrowsecurity AS rls, relforcerowsecurity AS force FROM pg_class
