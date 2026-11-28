@@ -1,7 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ADMIN_CRM_OVERVIEW_API, CrmOverviewResponseSchema } from "@dream/contracts";
+import {
+  ADMIN_CRM_OVERVIEW_API,
+  CrmOverviewResponseSchema,
+  LEAD_STATUS_OPEN,
+} from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../components/catalog/parts";
+import { TimelineEntry } from "../../../components/crm/timeline";
 import { Icon, type IconKey } from "../../../components/icons";
 import { EmptyState, ErrorState, Panel, StatusPill } from "../../../components/ui";
 import { companyPlace, crmListHref, peopleListHref } from "../../../lib/crm-view";
@@ -22,17 +27,27 @@ const DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   year: "numeric",
   timeZone: ADMIN_TIME_ZONE,
 };
+const TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  ...DATE_OPTIONS,
+  hour: "2-digit",
+  minute: "2-digit",
+};
+
+/** CRM-5: a lead list address (the lead console's own filters). */
+const leadsHref = (q: Record<string, string>) => `/leads?${new URLSearchParams(q).toString()}`;
 
 function Count({
   href,
   icon,
   label,
   value,
+  hint,
 }: {
   href: string;
   icon: IconKey;
   label: string;
   value: number;
+  hint?: string;
 }) {
   return (
     <Link
@@ -45,6 +60,7 @@ function Count({
       <span className="min-w-0">
         <span className="block text-2xl font-semibold tabular-nums text-ink">{value}</span>
         <span className="block text-sm text-ink-3 group-hover:text-ink-2">{label}</span>
+        {hint ? <span className="block text-xs text-ink-3">{hint}</span> : null}
       </span>
     </Link>
   );
@@ -52,14 +68,17 @@ function Count({
 
 /**
  * CRM-3 (ADR-032 D11): the CRM's start page — real counts of the sites the caller reads (each a
- * link to the filtered list) and the companies changed last. No sample data and no derived
- * metrics; the dashboard is CRM-5.
+ * link to the filtered list) and the companies changed last.
+ * CRM-5 (DP-337): the dashboard — also new and open leads, the latest activity of every company,
+ * person and lead (the CRM-4 timeline entries) and customers per staff member, each count a link
+ * to the filtered list. Real data only: no sample KPIs, charts or sales figures.
  */
 export default async function CrmOverviewPage() {
   await requireStaffSession();
   const t = await getTranslator();
   const locale = await getAdminLocale();
   const DATE = dateTimeFormat(locale, DATE_OPTIONS);
+  const TIME = dateTimeFormat(locale, TIME_OPTIONS);
   const res = await serverRead(ADMIN_CRM_OVERVIEW_API, CrmOverviewResponseSchema);
   if (!res.ok) {
     return (
@@ -79,38 +98,22 @@ export default async function CrmOverviewPage() {
       </div>
     );
   }
-  const { counts, recentCompanies } = res.data;
+  const { counts, recentCompanies, recentActivity, staffLoad } = res.data;
   return (
     <div className="space-y-6 sm:space-y-8">
       <PageHeader
         icon="building"
         title={t("crm.overview.title")}
-        description={t("crm.overview.description")}
+        description={t("crm.overview.dashboardDescription")}
       />
       <section aria-label={t("crm.overview.countsLabel")}>
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 xl:grid-cols-4">
           <li key="companies">
             <Count
               href={crmListHref({})}
               icon="building"
               label={t("crm.overview.companies")}
               value={counts.companies}
-            />
-          </li>
-          <li key="mine">
-            <Count
-              href={crmListHref({ owner: "me" })}
-              icon="star"
-              label={t("crm.overview.myCompanies")}
-              value={counts.myCompanies}
-            />
-          </li>
-          <li key="no-owner">
-            <Count
-              href={crmListHref({ owner: "none" })}
-              icon="alert"
-              label={t("crm.overview.companiesWithoutOwner")}
-              value={counts.companiesWithoutOwner}
             />
           </li>
           {counts.people !== null ? (
@@ -123,32 +126,181 @@ export default async function CrmOverviewPage() {
               />
             </li>
           ) : null}
+          {counts.newLeads !== null ? (
+            <li key="new-leads">
+              <Count
+                href={leadsHref({ status: "NEW" })}
+                icon="inbox"
+                label={t("crm.overview.newLeads")}
+                value={counts.newLeads}
+              />
+            </li>
+          ) : null}
+          {counts.openLeads !== null ? (
+            <li key="open-leads">
+              <Count
+                href={leadsHref({ status: LEAD_STATUS_OPEN })}
+                icon="list"
+                label={t("crm.overview.openLeads")}
+                hint={t("crm.overview.openLeadsHint")}
+                value={counts.openLeads}
+              />
+            </li>
+          ) : null}
+          <li key="no-owner">
+            <Count
+              href={crmListHref({ owner: "none" })}
+              icon="alert"
+              label={t("crm.overview.companiesWithoutOwner")}
+              value={counts.companiesWithoutOwner}
+            />
+          </li>
+          <li key="mine">
+            <Count
+              href={crmListHref({ owner: "me" })}
+              icon="star"
+              label={t("crm.overview.myCompanies")}
+              value={counts.myCompanies}
+            />
+          </li>
           {counts.peopleWithoutCompany !== null ? (
             <li key="people-no-company">
               <Count
                 href={peopleListHref({ company: "none" })}
-                icon="inbox"
+                icon="staff"
                 label={t("crm.overview.peopleWithoutCompany")}
                 value={counts.peopleWithoutCompany}
               />
             </li>
           ) : null}
-          <li key="leads">
-            <Link
-              href="/leads"
-              className="flex h-full items-center gap-4 rounded-2xl border border-dashed border-line-strong p-4 text-sm text-ink-2 transition-colors hover:border-petrol/40 hover:text-ink"
-            >
-              <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-ink-2 ring-1 ring-inset ring-line">
-                <Icon name="inbox" size={19} />
-              </span>
-              <span className="min-w-0">
-                <span className="block font-medium text-ink">{t("crm.overview.leads")}</span>
-                <span className="block text-ink-3">{t("crm.overview.leadsHint")}</span>
-              </span>
-            </Link>
-          </li>
         </ul>
       </section>
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        {counts.people !== null ? (
+          <Panel
+            key="activity"
+            id="activity"
+            title={t("crm.overview.activity")}
+            description={t("crm.overview.activityDescription")}
+          >
+            {recentActivity.length === 0 ? (
+              <p key="empty" className="text-sm text-ink-3">
+                {t("crm.overview.activityEmpty")}
+              </p>
+            ) : (
+              <ol key="list" className="space-y-4">
+                {recentActivity.map((e) => (
+                  <TimelineEntry
+                    key={`${e.siteKey}-${e.key}`}
+                    e={e}
+                    t={t}
+                    date={TIME}
+                    showPerson
+                    showCompany
+                  />
+                ))}
+              </ol>
+            )}
+          </Panel>
+        ) : null}
+        <Panel
+          id="staff"
+          title={t("crm.overview.staff")}
+          description={t("crm.overview.staffDescription")}
+          bodyClassName="px-0! pb-2! pt-3!"
+        >
+          {staffLoad.length === 0 ? (
+            <p key="empty" className="px-5 pb-3 text-sm text-ink-3 sm:px-6">
+              {t("crm.overview.staffEmpty")}
+            </p>
+          ) : (
+            <table key="table" className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-line text-left text-xs text-ink-3">
+                  <th scope="col" className="px-5 py-2 font-medium sm:px-6">
+                    {t("crm.overview.staffName")}
+                  </th>
+                  <th scope="col" className="px-2 py-2 text-right font-medium">
+                    {t("crm.overview.staffCompanies")}
+                  </th>
+                  {counts.people !== null ? (
+                    <th key="people" scope="col" className="px-2 py-2 text-right font-medium">
+                      {t("crm.overview.staffPeople")}
+                    </th>
+                  ) : null}
+                  {counts.people !== null ? (
+                    <th
+                      key="leads"
+                      scope="col"
+                      className="py-2 pl-2 pr-5 text-right font-medium sm:pr-6"
+                    >
+                      {t("crm.overview.staffOpenLeads")}
+                    </th>
+                  ) : null}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {staffLoad.map((r) => (
+                  <tr key={r.staff.id}>
+                    <th
+                      scope="row"
+                      className="max-w-0 px-5 py-2.5 text-left font-medium text-ink sm:px-6"
+                    >
+                      <span
+                        className={
+                          r.staff.active ? "block truncate" : "block truncate line-through"
+                        }
+                      >
+                        {r.staff.displayName}
+                      </span>
+                    </th>
+                    <td className="px-2 py-2.5 text-right tabular-nums">
+                      <Link
+                        href={crmListHref({ owner: r.staff.id })}
+                        aria-label={t("crm.overview.staffCompaniesOf", {
+                          name: r.staff.displayName,
+                          n: r.companies,
+                        })}
+                        className="text-petrol-strong underline-offset-2 hover:underline"
+                      >
+                        {r.companies}
+                      </Link>
+                    </td>
+                    {r.people !== null ? (
+                      <td key="people" className="px-2 py-2.5 text-right tabular-nums">
+                        <Link
+                          href={peopleListHref({ personOwner: r.staff.id })}
+                          aria-label={t("crm.overview.staffPeopleOf", {
+                            name: r.staff.displayName,
+                            n: r.people,
+                          })}
+                          className="text-petrol-strong underline-offset-2 hover:underline"
+                        >
+                          {r.people}
+                        </Link>
+                      </td>
+                    ) : null}
+                    {r.openLeads !== null ? (
+                      <td key="leads" className="py-2.5 pl-2 pr-5 text-right tabular-nums sm:pr-6">
+                        <Link
+                          href={leadsHref({ status: LEAD_STATUS_OPEN, assignee: r.staff.id })}
+                          aria-label={t("crm.overview.staffLeadsOf", {
+                            name: r.staff.displayName,
+                            n: r.openLeads,
+                          })}
+                          className="text-petrol-strong underline-offset-2 hover:underline"
+                        >
+                          {r.openLeads}
+                        </Link>
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Panel>
+      </div>
       <Panel
         id="recent"
         title={t("crm.overview.recent")}

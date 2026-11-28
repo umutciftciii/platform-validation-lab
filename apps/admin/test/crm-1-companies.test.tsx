@@ -181,6 +181,14 @@ const PEOPLE: CrmCompanyPeopleResponse = {
           anonymised: true,
         },
       ],
+      // CRM-5: no details of its own (shown from its leads).
+      firstName: null,
+      lastName: null,
+      email: null,
+      phone: null,
+      title: null,
+      description: null,
+      ownerUserId: null,
       version: 1,
       updatedAt: AT,
     },
@@ -459,13 +467,18 @@ const OVERVIEW: CrmOverviewResponse = {
     companiesWithoutOwner: 3,
     people: 27,
     peopleWithoutCompany: 9,
+    newLeads: 5,
+    openLeads: 11,
   },
   recentCompanies: LIST.items.slice(0, 1).map(summaryOf),
+  recentActivity: [],
+  staffLoad: [],
 };
 const PEOPLE_LIST: CrmPeopleListResponse = {
-  items: [{ ...PEOPLE.people[0]!, siteKey: "BV", companyOwner: company().owner }],
+  items: [{ ...PEOPLE.people[0]!, siteKey: "BV", companyOwner: company().owner, owner: null }],
   nextCursor: "bmV4dA",
   sites: [BV],
+  manageableSiteIds: [BV.id],
 };
 const PROFILE = (over: Partial<CrmPersonProfileResponse> = {}): CrmPersonProfileResponse => ({
   person: PEOPLE.people[0]!,
@@ -473,6 +486,8 @@ const PROFILE = (over: Partial<CrmPersonProfileResponse> = {}): CrmPersonProfile
   company: summaryOf(LIST.items[0]!),
   email: "ann@acme.example",
   phone: "+31 6 1234 5678",
+  owner: null,
+  owners: [],
   leads: RECORDS.leads,
   contacts: [],
   notes: [
@@ -509,6 +524,7 @@ const { CrmNav } = await import("../components/crm/crm-nav");
 const newPage = await import("../app/(console)/crm/companies/new/page");
 const companyPage = await import("../app/(console)/crm/companies/[id]/page");
 const crmRoot = await import("../app/(console)/crm/page");
+const newPersonPage = await import("../app/(console)/crm/people/new/page");
 const { LeadPerson } = await import("../components/crm/lead-person");
 const view = await import("../lib/crm-view");
 const client = await import("../lib/crm-client");
@@ -950,7 +966,12 @@ describe("CRM-3 overview, people and a person", () => {
     }
     expect(html).toContain(`href="/crm/people/${PERSON}"`);
     expect(html).toContain('href="/crm/people?company=none&amp;status=NEW&amp;cursor=bmV4dA"');
-    reads.set(ADMIN_CRM_PEOPLE_API, { items: [], nextCursor: null, sites: [BV] });
+    reads.set(ADMIN_CRM_PEOPLE_API, {
+      items: [],
+      nextCursor: null,
+      sites: [BV],
+      manageableSiteIds: [],
+    });
     expect(await render(page.people(), "en")).toContain("No people yet");
     reads.set(ADMIN_CRM_PEOPLE_API, FORBIDDEN);
     expect(await render(page.people(), "en")).toContain("No access to the CRM");
@@ -1237,6 +1258,240 @@ describe("CRM-1 browser client and view helpers", () => {
   });
 });
 
+describe("CRM-5 people entered by hand, quick add and the dashboard", () => {
+  const MANUAL = {
+    ...PEOPLE.people[0]!,
+    displayName: "Mira Kaya",
+    company: null,
+    leads: [],
+    firstName: "Mira",
+    lastName: "Kaya",
+    email: "mira@harbour.example",
+    phone: "+31 10 555 0101",
+    title: "Fleet manager",
+    description: "Met at the fair.",
+    ownerUserId: VIEWER,
+  };
+
+  it("shows the dashboard: real counts with their lists, the latest activity, customers per staff", async () => {
+    reads.set(ADMIN_CRM_OVERVIEW_API, {
+      ...OVERVIEW,
+      recentActivity: [TIMELINE.items[0]!],
+      staffLoad: [
+        {
+          staff: { id: VIEWER, displayName: "Sanne Visser", active: true },
+          companies: 4,
+          people: 2,
+          openLeads: 3,
+        },
+      ],
+    });
+    const html = await render(page.overview(), "en");
+    for (const text of [
+      "New leads",
+      "Open leads",
+      "Recent activity",
+      "Customers per staff member",
+    ]) {
+      expect(html, text).toContain(text);
+    }
+    expect(html).toContain('href="/leads?status=NEW"');
+    expect(html).toContain('href="/leads?status=OPEN"');
+    expect(html).toContain(`href="/crm/companies?owner=${VIEWER}"`);
+    expect(html).toContain(`href="/crm/people?personOwner=${VIEWER}"`);
+    expect(html).toContain(`href="/leads?status=OPEN&amp;assignee=${VIEWER}"`);
+    expect(html).toContain("Re: drum prices for Q1");
+    expect(html).toMatch(/>11<\/span>/);
+    // Without lead:read: no lead counts, no activity, no people column.
+    reads.set(ADMIN_CRM_OVERVIEW_API, {
+      ...OVERVIEW,
+      counts: {
+        ...OVERVIEW.counts,
+        people: null,
+        peopleWithoutCompany: null,
+        newLeads: null,
+        openLeads: null,
+      },
+    });
+    const limited = await render(page.overview(), "en");
+    expect(limited).not.toContain("Open leads");
+    expect(limited).not.toContain("Recent activity");
+    expect(limited).toContain("Nobody owns a company or a person yet");
+  });
+
+  it("offers a new person in the list and marks people entered by hand", async () => {
+    reads.set(ADMIN_CRM_PEOPLE_API, {
+      items: [
+        {
+          ...MANUAL,
+          siteKey: "BV",
+          companyOwner: null,
+          owner: { id: VIEWER, displayName: "Sanne Visser", active: true },
+        },
+      ],
+      nextCursor: null,
+      sites: [BV],
+      manageableSiteIds: [BV.id],
+    });
+    const html = await render(page.people(), "en");
+    for (const text of [
+      "New person",
+      "Mira Kaya",
+      "Entered by hand",
+      "No web request yet",
+      "Owner: Sanne Visser",
+    ]) {
+      expect(html, text).toContain(text);
+    }
+    expect(html).toContain('href="/crm/people/new"');
+    expect(html).toContain("mira@harbour.example · Fleet manager");
+    reads.set(ADMIN_CRM_PEOPLE_API, {
+      items: [],
+      nextCursor: null,
+      sites: [BV],
+      manageableSiteIds: [],
+    });
+    expect(await render(page.people(), "en")).not.toContain('href="/crm/people/new"');
+  });
+
+  it("creates a person on its own page, from a company too", async () => {
+    reads.set(ADMIN_CRM_OWNERS_API, OWNERS);
+    const html = await render(
+      () => newPersonPage.default({ searchParams: Promise.resolve({}) } as never),
+      "en",
+    );
+    for (const text of [
+      "New person",
+      "First name",
+      "Last name",
+      "Job title",
+      "Search a company",
+      "Create person",
+    ]) {
+      expect(html, text).toContain(text);
+    }
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}`, {
+      company: company(),
+      canManage: true,
+      owners: [],
+    });
+    const fromCompany = await render(
+      () => newPersonPage.default({ searchParams: Promise.resolve({ company: ACME }) } as never),
+      "en",
+    );
+    expect(fromCompany).toContain("Acme Lubricants B.V.");
+    expect(fromCompany).not.toContain("Search a company");
+    expect(fromCompany).toContain(`href="/crm/companies/${ACME}?tab=people"`);
+    reads.set(ADMIN_CRM_OWNERS_API, FORBIDDEN);
+    expect(
+      await render(
+        () => newPersonPage.default({ searchParams: Promise.resolve({}) } as never),
+        "en",
+      ),
+    ).toContain("You cannot add people");
+  });
+
+  it("shows a person without leads with its own details, quick add, company and request panels", async () => {
+    reads.set(
+      `${ADMIN_CRM_PEOPLE_API}/${PERSON}`,
+      PROFILE({
+        person: MANUAL,
+        company: null,
+        email: MANUAL.email,
+        phone: MANUAL.phone,
+        owner: { id: VIEWER, displayName: "Sanne Visser", active: true },
+        leads: [],
+        notes: [],
+        leadEvents: [],
+      }),
+    );
+    const html = await render(page.person(), "en");
+    for (const text of [
+      "Mira Kaya",
+      "Fleet manager",
+      "Met at the fair.",
+      "Sanne Visser",
+      "Entered by staff.",
+      "Quick add",
+      "Meeting",
+      "Edit",
+      "Link to a company",
+      "No web request is linked to this person yet.",
+      "Link a web request",
+    ]) {
+      expect(html, text).toContain(text);
+    }
+    expect(html).toContain('href="mailto:mira@harbour.example"');
+    // Read-only: no quick add, no edit, no linking.
+    reads.set(
+      `${ADMIN_CRM_PEOPLE_API}/${PERSON}`,
+      PROFILE({ person: MANUAL, company: null, leads: [], canManage: false }),
+    );
+    const ro = await render(page.person(), "en");
+    for (const text of ["Quick add", ">Edit<", "Link to a company", "Link a web request"]) {
+      expect(ro, text).not.toContain(text);
+    }
+  });
+
+  it("has the quick add and the new-person link on a company page for managers", async () => {
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}`, {
+      company: company(),
+      canManage: true,
+      owners: [],
+    });
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/people`, { ...PEOPLE, canManage: true });
+    const html = await render(page.detail({ tab: "people" }), "en");
+    expect(html).toContain("Quick add");
+    expect(html).toContain(`href="/crm/people/new?company=${ACME}"`);
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}`, {
+      company: company(),
+      canManage: false,
+      owners: [],
+    });
+    reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/people`, { ...PEOPLE, canManage: false });
+    const ro = await render(page.detail({ tab: "people" }), "en");
+    expect(ro).not.toContain("Quick add");
+    expect(ro).not.toContain("/crm/people/new");
+  });
+
+  it("calls the CRM-5 routes from the browser", async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({
+        url,
+        method: init.method ?? "GET",
+        ...(init.body ? { body: JSON.parse(String(init.body)) } : {}),
+      });
+      return new Response(JSON.stringify({ person: null, people: [], leads: [], items: [] }), {
+        status: 200,
+      });
+    });
+    await client.createPerson({ siteId: BV.id, firstName: "Mira" });
+    await client.updatePerson(PERSON, { version: 1, firstName: "Mira" });
+    await client.personMatches({ siteId: BV.id, email: " mira@x.example ", phone: "" });
+    await client.personCandidates(PERSON, "");
+    await client.addLeadToPerson(PERSON, { leadId: LEAD_A, confirmMove: true });
+    expect(calls).toEqual([
+      { url: ADMIN_CRM_PEOPLE_API, method: "POST", body: { siteId: BV.id, firstName: "Mira" } },
+      {
+        url: `${ADMIN_CRM_PEOPLE_API}/${PERSON}`,
+        method: "POST",
+        body: { version: 1, firstName: "Mira" },
+      },
+      {
+        url: `${ADMIN_CRM_PEOPLE_API}/matches?siteId=${BV.id}&email=mira%40x.example`,
+        method: "GET",
+      },
+      { url: `${ADMIN_CRM_PEOPLE_API}/${PERSON}/candidates`, method: "GET" },
+      {
+        url: `${ADMIN_CRM_PEOPLE_API}/${PERSON}/leads`,
+        method: "POST",
+        body: { leadId: LEAD_A, confirmMove: true },
+      },
+    ]);
+  });
+});
+
 describe("CRM-1 static rules", () => {
   it("has no hard-coded UI text in the CRM area", () => {
     const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -1249,7 +1504,9 @@ describe("CRM-1 static rules", () => {
     // CRM-2 adds the people, history, note and lead panels (4 components); CRM-3 the layout,
     // the people list and profile, the section bar, tabs, lead records and contact history (7);
     // CRM-4 replaces the contact history with the timeline and its entry form (+1).
-    expect(files.length).toBe(19);
+    // CRM-5: the new-person page, the person form, details, company and requests panels and the
+    // quick add (+6).
+    expect(files.length).toBe(25);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });

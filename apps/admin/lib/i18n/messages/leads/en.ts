@@ -103,6 +103,9 @@ export const leads = {
     allSites: "All my sites",
     status: "Status",
     anyStatus: "Any status",
+    // CRM-5: from the CRM dashboard.
+    openStatus: "Open (new, contacted, qualified)",
+    assignedToStaff: "Assigned to this staff member",
     source: "Source",
     anySource: "Any source",
     anyone: "Anyone",
@@ -312,11 +315,11 @@ export const leads = {
     },
   },
 
-  // --- Contact-form notifications (leads/notifications/page.tsx, notification-settings.tsx) -------
+  // --- Lead notifications: contact-form messages and PDF requests (DP-342; leads/notifications) ---
   notifications: {
     title: "Lead notifications",
     description:
-      "E-mail the sales team when someone writes through a site's contact form. Every message is stored as a lead first; the e-mail only points to it.",
+      "E-mail the sales team when someone writes through a site's contact form or requests a PDF document. Every message and request is stored as a lead first; the e-mail only points to it.",
     transport: {
       capture:
         "This environment does not send real e-mail: notifications are recorded and kept inside the platform for testing.",
@@ -324,7 +327,7 @@ export const leads = {
     },
     forbiddenTitle: "Only lead managers change notifications",
     forbiddenText:
-      "Staff who work a site's leads (Sales / CRM user there) and platform administrators choose who is e-mailed about new contact-form messages.",
+      "Staff who work a site's leads (Sales / CRM user there) and platform administrators choose who is e-mailed about new contact-form messages and PDF requests.",
     loadError: "The settings could not be loaded",
     lastChanged: "Last changed {date}.",
     lastChangedBy: "Last changed {date} by {name}.",
@@ -333,9 +336,9 @@ export const leads = {
     last30Label: "Notifications of the last 30 days",
     form: {
       label: "Notifications for {site}",
-      enable: "E-mail staff about new contact-form messages",
+      enable: "E-mail staff about new contact-form messages and PDF requests",
       enableHint:
-        "The e-mail says only that a message arrived and links to the lead here. Names, e-mail addresses and the message stay in the CRM.",
+        "The e-mail says only that a message or a PDF request arrived and links to the lead here. Names, e-mail addresses and the message stay in the CRM.",
       who: "Who gets the e-mail",
       whoCount: "({n} of at most {max})",
       nobody:
@@ -346,7 +349,7 @@ export const leads = {
       save: "Save",
       undo: "Undo changes",
       chooseOne: "Choose at least one person, or switch the e-mail off.",
-      saved: "Saved. New messages follow these settings.",
+      saved: "Saved. New messages and PDF requests follow these settings.",
     },
   },
 } as const;

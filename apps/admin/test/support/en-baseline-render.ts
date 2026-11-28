@@ -54,6 +54,10 @@
 // CRM-1 (ADR-032 D1): the Owner Console names the CRM module "CRM 360°" with its new description;
 // owner-en is recorded again with CRM1_RECORD_EN=1. The recording it replaces is kept in
 // fixtures/crm1-en, and test/crm1-en-texts.test.ts allows only that change against it.
+// CRM-5 (DP-337, DP-342): the lead notification settings name PDF requests too, and the lead list
+// filters "Open" leads (and a staff member's leads, from the CRM dashboard); leads-en is recorded
+// again with CRM5_RECORD_EN=1 (only that file). The recording it replaces is kept in
+// fixtures/crm5-en, and test/crm5-en-texts.test.ts allows only those changes against it.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -83,7 +87,8 @@ const RECORD =
   process.env["COM4_RECORD_EN"] === "1" ||
   process.env["COM5_RECORD_EN"] === "1" ||
   process.env["COM7_RECORD_EN"] === "1" ||
-  process.env["CRM1_RECORD_EN"] === "1";
+  process.env["CRM1_RECORD_EN"] === "1" ||
+  process.env["CRM5_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

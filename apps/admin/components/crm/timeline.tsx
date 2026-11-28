@@ -79,6 +79,15 @@ function headline(e: CrmTimelineItem, t: Translate): string {
       });
     case "PERSON_ADDED":
       return t("crm.timeline.personAdded", { person, company: e.toCompany?.name ?? "—" });
+    // CRM-5: a person entered by hand, a person's own account owner.
+    case "PERSON_CREATED":
+      return e.toStaff
+        ? t("crm.timeline.personCreatedOwner", { person, owner: e.toStaff.displayName })
+        : t("crm.timeline.personCreated", { person });
+    case "PERSON_OWNER":
+      return e.toStaff
+        ? t("crm.timeline.personOwnerSet", { person, owner: e.toStaff.displayName })
+        : t("crm.timeline.personOwnerRemoved", { person });
     case "PERSON_COMPANY":
       if (e.toCompany && !e.fromCompany) {
         return t("crm.timeline.personJoined", { person, company: e.toCompany.name });
@@ -108,16 +117,19 @@ function headline(e: CrmTimelineItem, t: Translate): string {
   return e.type === "FORM_MESSAGE" ? t("crm.timeline.message") : t(`crm.timeline.type.${e.type}`);
 }
 
-function Entry({
+/** One entry (CRM-5: also the dashboard's recent activity, with its company). */
+export function TimelineEntry({
   e,
   t,
   date,
   showPerson,
+  showCompany = false,
 }: {
   e: CrmTimelineItem;
   t: Translate;
   date: Intl.DateTimeFormat;
   showPerson: boolean;
+  showCompany?: boolean;
 }) {
   const title = headline(e, t);
   // The full text opens below when the headline does not already show all of it.
@@ -157,6 +169,17 @@ function Entry({
               className="text-petrol-strong underline-offset-2 hover:underline"
             >
               {e.person.displayName ?? t("crm.timeline.unnamedPerson")}
+            </Link>
+          </span>
+        ) : null}
+        {showCompany && e.company ? (
+          <span key="company">
+            {" · "}
+            <Link
+              href={`/crm/companies/${e.company.id}`}
+              className="text-petrol-strong underline-offset-2 hover:underline"
+            >
+              {e.company.name}
             </Link>
           </span>
         ) : null}
@@ -287,7 +310,7 @@ export function Timeline({
       ) : (
         <ol key="list" className="space-y-4">
           {data.items.map((e) => (
-            <Entry key={e.key} e={e} t={t} date={date} showPerson={showPerson} />
+            <TimelineEntry key={e.key} e={e} t={t} date={date} showPerson={showPerson} />
           ))}
         </ol>
       )}

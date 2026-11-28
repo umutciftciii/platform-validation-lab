@@ -471,7 +471,7 @@ describe("Lead notifications (EN)", () => {
     form();
     queue.push(KEEP, KEEP, false, {
       kind: "success",
-      text: "Saved. New messages follow these settings.",
+      text: "Saved. New messages and PDF requests follow these settings.",
     });
     form();
     queue.push(KEEP, KEEP, false, { kind: "error", text: "You are not allowed to do this." });

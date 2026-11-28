@@ -74,11 +74,19 @@ type CrmKind =
   | "COMPANY_CREATED"
   | "COMPANY_OWNER_CHANGED"
   | "PERSON_COMPANY_CHANGED"
-  | "LEAD_PERSON_CHANGED";
+  | "LEAD_PERSON_CHANGED"
+  | "PERSON_CREATED"
+  | "PERSON_OWNER_CHANGED";
 const CRM_KINDS_OF: Partial<Record<CrmTimelineType, CrmKind[]>> = {
   NOTE: ["NOTE"],
-  OWNER_CHANGE: ["COMPANY_OWNER_CHANGED"],
-  RELATION_CHANGE: ["COMPANY_CREATED", "PERSON_COMPANY_CHANGED", "LEAD_PERSON_CHANGED"],
+  // CRM-5: a person's own account owner, and a person entered by hand.
+  OWNER_CHANGE: ["COMPANY_OWNER_CHANGED", "PERSON_OWNER_CHANGED"],
+  RELATION_CHANGE: [
+    "COMPANY_CREATED",
+    "PERSON_COMPANY_CHANGED",
+    "LEAD_PERSON_CHANGED",
+    "PERSON_CREATED",
+  ],
 };
 type LeadKind = "NOTE" | "STATUS_CHANGED" | "ASSIGNMENT_CHANGED";
 const LEAD_KINDS_OF: Partial<Record<CrmTimelineType, LeadKind[]>> = {
@@ -152,6 +160,11 @@ interface Scope {
   personOf: Map<string, PersonRef>;
   /** The company named on lead entries (company timeline: itself; person: their company). */
   company: CrmCompanyRef | null;
+  /**
+   * CRM-5 (dashboard): every lead of the site instead of `personOf`'s; each lead entry names the
+   * lead's person and that person's company, looked up for the page.
+   */
+  allLeads?: boolean;
 }
 
 @Injectable()
@@ -305,6 +318,41 @@ export class CrmTimelineService {
     };
   }
 
+  // --- CRM-5: the latest activity of whole sites (dashboard) -----------------------------------
+
+  /**
+   * The newest `limit` entries of the given sites: every CRM history row and every lead entry
+   * (lead history, contact-form messages, document requests), newest first. The caller reads
+   * people there (crm:read and lead:read) and audits its own view.
+   */
+  async siteFeed(
+    access: StaffAccess,
+    siteIds: readonly string[],
+    limit: number,
+  ): Promise<CrmTimelineItem[]> {
+    const pages = await Promise.all(
+      siteIds.map((siteId) =>
+        this.page(
+          access,
+          {
+            siteId,
+            siteKey: this.siteKey(access, siteId),
+            crm: {},
+            personOf: new Map(),
+            company: null,
+            allLeads: true,
+          },
+          [],
+          null,
+        ),
+      ),
+    );
+    return pages
+      .flatMap((p) => p.items)
+      .sort((a, b) => b.at.localeCompare(a.at) || (a.key < b.key ? 1 : -1))
+      .slice(0, limit);
+  }
+
   // --- one page --------------------------------------------------------------------------------
 
   private async page(
@@ -322,7 +370,9 @@ export class CrmTimelineService {
     );
     const { siteId } = scope;
     const leadIds = [...scope.personOf.keys()];
-    const inLeads = { siteId, leadId: { in: leadIds } };
+    const allLeads = scope.allLeads === true;
+    const inLeads = allLeads ? { siteId } : { siteId, leadId: { in: leadIds } };
+    const anyLeads = allLeads || leadIds.length > 0;
     const take = PAGE + 1;
     const desc = (column: string) => [{ [column]: "desc" as const }, { id: "desc" as const }];
 
@@ -353,7 +403,7 @@ export class CrmTimelineService {
               take,
             })
           : none,
-        leadIds.length && leadKinds.length
+        anyLeads && leadKinds.length
           ? tx.leadActivity.findMany({
               where: {
                 ...inLeads,
@@ -364,7 +414,7 @@ export class CrmTimelineService {
               take,
             })
           : none,
-        leadIds.length && channels.length
+        anyLeads && channels.length
           ? tx.leadActivity.findMany({
               where: {
                 ...inLeads,
@@ -376,7 +426,7 @@ export class CrmTimelineService {
               take,
             })
           : none,
-        leadIds.length && wants("FORM_MESSAGE")
+        anyLeads && wants("FORM_MESSAGE")
           ? tx.leadContactMessage.findMany({
               where: { ...inLeads, ...olderThan(cursor, "form", "createdAt") },
               orderBy: desc("createdAt"),
@@ -392,7 +442,7 @@ export class CrmTimelineService {
               },
             })
           : none,
-        leadIds.length && wants("DOCUMENT_REQUEST")
+        anyLeads && wants("DOCUMENT_REQUEST")
           ? tx.leadDocumentRequest.findMany({
               where: { ...inLeads, ...olderThan(cursor, "document", "createdAt") },
               orderBy: desc("createdAt"),
@@ -530,7 +580,34 @@ export class CrmTimelineService {
             select: { id: true, fullName: true, email: true, anonymisedAt: true },
           })
         : [];
+      // CRM-5 (dashboard): the person and company of each lead on the page.
+      const leadPeople = new Map<string, { person: PersonRef; company: CrmCompanyRef | null }>();
+      if (allLeads && pageLeadIds.length) {
+        const links = await tx.crmPersonLead.findMany({
+          where: { siteId, leadId: { in: pageLeadIds } },
+          select: { leadId: true, personId: true },
+        });
+        const owners: PersonRow[] = links.length
+          ? await tx.crmPerson.findMany({
+              where: { siteId, id: { in: [...new Set(links.map((l) => l.personId))] } },
+              select: PERSON_SELECT,
+            })
+          : [];
+        const byId = new Map(
+          (await this.people.loadPeople(tx, [siteId], owners)).map((p) => [p.id, p]),
+        );
+        for (const l of links) {
+          const p = byId.get(l.personId);
+          if (p) {
+            leadPeople.set(l.leadId, {
+              person: { id: p.id, displayName: p.displayName },
+              company: p.company,
+            });
+          }
+        }
+      }
       return {
+        leadPeople,
         crmPage,
         leadRows: leadPage,
         messages: messagePage,
@@ -603,11 +680,18 @@ export class CrmTimelineService {
       toPerson: null,
     } satisfies Partial<CrmTimelineItem>;
     // A lead entry: the person of the lead, and the company of the timeline.
-    const forLead = (leadId: string) => ({
-      lead: leadRef(leadId),
-      person: scope.personOf.get(leadId) ?? null,
-      company: scope.company,
-    });
+    const forLead = (leadId: string) =>
+      allLeads
+        ? {
+            lead: leadRef(leadId),
+            person: read.leadPeople.get(leadId)?.person ?? null,
+            company: read.leadPeople.get(leadId)?.company ?? null,
+          }
+        : {
+            lead: leadRef(leadId),
+            person: scope.personOf.get(leadId) ?? null,
+            company: scope.company,
+          };
 
     const built = new Map<string, CrmTimelineItem | null>();
     for (const r of read.crmPage) {
@@ -647,6 +731,24 @@ export class CrmTimelineService {
             ...common,
             type: "RELATION_CHANGE",
             event: "COMPANY_CREATED",
+            toStaff: staff(r.toOwnerUserId),
+          });
+          break;
+        case "PERSON_CREATED":
+          // CRM-5: a person entered by hand (with the owner given at once).
+          built.set(key, {
+            ...common,
+            type: "RELATION_CHANGE",
+            event: "PERSON_CREATED",
+            toStaff: staff(r.toOwnerUserId),
+          });
+          break;
+        case "PERSON_OWNER_CHANGED":
+          built.set(key, {
+            ...common,
+            type: "OWNER_CHANGE",
+            event: "PERSON_OWNER",
+            fromStaff: staff(r.fromOwnerUserId),
             toStaff: staff(r.toOwnerUserId),
           });
           break;
