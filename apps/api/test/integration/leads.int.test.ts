@@ -40,6 +40,8 @@ import {
   CrmPersonResponseSchema,
   CrmTimelineEntryResponseSchema,
   CrmTimelineResponseSchema,
+  CrmPersonCreatedResponseSchema,
+  CrmPersonMatchesResponseSchema,
   ErrorBodySchema,
   LEAD_CONTACT_NOTICE,
   LEAD_MARKETING_CONSENT,
@@ -7040,5 +7042,411 @@ describe("CRM-4 unified contact history: timeline, logged contacts, PDF notifica
     await expect(
       owner.leadNotification.create({ data: { siteId: BV, leadId: request.leadId } }),
     ).rejects.toThrow(/LeadNotification_source/);
+  });
+});
+
+describe("CRM-5 people entered by hand, manual work and the dashboard (ADR-032 D13, DP-341/337)", () => {
+  let mgr: Staff; // sales_crm_user @ BV
+  let mgr2: Staff; // sales_crm_user @ BV: another possible owner
+  let officer: Staff; // platform_customer_data_officer: reads, changes nothing
+  let editor: Staff; // site_admin @ BV: no customer data
+  let acme: string; // BV company
+  let mira: string; // a person entered by hand
+  const lead: Record<string, string> = {};
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const rule = (body: unknown) => {
+    const parsed = ErrorBodySchema.parse(body);
+    return (parsed.error.details[0] as { rule?: string } | undefined)?.rule;
+  };
+  const profile = async (who: Staff, id: string) => {
+    const r = await crm(who, "GET", `/people/${id}`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return CrmPersonProfileResponseSchema.parse(r.body);
+  };
+
+  beforeAll(async () => {
+    mgr = await staff("crm5-mgr", [], root.userId, undefined, { memberships: [BV] });
+    mgr2 = await staff("crm5-mgr2", [], root.userId, undefined, { memberships: [BV] });
+    officer = await staff("crm5-officer", [], root.userId);
+    editor = await staff("crm5-editor", [{ role: "site_admin", site: BV }], root.userId);
+    await assignRole(mgr, "sales_crm_user", BV);
+    await assignRole(mgr2, "sales_crm_user", BV);
+    await assignRole(officer, "platform_customer_data_officer", null);
+    const c = await crm(mgr, "POST", "/companies", { siteId: BV, name: "Acme Five Lubes" });
+    expect(c.status, JSON.stringify(c.body)).toBe(201);
+    acme = CrmCompanyResponseSchema.parse(c.body).company.id;
+    for (const [key, email, name] of [
+      ["web", "mira.k@five.example", "Mira Kaya"],
+      ["other", "jo@five.example", "Jo Five"],
+    ] as const) {
+      lead[key] = (
+        await owner.lead.create({
+          data: { siteId: BV, email, fullName: name, company: "Five", country: "NL" },
+        })
+      ).id;
+    }
+  });
+
+  it("creates a person without a company or a lead, audited without values", async () => {
+    const r = await crm(mgr, "POST", "/people", {
+      siteId: BV,
+      firstName: " Mira ",
+      lastName: "Kaya",
+      email: "Mira.K@Five.example",
+      phone: "+31 10 555 0101",
+      title: "Purchasing manager",
+      description: "Met at the Rotterdam fair.",
+      ownerUserId: mgr.userId,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(409); // a lead with this e-mail exists
+    expect(rule(r.body)).toBe("possible_duplicate");
+    const ok = await crm(mgr, "POST", "/people", {
+      siteId: BV,
+      firstName: " Mira ",
+      lastName: "Kaya",
+      email: "Mira.K@Five.example",
+      phone: "+31 10 555 0101",
+      title: "Purchasing manager",
+      description: "Met at the Rotterdam fair.",
+      ownerUserId: mgr.userId,
+      confirmDistinct: true,
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    const person = CrmPersonCreatedResponseSchema.parse(ok.body).person;
+    mira = person.id;
+    expect(person).toMatchObject({
+      displayName: "Mira Kaya",
+      firstName: "Mira",
+      email: "mira.k@five.example",
+      company: null,
+      leads: [],
+      ownerUserId: mgr.userId,
+      version: 0,
+    });
+    const row = await owner.crmPerson.findUniqueOrThrow({ where: { id: mira } });
+    expect(row).toMatchObject({ createdById: mgr.userId, companyId: null, siteId: BV });
+    // The history: the person was created with an owner (the database writes it).
+    const created = await owner.crmActivity.findMany({ where: { personId: mira } });
+    expect(created.map((a) => a.kind)).toEqual(["PERSON_CREATED"]);
+    expect(created[0]).toMatchObject({ actorUserId: mgr.userId, toOwnerUserId: mgr.userId });
+    const audit = await lastAudit("crm.person_created");
+    expect(audit).toMatchObject({ resourceType: "crm_person", resourceId: mira, siteId: BV });
+    expect(audit?.metadata).toMatchObject({ confirmedDistinct: true, companyId: null });
+    expect(JSON.stringify(audit)).not.toMatch(
+      /Mira|Kaya|five\.example|555 0101|Rotterdam|Purchasing/,
+    );
+    // Shown in the people list, in the profile with its own details, and in the timeline.
+    const list = CrmPeopleListResponseSchema.parse(
+      (await crm(mgr, "GET", "/people?q=Purchasing")).body,
+    );
+    expect(list.items.map((p) => p.id)).toEqual([mira]);
+    expect(list.items[0]?.owner).toMatchObject({ id: mgr.userId, active: true });
+    expect(list.manageableSiteIds).toEqual([BV]);
+    const p = await profile(officer, mira);
+    expect(p).toMatchObject({
+      email: "mira.k@five.example",
+      phone: "+31 10 555 0101",
+      owner: { id: mgr.userId },
+      owners: [],
+      canManage: false,
+    });
+    const t = CrmTimelineResponseSchema.parse(
+      (await crm(mgr, "GET", `/people/${mira}/timeline`)).body,
+    );
+    expect(t.items.map((i) => i.event)).toContain("PERSON_CREATED");
+  });
+
+  it("refuses what is not allowed: no name, bad details, an ineligible owner, no CRM rights", async () => {
+    const bad = async (body: Record<string, unknown>, status = 400) => {
+      const r = await crm(mgr, "POST", "/people", { siteId: BV, ...body });
+      expect(r.status, JSON.stringify(r.body)).toBe(status);
+      return r.body;
+    };
+    await bad({ email: "nobody@five.example" });
+    await bad({ firstName: "Al", email: "not-an-email" });
+    await bad({ firstName: "Al", phone: "call me" });
+    expect(rule(await bad({ firstName: "Al", ownerUserId: editor.userId }))).toBe(
+      "owner_not_eligible",
+    );
+    expect(
+      rule(await bad({ firstName: "Al", companyId: "0190f3a0-0000-7000-8000-0000000c5c5c" })),
+    ).toBe("not_found");
+    for (const who of [editor, officer]) {
+      const r = await crm(who, "POST", "/people", { siteId: BV, firstName: "Al" });
+      expect(r.status, JSON.stringify(r.body)).toBe(403);
+    }
+    const com = await crm(mgr, "POST", "/people", { siteId: COM, firstName: "Al" });
+    expect(com.status).toBe(403);
+    // The database refuses an owner without crm:manage on the site, whoever writes.
+    await expect(
+      owner.crmPerson.update({ where: { id: mira }, data: { ownerUserId: editor.userId } }),
+    ).rejects.toThrow(/account owner needs crm:manage/);
+    await expect(
+      owner.crmPerson.update({ where: { id: mira }, data: { email: "Upper@Five.example" } }),
+    ).rejects.toThrow(/CrmPerson_email/);
+  });
+
+  it("suggests duplicates by e-mail, phone and name and never merges", async () => {
+    const m = await crm(
+      mgr,
+      "GET",
+      `/people/matches?siteId=${BV}&email=MIRA.K@five.example&phone=%2B31105550101`,
+    );
+    expect(m.status, JSON.stringify(m.body)).toBe(200);
+    const found = CrmPersonMatchesResponseSchema.parse(m.body);
+    expect(found.people).toEqual([
+      expect.objectContaining({ id: mira, reasons: expect.arrayContaining(["email", "phone"]) }),
+    ]);
+    expect(found.leads).toEqual([expect.objectContaining({ id: lead["web"], reasons: ["email"] })]);
+    const byName = CrmPersonMatchesResponseSchema.parse(
+      (await crm(mgr, "GET", `/people/matches?siteId=${BV}&firstName=mira&lastName=KAYA`)).body,
+    );
+    expect(byName.people.map((p) => p.id)).toEqual([mira]);
+    expect(byName.leads.map((l) => l.id)).toEqual([lead["web"]]);
+    // Leaving the person out (editing it): no match with itself.
+    const self = CrmPersonMatchesResponseSchema.parse(
+      (
+        await crm(
+          mgr,
+          "GET",
+          `/people/matches?siteId=${BV}&phone=%2B31%2010%20555%200101&exceptPersonId=${mira}`,
+        )
+      ).body,
+    );
+    expect(self.people).toEqual([]);
+    // Values never reach the audit (ids are random, so match whole values only).
+    expect(JSON.stringify(await lastAudit("crm.person_matches_listed"))).not.toMatch(
+      /555 ?0101|5550101|mira/i,
+    );
+    expect((await crm(editor, "GET", `/people/matches?siteId=${BV}&firstName=x`)).status).toBe(403);
+    // Saving the same phone again asks first; nothing is merged.
+    const dup = await crm(mgr, "POST", "/people", {
+      siteId: BV,
+      firstName: "M.",
+      phone: "+31-10-555-0101",
+    });
+    expect(dup.status).toBe(409);
+    expect(rule(dup.body)).toBe("possible_duplicate");
+    expect(await owner.crmPerson.count({ where: { siteId: BV, firstName: "M." } })).toBe(0);
+  });
+
+  it("joins a company later and leaves it again; the history keeps every step", async () => {
+    let v = (await profile(mgr, mira)).person.version;
+    const join = await crm(mgr, "POST", `/people/${mira}/company`, { companyId: acme, version: v });
+    expect(join.status, JSON.stringify(join.body)).toBe(200);
+    v = CrmPersonResponseSchema.parse(join.body).person!.version;
+    const people = CrmCompanyPeopleResponseSchema.parse(
+      (await crm(mgr, "GET", `/companies/${acme}/people`)).body,
+    );
+    expect(people.people.map((p) => p.id)).toContain(mira);
+    const leave = await crm(mgr, "POST", `/people/${mira}/company`, {
+      companyId: null,
+      version: v,
+    });
+    expect(leave.status, JSON.stringify(leave.body)).toBe(200);
+    const kinds = (
+      await owner.crmActivity.findMany({ where: { personId: mira }, orderBy: { seq: "asc" } })
+    ).map((a) => [a.kind, a.fromCompanyId, a.toCompanyId]);
+    expect(kinds).toEqual([
+      ["PERSON_CREATED", null, null],
+      ["PERSON_COMPANY_CHANGED", null, acme],
+      ["PERSON_COMPANY_CHANGED", acme, null],
+    ]);
+    // A person created from a company page joins it at once.
+    const direct = await crm(mgr, "POST", "/people", {
+      siteId: BV,
+      firstName: "Ola",
+      lastName: "Direct",
+      companyId: acme,
+    });
+    expect(direct.status, JSON.stringify(direct.body)).toBe(201);
+    expect(CrmPersonCreatedResponseSchema.parse(direct.body).person.company?.id).toBe(acme);
+  });
+
+  it("links a web request to the person by hand; the lead itself never changes", async () => {
+    const before = await owner.lead.findUniqueOrThrow({ where: { id: lead["web"] } });
+    const cands = CrmLeadCandidatesResponseSchema.parse(
+      (await crm(mgr, "GET", `/people/${mira}/candidates`)).body,
+    );
+    expect(cands.items).toEqual([
+      expect.objectContaining({ id: lead["web"], reason: "same_email", person: null }),
+    ]);
+    const search = CrmLeadCandidatesResponseSchema.parse(
+      (await crm(mgr, "GET", `/people/${mira}/candidates?q=jo@five`)).body,
+    );
+    expect(search.items.map((c) => c.id)).toEqual([lead["other"]]);
+    const link = await crm(mgr, "POST", `/people/${mira}/leads`, { leadId: lead["web"] });
+    expect(link.status, JSON.stringify(link.body)).toBe(200);
+    const linked = CrmPersonResponseSchema.parse(link.body).person!;
+    expect(linked.leads.map((l) => l.id)).toEqual([lead["web"]]);
+    // The person's own name and e-mail stay in front.
+    expect(linked.displayName).toBe("Mira Kaya");
+    const again = await crm(mgr, "POST", `/people/${mira}/leads`, { leadId: lead["web"] });
+    expect(rule(again.body)).toBe("already_linked");
+    // A lead of another person is moved only when asked to.
+    const jo = await crm(mgr, "POST", `/companies/${acme}/people`, { leadId: lead["other"] });
+    expect(jo.status, JSON.stringify(jo.body)).toBe(200);
+    const ask = await crm(mgr, "POST", `/people/${mira}/leads`, { leadId: lead["other"] });
+    expect(ask.status).toBe(409);
+    expect(rule(ask.body)).toBe("other_person");
+    const move = await crm(mgr, "POST", `/people/${mira}/leads`, {
+      leadId: lead["other"],
+      confirmMove: true,
+    });
+    expect(move.status, JSON.stringify(move.body)).toBe(200);
+    expect(CrmPersonResponseSchema.parse(move.body).person!.leads).toHaveLength(2);
+    // One profile shows both requests' leads; the lead rows are as they were.
+    const p = await profile(mgr, mira);
+    expect(p.leads.map((l) => l.id).sort()).toEqual([lead["web"], lead["other"]].sort());
+    const after = await owner.lead.findUniqueOrThrow({ where: { id: lead["web"] } });
+    expect(after).toEqual(before);
+    expect((await lastAudit("crm.lead_person_changed"))?.metadata).toMatchObject({
+      toPersonId: mira,
+      via: "person",
+    });
+    // Separating stays CRM-2's route; the person keeps its own details.
+    const sep = await crm(mgr, "POST", `/leads/${lead["other"]}/person`, {
+      samePersonAsLeadId: null,
+    });
+    expect(sep.status, JSON.stringify(sep.body)).toBe(200);
+    expect((await profile(mgr, mira)).person.leads).toHaveLength(1);
+  });
+
+  it("edits the person's own details and owner; leads keep theirs; stale and empty saves are refused", async () => {
+    const before = await owner.lead.findUniqueOrThrow({ where: { id: lead["web"] } });
+    const p = await profile(mgr, mira);
+    const body = {
+      version: p.person.version,
+      firstName: "Mira",
+      lastName: "Kaya-Demir",
+      email: "mira@kaya.example",
+      phone: "+31 10 555 0199",
+      title: "Head of purchasing",
+      description: "Met at the Rotterdam fair.",
+      ownerUserId: mgr2.userId,
+    };
+    const r = await crm(mgr, "POST", `/people/${mira}`, body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const saved = CrmPersonResponseSchema.parse(r.body).person!;
+    expect(saved).toMatchObject({ lastName: "Kaya-Demir", ownerUserId: mgr2.userId });
+    expect(saved.version).toBe(p.person.version + 1);
+    expect(await owner.lead.findUniqueOrThrow({ where: { id: lead["web"] } })).toEqual(before);
+    const shown = await profile(mgr, mira);
+    expect(shown).toMatchObject({ email: "mira@kaya.example", owner: { id: mgr2.userId } });
+    const owners = await owner.crmActivity.findMany({
+      where: { personId: mira, kind: "PERSON_OWNER_CHANGED" },
+    });
+    expect(owners.map((o) => [o.fromOwnerUserId, o.toOwnerUserId])).toEqual([
+      [mgr.userId, mgr2.userId],
+    ]);
+    const audit = await lastAudit("crm.person_updated");
+    expect(audit?.metadata).toMatchObject({
+      fields: ["lastName", "email", "phone", "title", "ownerUserId"],
+      fromOwnerUserId: mgr.userId,
+      toOwnerUserId: mgr2.userId,
+    });
+    expect(JSON.stringify(audit)).not.toMatch(/Kaya|kaya\.example|555 0199|purchasing/i);
+    const t = CrmTimelineResponseSchema.parse(
+      (await crm(mgr, "GET", `/people/${mira}/timeline?type=OWNER_CHANGE`)).body,
+    );
+    expect(t.items.map((i) => i.event)).toEqual(["PERSON_OWNER"]);
+    // Stale version, nothing changed, and an officer's save.
+    expect(rule((await crm(mgr, "POST", `/people/${mira}`, body)).body)).toBe("stale");
+    expect(
+      rule((await crm(mgr, "POST", `/people/${mira}`, { ...body, version: saved.version })).body),
+    ).toBe("unchanged");
+    expect(
+      (await crm(officer, "POST", `/people/${mira}`, { ...body, version: saved.version })).status,
+    ).toBe(403);
+    // A person without leads keeps a name.
+    const lone = CrmPersonCreatedResponseSchema.parse(
+      (await crm(mgr, "POST", "/people", { siteId: BV, firstName: "Solo", lastName: "Only" })).body,
+    ).person;
+    const empty = await crm(mgr, "POST", `/people/${lone.id}`, {
+      version: lone.version,
+      firstName: "",
+      lastName: null,
+    });
+    expect(empty.status).toBe(409);
+    expect(rule(empty.body)).toBe("name_required");
+    // A person with leads may drop its own name (the lead's is shown again).
+    const leadPerson = (await profile(mgr, mira)).person;
+    const cleared = await crm(mgr, "POST", `/people/${mira}`, {
+      version: leadPerson.version,
+      ownerUserId: mgr2.userId,
+    });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+    expect(CrmPersonResponseSchema.parse(cleared.body).person!.displayName).toBe("Mira Kaya");
+  });
+
+  it("logs notes and contacts on a person entered by hand (the CRM-4 form)", async () => {
+    const r = await crm(mgr, "POST", `/people/${mira}/timeline`, {
+      type: "CALL",
+      occurredAt: new Date(Date.now() - 60_000).toISOString(),
+      subject: "Follow-up after the fair",
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const t = CrmTimelineResponseSchema.parse(
+      (await crm(mgr, "GET", `/people/${mira}/timeline`)).body,
+    );
+    // Ordered by when it took place (a minute ago), so later changes may come first.
+    expect(t.items.find((i) => i.type === "CALL")).toMatchObject({
+      subject: "Follow-up after the fair",
+      person: { id: mira },
+    });
+  });
+
+  it("the dashboard counts real data, links filters and lists the latest activity", async () => {
+    const r = await crm(officer, "GET", "/overview");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const o = CrmOverviewResponseSchema.parse(r.body);
+    const readable = o.sites.map((s) => s.id);
+    const leads = { siteId: { in: readable } };
+    expect(o.counts.newLeads).toBe(await owner.lead.count({ where: { ...leads, status: "NEW" } }));
+    expect(o.counts.openLeads).toBe(
+      await owner.lead.count({
+        where: { ...leads, status: { in: ["NEW", "CONTACTED", "QUALIFIED"] } },
+      }),
+    );
+    expect(o.counts.companies).toBe(await owner.crmCompany.count({ where: leads }));
+    expect(o.counts.companiesWithoutOwner).toBe(
+      await owner.crmCompany.count({ where: { ...leads, ownerUserId: null } }),
+    );
+    // People entered by hand count (a person with neither leads nor a name does not).
+    expect(o.counts.people).toBe(
+      await owner.crmPerson.count({
+        where: {
+          ...leads,
+          OR: [{ leads: { some: {} } }, { firstName: { not: null } }, { lastName: { not: null } }],
+        },
+      }),
+    );
+    // Customers per staff member: the owner of the person entered by hand.
+    const load = o.staffLoad.find((s) => s.staff.id === mgr2.userId);
+    expect(load).toMatchObject({ companies: 0, people: 1, openLeads: 0, staff: { active: true } });
+    const ownerCompanies = await owner.crmCompany.groupBy({
+      by: ["ownerUserId"],
+      where: { ...leads, ownerUserId: { not: null } },
+      _count: { _all: true },
+    });
+    for (const g of ownerCompanies) {
+      expect(o.staffLoad.find((s) => s.staff.id === g.ownerUserId)?.companies).toBe(g._count._all);
+    }
+    // The latest activity: newest first, at most ten, the call logged above on top.
+    expect(o.recentActivity.length).toBeLessThanOrEqual(10);
+    const times = o.recentActivity.map((i) => Date.parse(i.at));
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+    expect(o.recentActivity.some((i) => i.person?.id === mira)).toBe(true);
+    const audit = await lastAudit("crm.overview_viewed");
+    expect(audit?.metadata).toMatchObject({ people: true });
+    // The lead list filters the open leads (the dashboard's link).
+    const open = await mgr.admin("GET", `/leads?siteId=${BV}&status=OPEN`);
+    expect(open.status, JSON.stringify(open.body)).toBe(200);
+    const statuses = new Set(LeadListResponseSchema.parse(open.body).items.map((l) => l.status));
+    for (const s of statuses) expect(["NEW", "CONTACTED", "QUALIFIED"]).toContain(s);
+    // An editor without customer data sees no CRM at all.
+    expect((await crm(editor, "GET", "/overview")).status).toBe(403);
   });
 });

@@ -32,6 +32,15 @@ function sentence(a: CrmActivity, companyId: string | null, t: Translate): strin
         return t("crm.history.personRemovedFrom", { name, person, company: a.fromCompany.name });
       }
       return t("crm.history.personRemoved", { name, person });
+    // CRM-5: a person entered by hand; a person's own account owner.
+    case "PERSON_CREATED":
+      return a.toOwner
+        ? t("crm.history.personCreatedOwner", { name, person, owner: a.toOwner.displayName })
+        : t("crm.history.personCreated", { name, person });
+    case "PERSON_OWNER_CHANGED":
+      return a.toOwner
+        ? t("crm.history.personOwnerSet", { name, person, owner: a.toOwner.displayName })
+        : t("crm.history.personOwnerRemoved", { name, person });
     case "LEAD_PERSON_CHANGED": {
       const lead = a.lead?.label ?? t("crm.history.unnamedLead");
       return a.toPerson

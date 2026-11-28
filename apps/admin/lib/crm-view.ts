@@ -99,6 +99,8 @@ export interface PeopleListFilters {
   company: string;
   /** "me" or "none": the account owner of the person's company. */
   owner: string;
+  /** CRM-5: "me", "none" or a staff user's id: the person's own account owner. */
+  personOwner: string;
   /** A lead status: at least one lead of the person has it. */
   status: string;
   cursor: string;
@@ -114,6 +116,7 @@ export function readPeopleFilters(
   const site = one(params["site"]);
   const company = one(params["company"]).toLowerCase();
   const owner = one(params["owner"]).toLowerCase();
+  const personOwner = one(params["personOwner"]).toLowerCase();
   const status = one(params["status"]).toUpperCase();
   const cursor = one(params["cursor"]);
   return {
@@ -121,16 +124,18 @@ export function readPeopleFilters(
     site: UUID.test(site) ? site : "",
     company: company === "any" || company === "none" || UUID.test(company) ? company : "",
     owner: owner === "me" || owner === "none" ? owner : "",
+    personOwner:
+      personOwner === "me" || personOwner === "none" || UUID.test(personOwner) ? personOwner : "",
     status: (LEAD_STATUSES as readonly string[]).includes(status) ? status : "",
     cursor: CURSOR.test(cursor) ? cursor : "",
   };
 }
 
 export function hasPeopleFilters(f: PeopleListFilters): boolean {
-  return Boolean(f.q || f.company || f.owner || f.status);
+  return Boolean(f.q || f.company || f.owner || f.personOwner || f.status);
 }
 
-const PEOPLE_KEYS = ["q", "site", "company", "owner", "status", "cursor"] as const;
+const PEOPLE_KEYS = ["q", "site", "company", "owner", "personOwner", "status", "cursor"] as const;
 
 /** The API query of the people list. */
 export function peopleListQuery(f: PeopleListFilters): string {

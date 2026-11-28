@@ -165,6 +165,8 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmCompaniesUpdated: { model: "CrmCompany", list: true },
     // CRM-2: people created and changed, lead links made, history rows (actor, owner changes).
     crmPeopleCreated: { model: "CrmPerson", list: true },
+    // CRM-5: people whose account owner the user is.
+    crmPeopleOwned: { model: "CrmPerson", list: true },
     crmPeopleUpdated: { model: "CrmPerson", list: true },
     crmPersonLeadsLinked: { model: "CrmPersonLead", list: true },
     crmActivities: { model: "CrmActivity", list: true },
@@ -597,6 +599,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     company: { model: "CrmCompany", list: false },
     createdBy: { model: "User", list: false },
     updatedBy: { model: "User", list: false },
+    owner: { model: "User", list: false },
     leads: { model: "CrmPersonLead", list: true },
     activities: { model: "CrmActivity", list: true },
     activitiesFrom: { model: "CrmActivity", list: true },

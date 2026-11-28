@@ -16,8 +16,11 @@ import { Inject, Injectable } from "@nestjs/common";
 import {
   CRM_360_LIMIT,
   CRM_COMPANY_SEARCH_MAX,
+  CRM_OVERVIEW_ACTIVITY,
   CRM_OVERVIEW_RECENT,
+  CRM_OVERVIEW_STAFF_MAX,
   CRM_PEOPLE_PAGE_SIZE,
+  LEAD_OPEN_STATUSES,
   CrmOwnerFilterSchema,
   CrmPeopleCompanyFilterSchema,
   LeadStatusSchema,
@@ -33,6 +36,7 @@ import {
   type CrmPeopleListResponse,
   type CrmPersonProfileResponse,
   type CrmPersonSummary,
+  type CrmStaffLoad,
 } from "@dream/contracts";
 import { ApiError } from "../iam/http/api-error.js";
 import type { RequestContext } from "../iam/http/request-context.js";
@@ -40,6 +44,8 @@ import type { SiteScopedClient } from "../iam/site-scope.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
 import { CRM_READ, CrmCompaniesService } from "./crm-companies.service.js";
 import { CrmPeopleService, PERSON_SELECT, type PersonRow } from "./crm-people.service.js";
+import { SHOWN_PERSON } from "./crm-shown.js";
+import { CrmTimelineService } from "./crm-timeline.service.js";
 
 const LEAD_READ = "lead:read";
 
@@ -57,6 +63,8 @@ export interface CrmPeopleListQuery {
   q?: string | undefined;
   company?: string | undefined;
   owner?: string | undefined;
+  /** CRM-5: the person's own account owner (me, none or a staff user's id). */
+  personOwner?: string | undefined;
   status?: string | undefined;
   cursor?: string | undefined;
 }
@@ -122,7 +130,37 @@ export class Crm360Service {
     @Inject(StaffAccessService) private readonly access: StaffAccessService,
     @Inject(CrmPeopleService) private readonly people: CrmPeopleService,
     @Inject(CrmCompaniesService) private readonly companies: CrmCompaniesService,
+    @Inject(CrmTimelineService) private readonly timeline: CrmTimelineService,
   ) {}
+
+  /**
+   * CRM-5: staff as the CRM names them, with whether they still hold crm:manage on one of the
+   * sites (or may still be assigned the sites' leads).
+   */
+  private async staffRefs(
+    access: StaffAccess,
+    siteIds: readonly string[],
+    ids: readonly string[],
+  ): Promise<Map<string, { id: string; displayName: string; active: boolean }>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Map();
+    const leadSites = siteIds.filter((s) => access.sitesWith(LEAD_READ).includes(s));
+    const [names, owners, assignees] = await Promise.all([
+      access.staffNames(unique),
+      access.crmOwners([...siteIds]),
+      leadSites.length ? access.leadAssignees(leadSites) : Promise.resolve(new Map()),
+    ]);
+    const active = new Set<string>();
+    for (const list of [...owners.values(), ...assignees.values()]) {
+      for (const u of list as { id: string }[]) active.add(u.id);
+    }
+    return new Map(
+      unique.map((id) => [
+        id,
+        { id, displayName: names.get(id) ?? FORMER, active: active.has(id) },
+      ]),
+    );
+  }
 
   /** Sites where the caller reads people: crm:read and lead:read (no refusal). */
   private peopleSites(access: StaffAccess): string[] {
@@ -160,17 +198,92 @@ export class Crm360Service {
         ]);
         let people: number | null = null;
         let peopleWithoutCompany: number | null = null;
+        let newLeads: number | null = null;
+        let openLeads: number | null = null;
         if (peopleSites.length > 0) {
-          // People are shown through their leads: a person without leads is not counted.
-          const base = { siteId: { in: peopleSites }, leads: { some: {} } };
-          [people, peopleWithoutCompany] = await Promise.all([
+          // People with leads, and (CRM-5) people entered by hand.
+          const base = { siteId: { in: peopleSites }, ...SHOWN_PERSON };
+          const leads = { siteId: { in: peopleSites } };
+          [people, peopleWithoutCompany, newLeads, openLeads] = await Promise.all([
             tx.crmPerson.count({ where: base }),
             tx.crmPerson.count({ where: { ...base, companyId: null } }),
+            tx.lead.count({ where: { ...leads, status: "NEW" } }),
+            tx.lead.count({ where: { ...leads, status: { in: [...LEAD_OPEN_STATUSES] } } }),
           ]);
         }
-        return { companies, myCompanies, companiesWithoutOwner, people, peopleWithoutCompany };
+        // CRM-5: customers per staff member (companies, people, open leads they hold).
+        const [companyOwners, personOwners, leadAssignees] = await Promise.all([
+          tx.crmCompany.groupBy({
+            by: ["ownerUserId"],
+            where: { ...inSites, ownerUserId: { not: null } },
+            _count: { _all: true },
+          }),
+          peopleSites.length
+            ? tx.crmPerson.groupBy({
+                by: ["ownerUserId"],
+                where: { siteId: { in: peopleSites }, ownerUserId: { not: null }, ...SHOWN_PERSON },
+                _count: { _all: true },
+              })
+            : Promise.resolve([]),
+          peopleSites.length
+            ? tx.lead.groupBy({
+                by: ["assignedToId"],
+                where: {
+                  siteId: { in: peopleSites },
+                  assignedToId: { not: null },
+                  status: { in: [...LEAD_OPEN_STATUSES] },
+                },
+                _count: { _all: true },
+              })
+            : Promise.resolve([]),
+        ]);
+        const load = new Map<string, { companies: number; people: number; openLeads: number }>();
+        const add = (id: string | null, key: "companies" | "people" | "openLeads", n: number) => {
+          if (!id) return;
+          const row = load.get(id) ?? { companies: 0, people: 0, openLeads: 0 };
+          row[key] += n;
+          load.set(id, row);
+        };
+        for (const r of companyOwners) add(r.ownerUserId, "companies", r._count._all);
+        for (const r of personOwners) add(r.ownerUserId, "people", r._count._all);
+        for (const r of leadAssignees) add(r.assignedToId, "openLeads", r._count._all);
+        return {
+          counts: {
+            companies,
+            myCompanies,
+            companiesWithoutOwner,
+            people,
+            peopleWithoutCompany,
+            newLeads,
+            openLeads,
+          },
+          load,
+        };
       },
     );
+    const staffRows = [...counts.load.entries()]
+      .sort(
+        ([ai, a], [bi, b]) =>
+          b.companies + b.people + b.openLeads - (a.companies + a.people + a.openLeads) ||
+          ai.localeCompare(bi),
+      )
+      .slice(0, CRM_OVERVIEW_STAFF_MAX);
+    const refs = await this.staffRefs(
+      access,
+      crmSites,
+      staffRows.map(([id]) => id),
+    );
+    const withPeople = peopleSites.length > 0;
+    const staffLoad: CrmStaffLoad[] = staffRows.map(([id, n]) => ({
+      staff: refs.get(id) ?? { id, displayName: FORMER, active: false },
+      companies: n.companies,
+      people: withPeople ? n.people : null,
+      openLeads: withPeople ? n.openLeads : null,
+    }));
+    // CRM-5: the latest activity (needs lead:read: the entries name people and leads).
+    const recentActivity = peopleSites.length
+      ? await this.timeline.siteFeed(access, peopleSites, CRM_OVERVIEW_ACTIVITY)
+      : [];
     const recentCompanies = await this.companies.recent(access, crmSites, CRM_OVERVIEW_RECENT);
     await access.audit(this.auditDb(access, crmSites), {
       action: "crm.overview_viewed",
@@ -181,7 +294,9 @@ export class Crm360Service {
       metadata: {
         siteIds: crmSites,
         recent: recentCompanies.length,
-        people: counts.people !== null,
+        people: counts.counts.people !== null,
+        activity: recentActivity.length,
+        staff: staffLoad.length,
         accessAssignmentIds: access.grantRefs(CRM_READ, crmSites),
       },
     });
@@ -189,8 +304,10 @@ export class Crm360Service {
       sites: access.sites
         .filter((s) => crmSites.includes(s.id))
         .map((s) => ({ id: s.id, key: s.key, name: s.name })),
-      counts,
+      counts: counts.counts,
       recentCompanies,
+      recentActivity,
+      staffLoad,
     };
   }
 
@@ -230,6 +347,15 @@ export class Crm360Service {
       if (!parsed.success) throw invalid("owner");
       ownerFilter = parsed.data === "me" || parsed.data === "none" ? parsed.data : "user";
       ownerUserId =
+        parsed.data === "me" ? access.userId : parsed.data === "none" ? null : parsed.data;
+    }
+    let personOwnerId: string | null | undefined;
+    let personOwnerFilter: "me" | "none" | "user" | undefined;
+    if (query.personOwner !== undefined) {
+      const parsed = CrmOwnerFilterSchema.safeParse(query.personOwner.toLowerCase());
+      if (!parsed.success) throw invalid("personOwner");
+      personOwnerFilter = parsed.data === "me" || parsed.data === "none" ? parsed.data : "user";
+      personOwnerId =
         parsed.data === "me" ? access.userId : parsed.data === "none" ? null : parsed.data;
     }
     let status: CrmLeadRecord["status"] | undefined;
@@ -298,17 +424,25 @@ export class Crm360Service {
       return { byLead, byStatus, byCompanyName, byOwner };
     });
     const and: WhereOf<"crmPerson">[] = [
-      // Shown through their leads: a person without leads is left out.
-      { leads: { some: {} } },
+      // People with leads, and (CRM-5) people entered by hand.
+      SHOWN_PERSON,
     ];
     if (q) {
+      const contains = { contains: q, mode: "insensitive" as const };
       and.push({
         OR: [
           { id: { in: [...new Set(filter.byLead ?? [])] } },
           { companyId: { in: filter.byCompanyName ?? [] } },
+          // CRM-5: the person's own details.
+          { firstName: contains },
+          { lastName: contains },
+          { email: { contains: q.toLowerCase() } },
+          { phone: { contains: q } },
+          { title: contains },
         ],
       });
     }
+    if (personOwnerId !== undefined) and.push({ ownerUserId: personOwnerId });
     if (status) and.push({ id: { in: [...new Set(filter.byStatus ?? [])] } });
     if (company === "any") and.push({ companyId: { not: null } });
     else if (company === "none") and.push({ companyId: null });
@@ -330,11 +464,15 @@ export class Crm360Service {
       };
     });
     const companyIds = [...new Set(people.map((p) => p.company?.id).filter(Boolean))] as string[];
-    const summaries = await this.companies.summariesByIds(access, siteIds, companyIds);
+    const [summaries, owners] = await Promise.all([
+      this.companies.summariesByIds(access, siteIds, companyIds),
+      this.staffRefs(access, siteIds, people.map((p) => p.ownerUserId).filter(Boolean) as string[]),
+    ]);
     const items: CrmPersonSummary[] = people.map((p) => ({
       ...p,
       siteKey: this.siteKey(access, p.siteId),
       companyOwner: (p.company && summaries.get(p.company.id)?.owner) || null,
+      owner: (p.ownerUserId && owners.get(p.ownerUserId)) || null,
     }));
     await access.audit(this.auditDb(access, siteIds), {
       action: "crm.people_listed",
@@ -349,6 +487,7 @@ export class Crm360Service {
         search: Boolean(q),
         ...(company ? { company: company === "any" || company === "none" ? company : "id" } : {}),
         ...(ownerFilter ? { owner: ownerFilter } : {}),
+        ...(personOwnerFilter ? { personOwner: personOwnerFilter } : {}),
         ...(status ? { status } : {}),
         paged: Boolean(cursor),
         accessAssignmentIds: access.grantRefs(CRM_READ, siteIds),
@@ -361,6 +500,7 @@ export class Crm360Service {
       sites: access.sites
         .filter((s) => readable.includes(s.id))
         .map((s) => ({ id: s.id, key: s.key, name: s.name })),
+      manageableSiteIds: readable.filter((s) => this.people.canManage(access, s)),
     };
   }
 
@@ -678,7 +818,7 @@ export class Crm360Service {
       });
       return row ? ((await this.people.loadPeople(tx, [row.siteId], [row]))[0] ?? null) : null;
     });
-    // Unknown, of another site, or without leads (nothing to show): looks the same.
+    // Unknown, of another site, or without leads and a name (nothing to show): looks the same.
     if (!person) return this.people.notFound(access, "crm_person", id);
     const siteId = person.siteId;
     const ref = { id: person.id, displayName: person.displayName };
@@ -709,18 +849,30 @@ export class Crm360Service {
       },
     });
     const live = person.leads.find((l) => !l.anonymised);
+    const canManage = this.people.canManage(access, siteId);
+    const [owners, ownerRef] = await Promise.all([
+      canManage ? access.crmOwners([siteId]).then((m) => m.get(siteId) ?? []) : Promise.resolve([]),
+      person.ownerUserId
+        ? this.staffRefs(access, [siteId], [person.ownerUserId]).then(
+            (m) => m.get(person.ownerUserId ?? "") ?? null,
+          )
+        : Promise.resolve(null),
+    ]);
     return {
       person,
       siteKey: this.siteKey(access, siteId),
       company,
-      email: live?.email ?? null,
-      phone: got.phone,
+      // CRM-5: the person's own details first; the leads keep theirs.
+      email: person.email ?? live?.email ?? null,
+      phone: person.phone ?? got.phone,
+      owner: ownerRef,
+      owners,
       leads: got.records,
       contacts: got.contacts,
       notes: got.notes,
       leadEvents: got.events,
       activities: history.items,
-      canManage: this.people.canManage(access, siteId),
+      canManage,
     };
   }
 }

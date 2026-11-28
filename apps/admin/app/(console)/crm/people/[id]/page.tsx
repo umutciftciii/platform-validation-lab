@@ -10,6 +10,10 @@ import {
 import { PageHeader, SITE_SHORT } from "../../../../../components/catalog/parts";
 import { CompanyHistory } from "../../../../../components/crm/company-history";
 import { LeadRecords } from "../../../../../components/crm/lead-records";
+import { PersonCompany } from "../../../../../components/crm/person-company";
+import { PersonDetails } from "../../../../../components/crm/person-details";
+import { PersonLeads } from "../../../../../components/crm/person-leads";
+import { QuickActivity } from "../../../../../components/crm/quick-activity";
 import {
   readTimelineCursor,
   readTimelineType,
@@ -23,7 +27,7 @@ import { ADMIN_TIME_ZONE } from "../../../../../lib/i18n/config";
 import { dateTimeFormat } from "../../../../../lib/i18n/format";
 import { getAdminLocale, getTranslator } from "../../../../../lib/i18n/server";
 import type { Translate } from "../../../../../lib/i18n/types";
-import { STATUS_TONE, statusLabel } from "../../../../../lib/leads-view";
+import { statusLabel } from "../../../../../lib/leads-view";
 import { serverRead } from "../../../../../lib/server-api";
 import { requireStaffSession } from "../../../../../lib/server-session";
 
@@ -84,6 +88,9 @@ function eventSentence(e: CrmLeadEvent, t: Translate): string {
  * address; one audited read. Linking stays on the company page and the lead page (CRM-2).
  * CRM-4 (ADR-032 D12): the contact history is the unified timeline, with a short form to log a
  * note, call, meeting or e-mail on the person.
+ * CRM-5 (ADR-032 D13): a person may be entered by hand (no lead, no company). Their own details
+ * are edited in place, the company is linked, changed or removed here, web requests are linked or
+ * separated here, and the quick add logs a note, call, meeting or e-mail from any tab.
  */
 export default async function PersonPage({ params, searchParams }: PageProps<"/crm/people/[id]">) {
   await requireStaffSession();
@@ -118,7 +125,7 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
         <div className="rounded-2xl border border-dashed border-line-strong bg-surface">
           {res.status === 404 ? (
             <EmptyState icon="staff" title={t("crm.person.notFound")}>
-              {t("crm.person.notFoundText")}
+              {t("crm.person.notFoundTextManual")}
             </EmptyState>
           ) : res.status === 403 ? (
             <EmptyState icon="shield" title={t("crm.common.noAccess")}>
@@ -136,6 +143,14 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
   const p = res.data;
   const name = p.person.displayName ?? t("crm.people.anonymisedPerson");
   const emails = p.person.leads.filter((l) => !l.anonymised && l.email).map((l) => l.email);
+  const own = Boolean(
+    p.person.firstName ||
+    p.person.lastName ||
+    p.person.email ||
+    p.person.phone ||
+    p.person.title ||
+    p.person.description,
+  );
   const href = (key: Tab) =>
     key === "overview" ? `/crm/people/${p.person.id}` : `/crm/people/${p.person.id}?tab=${key}`;
   return (
@@ -163,6 +178,13 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
           </span>
         }
       />
+      {p.canManage ? (
+        <QuickActivity
+          key="quick"
+          target={{ kind: "person", id: p.person.id }}
+          companyName={p.person.company?.name ?? null}
+        />
+      ) : null}
       <ViewTabs
         label={t("crm.person.tabsLabel")}
         active={tab}
@@ -182,39 +204,62 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
       {tab === "overview" ? (
         <div key="overview" className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Panel id="contact" title={t("crm.person.contact")}>
-            <dl className="divide-y divide-line">
-              <Row label={t("crm.person.name")} t={t}>
-                {p.person.displayName}
-              </Row>
-              <Row label={t("crm.person.email")} t={t}>
-                {p.email ? (
-                  <a
-                    href={`mailto:${p.email}`}
-                    className="break-all text-petrol-strong underline-offset-2 hover:underline"
-                  >
-                    {p.email}
-                  </a>
-                ) : null}
-              </Row>
-              {emails.length > 1 ? (
-                <Row label={t("crm.person.otherEmails")} t={t}>
-                  <span className="break-all">
-                    {emails.filter((e) => e !== p.email).join(", ")}
-                  </span>
-                </Row>
-              ) : null}
-              <Row label={t("crm.person.phone")} t={t}>
-                {p.phone ? (
-                  <a
-                    href={`tel:${p.phone.replace(/[^+0-9]/g, "")}`}
-                    className="text-petrol-strong underline-offset-2 hover:underline"
-                  >
-                    {p.phone}
-                  </a>
-                ) : null}
-              </Row>
-            </dl>
-            <p className="mt-3 text-xs text-ink-3">{t("crm.person.fromLeads")}</p>
+            <PersonDetails
+              person={p.person}
+              canManage={p.canManage}
+              owners={p.owners}
+              owner={p.owner}
+              note={own ? t("crm.person.ownDetails") : t("crm.person.fromLeads")}
+              rows={[
+                { label: t("crm.person.name"), value: p.person.displayName },
+                {
+                  label: t("crm.person.email"),
+                  value: p.email ? (
+                    <a
+                      href={`mailto:${p.email}`}
+                      className="break-all text-petrol-strong underline-offset-2 hover:underline"
+                    >
+                      {p.email}
+                    </a>
+                  ) : null,
+                },
+                ...(emails.filter((e) => e !== p.email).length > 0
+                  ? [
+                      {
+                        label: t("crm.person.otherEmails"),
+                        value: (
+                          <span className="break-all">
+                            {emails.filter((e) => e !== p.email).join(", ")}
+                          </span>
+                        ),
+                      },
+                    ]
+                  : []),
+                {
+                  label: t("crm.person.phone"),
+                  value: p.phone ? (
+                    <a
+                      href={`tel:${p.phone.replace(/[^+0-9]/g, "")}`}
+                      className="text-petrol-strong underline-offset-2 hover:underline"
+                    >
+                      {p.phone}
+                    </a>
+                  ) : null,
+                },
+                { label: t("crm.person.jobTitle"), value: p.person.title },
+                {
+                  label: t("crm.person.owner"),
+                  value: p.owner ? (
+                    <span className={p.owner.active ? undefined : "line-through"}>
+                      {p.owner.displayName}
+                    </span>
+                  ) : (
+                    <span className="text-ink-3">{t("crm.person.noOwner")}</span>
+                  ),
+                },
+                { label: t("crm.person.about"), value: p.person.description },
+              ]}
+            />
           </Panel>
           <Panel id="company" title={t("crm.person.company")}>
             {p.company ? (
@@ -240,11 +285,17 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
                   )}
                 </Row>
               </dl>
-            ) : (
-              <p key="none" className="text-sm text-ink-3">
-                {t("crm.person.noCompanyText")}
-              </p>
-            )}
+            ) : null}
+            <div className={p.company ? "mt-4" : undefined}>
+              <PersonCompany
+                personId={p.person.id}
+                siteId={p.person.siteId}
+                version={p.person.version}
+                company={p.company ? { id: p.company.id, name: p.company.name } : null}
+                hideName={Boolean(p.company)}
+                canManage={p.canManage}
+              />
+            </div>
           </Panel>
           <Panel
             id="lead-summary"
@@ -252,36 +303,7 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
             description={t("crm.person.leadSummaryDescription")}
             className="lg:col-span-2"
           >
-            <ul className="divide-y divide-line">
-              {p.person.leads.map((l) => (
-                <li
-                  key={l.id}
-                  className="flex flex-col gap-1 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3"
-                >
-                  {l.anonymised ? (
-                    <span key="anon" className="flex-1 text-ink-3">
-                      {t("crm.people.anonymisedLead")}
-                    </span>
-                  ) : (
-                    <Link
-                      key="lead"
-                      href={`/leads/${l.id}`}
-                      className="min-w-0 flex-1 break-all text-petrol-strong underline-offset-2 hover:underline"
-                    >
-                      {l.email}
-                    </Link>
-                  )}
-                  <span className="flex flex-wrap items-center gap-2">
-                    <StatusPill tone={STATUS_TONE[l.status]}>{statusLabel(l.status, t)}</StatusPill>
-                    <span className="text-xs tabular-nums text-ink-3">
-                      {t("crm.people.lastRequest", {
-                        date: DATE.format(new Date(l.lastRequestAt)),
-                      })}
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <PersonLeads personId={p.person.id} leads={p.person.leads} canManage={p.canManage} />
           </Panel>
         </div>
       ) : null}

@@ -17,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { DP342_CHANGED } from "./support/dp342-texts";
 import { en } from "../lib/i18n/messages/en";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -128,6 +129,17 @@ const CRM1_CHANGED: Readonly<Record<string, readonly [before: string, now: strin
   ],
 };
 
+describe("CRM-5: the lead notification settings name PDF requests (DP-342)", () => {
+  it("changes exactly the five notification texts", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    for (const [k, [was, is]] of Object.entries(DP342_CHANGED)) {
+      expect(before[k], k).toBe(was);
+      expect(now[k], k).toBe(is);
+    }
+  });
+});
+
 describe("CRM-1: the Owner Console names CRM 360°", () => {
   it("changes exactly the CRM module's name and description", () => {
     const before = load("dp275-en", "en-dictionary");
@@ -162,7 +174,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           now[k] !== before[k] &&
           !(k in COM1_CHANGED) &&
           !(k in COM2B_CHANGED) &&
-          !(k in CRM1_CHANGED),
+          !(k in CRM1_CHANGED) &&
+          !(k in DP342_CHANGED),
       )
       .sort();
     expect(changed).toEqual([
@@ -223,6 +236,9 @@ describe("DP-275: the English dictionary changed only where approved", () => {
       "content.editor.translationTabs.summary.notPublishedNoSource",
       // COM-1: the site switcher of Admin > SEO.
       "seo.common.site",
+      // CRM-5 (DP-337): the lead list's "Open" status and a staff member's leads.
+      "leads.list.openStatus",
+      "leads.list.assignedToStaff",
     ]);
     expect(now["seo.common.site"]).toBe("Site");
     expect(now["errors.DATABASE_UNAVAILABLE"]).toBe(

@@ -136,6 +136,11 @@ export default async function CrmCompaniesPage({ searchParams }: PageProps<"/crm
                 <option value="">{t("crm.list.anyOwner")}</option>
                 <option value="me">{t("crm.list.ownedByMe")}</option>
                 <option value="none">{t("crm.list.noOwner")}</option>
+                {filters.owner && !["me", "none"].includes(filters.owner) ? (
+                  <option key="staff" value={filters.owner}>
+                    {t("crm.list.ownedByStaff")}
+                  </option>
+                ) : null}
               </select>
             </label>
             <label>

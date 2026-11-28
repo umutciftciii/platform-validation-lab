@@ -11,6 +11,10 @@
  *
  * CRM-4 (ADR-032 D12): the unified contact history (timeline) of a company and of a person, and
  * the notes, calls, meetings and e-mails staff log there (POST to the timeline).
+ *
+ * CRM-5 (ADR-032 D13): people entered by hand (POST /people, POST /people/:id), duplicate
+ * suggestions (GET /people/matches), a person's web requests (GET /people/:id/candidates, POST
+ * /people/:id/leads); the overview becomes the dashboard (same route).
  */
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from "@nestjs/common";
 import type {
@@ -30,10 +34,13 @@ import type {
   CrmOwnersResponse,
   CrmTimelineEntryResponse,
   CrmTimelineResponse,
+  CrmPersonCreatedResponse,
+  CrmPersonMatchesResponse,
 } from "@dream/contracts";
 import { Ctx, type RequestContext } from "../iam/http/request-context.js";
 import { Crm360Service } from "./crm-360.service.js";
 import { CrmCompaniesService } from "./crm-companies.service.js";
+import { CrmManualService } from "./crm-manual.service.js";
 import { CrmPeopleService } from "./crm-people.service.js";
 import { CrmTimelineService } from "./crm-timeline.service.js";
 
@@ -48,7 +55,66 @@ export class AdminCrmController {
     @Inject(CrmPeopleService) private readonly people: CrmPeopleService,
     @Inject(Crm360Service) private readonly views: Crm360Service,
     @Inject(CrmTimelineService) private readonly timeline: CrmTimelineService,
+    @Inject(CrmManualService) private readonly manual: CrmManualService,
   ) {}
+
+  // --- CRM-5 -----------------------------------------------------------------------------------
+  // Declared before `people/:id` so that `matches` is not read as an id.
+
+  @Get("people/matches")
+  personMatches(
+    @Ctx() ctx: RequestContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<CrmPersonMatchesResponse> {
+    return this.manual.matches(ctx, {
+      siteId: single(query["siteId"]),
+      firstName: single(query["firstName"]),
+      lastName: single(query["lastName"]),
+      email: single(query["email"]),
+      phone: single(query["phone"]),
+      exceptPersonId: single(query["exceptPersonId"]),
+    });
+  }
+
+  @Post("people")
+  @HttpCode(201)
+  createPerson(
+    @Ctx() ctx: RequestContext,
+    @Body() body: unknown,
+  ): Promise<CrmPersonCreatedResponse> {
+    return this.manual.create(ctx, body);
+  }
+
+  /** Saves the person's own details (optimistic concurrency with `version`). */
+  @Post("people/:id")
+  @HttpCode(200)
+  updatePerson(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<CrmPersonResponse> {
+    return this.manual.update(ctx, id, body);
+  }
+
+  /** Leads that may belong to the person: suggestions, or a search (`q`). */
+  @Get("people/:id/candidates")
+  personCandidates(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<CrmLeadCandidatesResponse> {
+    return this.manual.candidates(ctx, id, single(query["q"]));
+  }
+
+  @Post("people/:id/leads")
+  @HttpCode(200)
+  addPersonLead(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<CrmPersonResponse> {
+    return this.manual.addLead(ctx, id, body);
+  }
 
   // --- CRM-4 -----------------------------------------------------------------------------------
 
@@ -113,6 +179,7 @@ export class AdminCrmController {
       q: single(query["q"]),
       company: single(query["company"]),
       owner: single(query["owner"]),
+      personOwner: single(query["personOwner"]),
       status: single(query["status"]),
       cursor: single(query["cursor"]),
     });
