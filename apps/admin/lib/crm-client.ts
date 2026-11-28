@@ -5,6 +5,9 @@
  *
  * CRM-2 (ADR-032 D6/D7): people of a company, the CRM side of a lead and company notes; lead and
  * company searches for the pickers (GET, never cached).
+ *
+ * CRM-4 (ADR-032 D12): notes, calls, meetings and e-mails logged on a company's or a person's
+ * contact history.
  */
 import {
   ADMIN_CRM_COMPANIES_API,
@@ -23,6 +26,8 @@ import {
   type CrmLeadResponse,
   type CrmPersonCompanyInput,
   type CrmPersonResponse,
+  type CrmTimelineEntryInput,
+  type CrmTimelineEntryResponse,
 } from "@dream/contracts";
 import { fieldLabel } from "./crm-view";
 import type { Translate } from "./i18n/types";
@@ -172,4 +177,17 @@ export const addCompanyNote = (companyId: string, body: string) =>
     `${ADMIN_CRM_COMPANIES_API}/${enc(companyId)}/notes`,
     { body },
     "linkFailed",
+  );
+
+// --- CRM-4 ---------------------------------------------------------------------------------------
+
+/** Log a note, call, meeting or e-mail on a company's or a person's contact history. */
+export const addTimelineEntry = (
+  target: { kind: "company" | "person"; id: string },
+  body: CrmTimelineEntryInput,
+) =>
+  call<CrmTimelineEntryResponse>(
+    "POST",
+    `${target.kind === "company" ? ADMIN_CRM_COMPANIES_API : ADMIN_CRM_PEOPLE_API}/${enc(target.id)}/timeline`,
+    body,
   );

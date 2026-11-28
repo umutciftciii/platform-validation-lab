@@ -1,5 +1,6 @@
 /**
- * Sends the staff notifications of new contact-form messages (DP-221, ADR-026 D4).
+ * Sends the staff notifications of new contact-form messages (DP-221, ADR-026 D4) and, since
+ * CRM-4 (ADR-032 D12), of new document (PDF) requests: the same outbox, settings and recipients.
  *
  * The public form writes the message, its lead and a PENDING "LeadNotification" in ONE
  * transaction and answers the visitor; this sender delivers afterwards. So a slow or broken mail
@@ -70,19 +71,28 @@ export function notificationMail(input: {
   siteName: string;
   receivedAt: Date;
   leadUrl: string;
+  /** CRM-4: a document (PDF) request instead of a contact-form message. */
+  kind?: "contact_message" | "document_request";
 }): MailMessage {
+  const request = input.kind === "document_request";
   return {
     to: input.to,
-    subject: `New contact form message – ${input.siteName}`,
+    subject: request
+      ? `New document request – ${input.siteName}`
+      : `New contact form message – ${input.siteName}`,
     text: [
-      `A new message arrived through the contact form of ${input.siteName}`,
+      request
+        ? `A visitor requested a document (PDF) on ${input.siteName}`
+        : `A new message arrived through the contact form of ${input.siteName}`,
       `on ${DATE.format(input.receivedAt)} (Amsterdam time).`,
       "",
       "It is stored in the CRM. Open the lead in the admin console (sign-in required):",
       input.leadUrl,
       "",
-      "For privacy, this e-mail does not contain the sender's details or the message.",
-      `You receive it because you are on the contact-form notification list of ${input.siteName}.`,
+      request
+        ? "For privacy, this e-mail does not contain the visitor's details or the document."
+        : "For privacy, this e-mail does not contain the sender's details or the message.",
+      `You receive it because you are on the lead notification list of ${input.siteName}.`,
       "Lead managers change that list under Leads › Notifications.",
     ].join("\n"),
   };
@@ -170,7 +180,14 @@ export class LeadNotificationSender implements OnApplicationBootstrap, OnModuleD
     if (claimed.count !== 1) return null;
     const row = await this.prisma.leadNotification.findUniqueOrThrow({
       where: { id },
-      select: { id: true, siteId: true, leadId: true, attempts: true, createdAt: true },
+      select: {
+        id: true,
+        siteId: true,
+        leadId: true,
+        attempts: true,
+        createdAt: true,
+        documentRequestId: true,
+      },
     });
 
     if (this.mail.transport === "off") return this.skip(row, "transport_off");
@@ -203,6 +220,7 @@ export class LeadNotificationSender implements OnApplicationBootstrap, OnModuleD
           siteName: site.name,
           receivedAt: row.createdAt,
           leadUrl: `${this.config.adminBaseUrl}/leads/${row.leadId}`,
+          kind: row.documentRequestId ? "document_request" : "contact_message",
         }),
       );
     } catch (error) {
