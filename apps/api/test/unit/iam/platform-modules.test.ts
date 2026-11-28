@@ -31,9 +31,11 @@ describe("DP-287: the AI Center in the catalogue", () => {
     const ai = MODULE_BY_KEY.get("ai");
     expect(ai).toMatchObject({ key: "ai", isCore: false, scope: "PLATFORM" });
     // CRM-6 (ADR-032 D15): the e-mail integration is the second platform-switched module.
+    // CRM R2 (ADR-032 D17): the calendar integration is the third.
     expect(MODULES.filter((m) => m.scope === "PLATFORM").map((m) => m.key)).toEqual([
       "ai",
       "email_tracking",
+      "calendar_sync",
     ]);
     // DP-288 adds usage reading and the three management permissions.
     expect(PERMISSIONS.filter((p) => p.module === "ai").map((p) => p.key)).toEqual([

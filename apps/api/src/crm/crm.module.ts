@@ -1,6 +1,16 @@
 import { Module } from "@nestjs/common";
 import { IamModule } from "../iam/iam.module.js";
 import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
+import { AdminCrmCalendarController } from "./calendar/calendar.controller.js";
+import { CalendarGateGuard } from "./calendar/calendar-gate.guard.js";
+import { CalendarSyncService } from "./calendar/calendar-sync.service.js";
+import { CrmCalendarService } from "./calendar/calendar.service.js";
+import { loadCalendarConfig, type CalendarConfig } from "./calendar/config.js";
+import {
+  CALENDAR_ADAPTERS,
+  CALENDAR_CONFIG,
+  createCalendarAdapters,
+} from "./calendar/providers/registry.js";
 import { loadEmailConfig, type EmailConfig } from "./email/config.js";
 import { AdminCrmEmailController } from "./email/email.controller.js";
 import { EmailGateGuard } from "./email/email-gate.guard.js";
@@ -25,10 +35,18 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
 // CRM-6 (ADR-032 D15): the optional e-mail integration (module "email_tracking", OFF by default,
 // switched by the system owner): mailbox connections, the synchronisation worker, e-mail links.
 // CRM R1 (DP-351, ADR-032 D16): CrmMeetingsService plans meetings and reads the CRM calendar.
-// EMAIL_CONFIG is validated at start-up: with DP_EMAIL_TRANSPORT=off (default) nothing is needed.
+// CRM R2 (DP-352, ADR-032 D17): the optional calendar integration (module "calendar_sync", OFF by
+// default): Google / Microsoft calendar connections and the worker writing meetings there.
+// EMAIL_CONFIG and CALENDAR_CONFIG are validated at start-up: with DP_EMAIL_TRANSPORT=off and
+// DP_CALENDAR_TRANSPORT=off (the defaults) nothing is needed.
 @Module({
   imports: [IamModule],
-  controllers: [AdminCrmController, AdminCrmMeetingsController, AdminCrmEmailController],
+  controllers: [
+    AdminCrmController,
+    AdminCrmMeetingsController,
+    AdminCrmEmailController,
+    AdminCrmCalendarController,
+  ],
   providers: [
     CrmCompaniesService,
     CrmPeopleService,
@@ -49,6 +67,19 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     CrmEmailService,
     EmailSyncService,
     EmailGateGuard,
+    {
+      provide: CALENDAR_CONFIG,
+      inject: [API_CONFIG],
+      useFactory: (api: ApiConfig) => loadCalendarConfig(process.env, api.adminBaseUrl),
+    },
+    {
+      provide: CALENDAR_ADAPTERS,
+      inject: [CALENDAR_CONFIG],
+      useFactory: (config: CalendarConfig) => createCalendarAdapters(config),
+    },
+    CrmCalendarService,
+    CalendarSyncService,
+    CalendarGateGuard,
   ],
 })
 export class CrmModule {}

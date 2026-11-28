@@ -30,6 +30,7 @@ import { leads } from "./leads/en";
 import { crm } from "./crm/en";
 import { crmEmail } from "./crm-email/en";
 import { crmMeetings } from "./crm-meetings/en";
+import { crmCalendarSync } from "./crm-calendar-sync/en";
 import { staff } from "./staff/en";
 import { owner } from "./owner/en";
 import { dashboard } from "./dashboard/en";
@@ -412,6 +413,8 @@ export const en = {
   crmEmail,
   /** CRM R1 (DP-351, ADR-032 D16): meeting planning and the CRM calendar (./crm-meetings/). */
   crmMeetings,
+  /** CRM R2 (DP-352, ADR-032 D17): the external calendar integration (./crm-calendar-sync/). */
+  crmCalendarSync,
   staff,
   owner,
   dashboard,

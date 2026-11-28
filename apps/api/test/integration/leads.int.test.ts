@@ -50,6 +50,13 @@ import {
   CrmEmailReviewResponseSchema,
   CrmEmailThreadsResponseSchema,
   CrmMailboxResponseSchema,
+  CrmCalendarCallbackResponseSchema,
+  CrmCalendarConnectResponseSchema,
+  CrmCalendarConnectionResponseSchema,
+  CrmCalendarListResponseSchema,
+  CrmCalendarMeetingLinksResponseSchema,
+  CrmCalendarOverviewResponseSchema,
+  CrmCalendarSettingsResponseSchema,
   CrmMeetingConflictsResponseSchema,
   CrmMeetingListResponseSchema,
   CrmMeetingResponseSchema,
@@ -520,6 +527,12 @@ beforeAll(async () => {
     DP_EMAIL_TRANSPORT: "fake",
     DP_EMAIL_ENC_KEYS: `1:${randomBytes(32).toString("base64url")}`,
     DP_EMAIL_SYNC_INTERVAL_SECONDS: "0",
+    // CRM R2: the in-process fake calendar provider; the worker runs only when a test asks, and
+    // invitations stay off for the deployment (nobody can be invited from a test).
+    DP_CALENDAR_TRANSPORT: "fake",
+    DP_CALENDAR_ENC_KEYS: `1:${randomBytes(32).toString("base64url")}`,
+    DP_CALENDAR_SYNC_INTERVAL_SECONDS: "0",
+    DP_CALENDAR_INVITES: "off",
   });
   delete process.env["DP_DEPLOY_ENV"];
   const factory = (await import(pathToFileURL(path.join(API_DIR, "dist/app.factory.js")).href)) as {
@@ -8904,5 +8917,622 @@ describe("CRM R1 meetings and the CRM calendar (ADR-032 D16, DP-351)", () => {
       "VALIDATION_FAILED",
       { path: "occurredAt", rule: "custom" },
     );
+  });
+});
+
+describe("CRM R2 calendar integration: OAuth, queue, sync, conflicts, module switch (ADR-032 D17, DP-352)", () => {
+  interface FakeEvent {
+    id: string;
+    key: string;
+    calendarId: string;
+    etag: string;
+    body: { title: string; startsAt: Date; endsAt: Date; description: string; timeZone: string };
+    attendees: string[];
+    cancelled: boolean;
+    gone: boolean;
+  }
+  interface FakeCalendar {
+    nextAccount(provider: "GOOGLE" | "MICROSOFT", address: string): void;
+    list(address: string): FakeEvent[];
+    live(address: string): FakeEvent[];
+    editOutside(address: string, eventId: string, title: string): void;
+    deleteOutside(address: string, eventId: string): void;
+    failNext(address: string, code: string): void;
+    revoked: string[];
+    creates: { address: string; key: string; deduplicated: boolean }[];
+    invitations: unknown[];
+  }
+  interface CalendarSync {
+    runOnce(): Promise<{
+      claimed: number;
+      written: number;
+      checked: number;
+      conflicts: number;
+      failed: number;
+      reauth: number;
+    }>;
+  }
+  let fake: FakeCalendar;
+  let sync: CalendarSync;
+  let mgr: Staff; // sales_crm_user @ BV: connects a Google calendar
+  let mgr2: Staff; // sales_crm_user @ BV: no calendar
+  let comMgr: Staff; // sales_crm_user @ CORPORATE
+  let officer: Staff; // platform_customer_data_officer: reads meetings, connects nothing
+  let siteAdmin: Staff; // site_admin @ BV: connection status (calendar_admin:manage), no meetings
+  let company: string;
+  let pia: string;
+  let connection: string;
+  const GOOGLE = "planner.r2@dream.test";
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const rule = (body: unknown) =>
+    (ErrorBodySchema.parse(body).error.details[0] as { rule?: string } | undefined)?.rule;
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const switchModule = async (enabled: boolean) => {
+    await owner.$executeRaw`UPDATE "PlatformModuleState"
+      SET "enabled" = ${enabled}, "version" = "version" + 1, "reason" = 'CRM R2 integration test'
+      WHERE "moduleKey" = 'calendar_sync'`;
+  };
+  const features = async (who: Staff) => {
+    const res = await fetch(`${base}/api/v1/auth/staff/session`, {
+      headers: {
+        "x-dp-proxy-key": TEST_KEYS.admin,
+        "x-dp-client-ip": "10.20.30.40",
+        cookie: `__Host-dp_admin_session=${who.token}`,
+      },
+    });
+    return ((await res.json()) as { features?: { calendarSync?: boolean } }).features;
+  };
+  const plan = async (who: Staff, over: Record<string, unknown> = {}) => {
+    const r = await crm(who, "POST", "/meetings", {
+      siteId: BV,
+      title: "R2 plant visit",
+      description: "Blending plant tour",
+      startsAt: at(72),
+      endsAt: at(73),
+      location: "Rotterdam",
+      ownerUserId: mgr.userId,
+      reminderMinutes: 30,
+      companyId: company,
+      personIds: [pia],
+      allowConflict: true,
+      ...over,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return CrmMeetingResponseSchema.parse(r.body).meeting;
+  };
+  const edit = async (
+    who: Staff,
+    id: string,
+    over: Record<string, unknown> = {},
+  ): Promise<ReturnType<typeof CrmMeetingResponseSchema.parse>["meeting"]> => {
+    const cur = CrmMeetingResponseSchema.parse(
+      (await crm(who, "GET", `/meetings/${id}`)).body,
+    ).meeting;
+    const r = await crm(who, "POST", `/meetings/${id}`, {
+      title: cur.title,
+      description: cur.description,
+      startsAt: cur.startsAt,
+      endsAt: cur.endsAt,
+      location: cur.location,
+      onlineUrl: cur.onlineUrl,
+      ownerUserId: cur.owner.id,
+      reminderMinutes: cur.reminderMinutes,
+      companyId: cur.company?.id ?? null,
+      personIds: cur.people.map((p) => p.id),
+      allowConflict: true,
+      version: cur.version,
+      ...over,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return CrmMeetingResponseSchema.parse(r.body).meeting;
+  };
+  const links = async (who: Staff, meetingId: string) => {
+    const r = await crm(who, "GET", `/calendar-sync/meetings/${meetingId}`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return CrmCalendarMeetingLinksResponseSchema.parse(r.body);
+  };
+  const linkRow = (meetingId: string) =>
+    owner.crmCalendarEventLink.findFirstOrThrow({
+      where: { meetingId },
+      orderBy: { createdAt: "desc" },
+    });
+  const decide = (who: Staff, linkId: string, action: string) =>
+    crm(who, "POST", `/calendar-sync/links/${linkId}/decision`, { action });
+  /** Makes a written event due for its read-back check now. */
+  const checkNow = (linkId: string) =>
+    owner.crmCalendarEventLink.update({
+      where: { id: linkId },
+      data: { nextCheckAt: new Date(Date.now() - 1000) },
+    });
+  const connectGoogle = async (
+    who: Staff,
+    address: string,
+    provider: "GOOGLE" | "MICROSOFT" = "GOOGLE",
+  ) => {
+    fake.nextAccount(provider, address);
+    const start = await crm(who, "POST", "/calendar-sync/connect", { siteId: BV, provider });
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    const url = new URL(CrmCalendarConnectResponseSchema.parse(start.body).authorizeUrl);
+    expect(url.origin + url.pathname).toBe(`${ADMIN_ORIGIN}/crm/calendar/callback`);
+    return crm(who, "POST", "/calendar-sync/callback", {
+      state: url.searchParams.get("state"),
+      code: url.searchParams.get("code"),
+    });
+  };
+
+  beforeAll(async () => {
+    const adapters = app.get("DP_CALENDAR_ADAPTERS") as { fake: FakeCalendar | null };
+    fake = adapters.fake as FakeCalendar;
+    expect(fake).toBeTruthy();
+    const mod = (await import(
+      pathToFileURL(path.join(API_DIR, "dist/crm/calendar/calendar-sync.service.js")).href
+    )) as { CalendarSyncService: unknown };
+    sync = (app as unknown as { get(t: unknown): CalendarSync }).get(mod.CalendarSyncService);
+    mgr = await staff("r2-mgr", [], root.userId, undefined, { memberships: [BV] });
+    mgr2 = await staff("r2-mgr2", [], root.userId, undefined, { memberships: [BV] });
+    comMgr = await staff("r2-com", [], root.userId, undefined, { memberships: [COM] });
+    officer = await staff("r2-officer", [], root.userId);
+    siteAdmin = await staff("r2-siteadmin", [{ role: "site_admin", site: BV }], root.userId);
+    await assignRole(mgr, "sales_crm_user", BV);
+    await assignRole(mgr2, "sales_crm_user", BV);
+    await assignRole(comMgr, "sales_crm_user", COM);
+    await assignRole(officer, "platform_customer_data_officer", null);
+    const c = await crm(mgr, "POST", "/companies", { siteId: BV, name: "R2 Harbour Oils" });
+    expect(c.status, JSON.stringify(c.body)).toBe(201);
+    company = CrmCompanyResponseSchema.parse(c.body).company.id;
+    const p = await crm(mgr, "POST", "/people", {
+      siteId: BV,
+      firstName: "Pia",
+      lastName: "R2",
+      email: "pia.r2@harbour.example",
+      companyId: company,
+      confirmDistinct: true,
+    });
+    expect(p.status, JSON.stringify(p.body)).toBe(201);
+    pia = CrmPersonCreatedResponseSchema.parse(p.body).person.id;
+  });
+
+  afterAll(async () => {
+    await switchModule(false);
+  });
+
+  it("is off by default: every route 404, nothing queued or written; the CRM calendar works without any account", async () => {
+    const state = await owner.platformModuleState.findUniqueOrThrow({
+      where: { moduleKey: "calendar_sync" },
+    });
+    expect(state.enabled).toBe(false);
+    for (const p of [
+      "/calendar-sync",
+      "/calendar-sync/meetings/00000000-0000-4000-8000-000000000000",
+    ]) {
+      expect((await crm(mgr, "GET", p)).status, p).toBe(404);
+    }
+    expect(
+      (await crm(mgr, "POST", "/calendar-sync/connect", { siteId: BV, provider: "GOOGLE" })).status,
+    ).toBe(404);
+    expect(await lastAudit("calendar_sync.access_denied")).toMatchObject({
+      outcome: "DENIED",
+      reason: "module_off",
+    });
+    expect((await features(mgr))?.calendarSync).toBe(false);
+    // The internal calendar: plan, list, read, ICS-ready meeting; no mapping, no provider call.
+    const m = await plan(mgr);
+    const list = await crm(
+      mgr,
+      "GET",
+      `/meetings?from=${encodeURIComponent(at(0))}&to=${encodeURIComponent(at(24 * 7))}`,
+    );
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    expect(CrmMeetingListResponseSchema.parse(list.body).meetings.map((x) => x.id)).toContain(m.id);
+    expect(await owner.crmCalendarEventLink.count()).toBe(0);
+    expect(await sync.runOnce()).toMatchObject({ claimed: 0 });
+    expect(fake.creates).toHaveLength(0);
+    const sites = await appIn(
+      { staff: mgr.token },
+      (tx) =>
+        tx.$queryRaw<
+          { s: string[] }[]
+        >`SELECT calendar_rls_staff_sites('calendar:connect')::text[] AS s`,
+    );
+    expect(sites[0]?.s).toEqual([]);
+  });
+
+  it("connects a Google calendar by OAuth consent (no password); tokens encrypted and unreadable; access by site and role", async () => {
+    await switchModule(true);
+    expect((await features(mgr))?.calendarSync).toBe(true);
+    const overview = CrmCalendarOverviewResponseSchema.parse(
+      (await crm(mgr, "GET", "/calendar-sync")).body,
+    );
+    expect(overview).toMatchObject({
+      transport: "fake",
+      invitesAllowed: false,
+      providers: [
+        { provider: "GOOGLE", configured: true },
+        { provider: "MICROSOFT", configured: true },
+      ],
+      connections: [],
+    });
+    expect(overview.sites).toEqual([{ id: BV, key: "BV", canConnect: true, canManage: false }]);
+    // Who may not connect: a reader without the permission, staff of another site.
+    expect((await crm(officer, "GET", "/calendar-sync")).status).toBe(403);
+    expect(
+      (await crm(comMgr, "POST", "/calendar-sync/connect", { siteId: BV, provider: "GOOGLE" }))
+        .status,
+    ).toBe(403);
+    const back = await connectGoogle(mgr, GOOGLE);
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    const done = CrmCalendarCallbackResponseSchema.parse(back.body);
+    expect(done).toMatchObject({
+      outcome: "connected",
+      connection: {
+        provider: "GOOGLE",
+        address: GOOGLE,
+        mine: true,
+        status: "CONNECTED",
+        calendarId: null,
+        inviteAttendees: false,
+        canDisconnect: true,
+      },
+    });
+    connection = done.connection.id;
+    const row = await owner.crmCalendarConnection.findUniqueOrThrow({ where: { id: connection } });
+    expect(row.tokenCiphertext).toBeTruthy();
+    expect(row.tokenCiphertext).not.toContain("fake-cal-refresh");
+    await expect(
+      asApp.$queryRawUnsafe(`SELECT "tokenCiphertext" FROM "CrmCalendarConnection"`),
+    ).rejects.toThrow();
+    // A used state is refused; another live connection of the same user, or the same account for
+    // another staff member, is refused too.
+    const audit = await lastAudit("calendar.connected");
+    expect(audit).toMatchObject({ resourceId: connection, siteId: BV });
+    expect(JSON.stringify(audit)).not.toContain(GOOGLE);
+    const other = await connectGoogle(mgr, "planner.ms@dream.test", "MICROSOFT");
+    expect(other.status).toBe(409);
+    expect(rule(other.body)).toBe("connection_exists");
+    const taken = await connectGoogle(mgr2, GOOGLE);
+    expect(taken.status).toBe(409);
+    expect(rule(taken.body)).toBe("connection_taken");
+    // The site admin sees the connection's status (manage); staff of the other site do not.
+    const asAdmin = CrmCalendarOverviewResponseSchema.parse(
+      (await crm(siteAdmin, "GET", "/calendar-sync")).body,
+    );
+    expect(asAdmin.connections.map((c) => [c.id, c.mine, c.canDisconnect])).toEqual([
+      [connection, false, true],
+    ]);
+    const asCom = CrmCalendarOverviewResponseSchema.parse(
+      (await crm(comMgr, "GET", "/calendar-sync")).body,
+    );
+    expect(asCom.connections).toEqual([]);
+    expect(
+      (await crm(siteAdmin, "GET", `/calendar-sync/connections/${connection}/calendars`)).status,
+    ).toBe(404);
+  });
+
+  it("chooses a writable target calendar; queues upcoming planned meetings; invitations need the deployment's consent", async () => {
+    const existing = await owner.crmMeeting.findMany({ where: { ownerUserId: mgr.userId } });
+    expect(existing).toHaveLength(1);
+    const before = await links(mgr, existing[0]!.id);
+    expect(before).toEqual({ links: [], notSynced: "no_calendar" });
+    const cals = CrmCalendarListResponseSchema.parse(
+      (await crm(mgr, "GET", `/calendar-sync/connections/${connection}/calendars`)).body,
+    ).calendars;
+    expect(cals.map((c) => [c.id, c.primary, c.canWrite])).toEqual([
+      [GOOGLE, true, true],
+      [`holidays-${GOOGLE}`, false, false],
+      [`team-${GOOGLE}`, false, true],
+    ]);
+    const readOnly = await crm(mgr, "POST", `/calendar-sync/connections/${connection}/settings`, {
+      calendarId: `holidays-${GOOGLE}`,
+      version: 0,
+    });
+    expect(rule(readOnly.body)).toBe("calendar_not_writable");
+    const invite = await crm(mgr, "POST", `/calendar-sync/connections/${connection}/settings`, {
+      calendarId: GOOGLE,
+      inviteAttendees: true,
+      version: 0,
+    });
+    expect(rule(invite.body)).toBe("invites_not_allowed");
+    const stale = await crm(mgr, "POST", `/calendar-sync/connections/${connection}/settings`, {
+      calendarId: GOOGLE,
+      version: 7,
+    });
+    expect(rule(stale.body)).toBe("stale");
+    const ok = await crm(mgr, "POST", `/calendar-sync/connections/${connection}/settings`, {
+      calendarId: GOOGLE,
+      version: 0,
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const saved = CrmCalendarSettingsResponseSchema.parse(ok.body);
+    expect(saved).toMatchObject({
+      queued: 1,
+      connection: { calendarId: GOOGLE, calendarName: GOOGLE, version: 1, links: { pending: 1 } },
+    });
+    const queued = await links(mgr, existing[0]!.id);
+    expect(queued.notSynced).toBeNull();
+    expect(queued.links[0]).toMatchObject({ status: "PENDING", provider: "GOOGLE" });
+    // Someone else's connection is not theirs to configure.
+    expect(
+      (
+        await crm(mgr2, "POST", `/calendar-sync/connections/${connection}/settings`, {
+          calendarId: GOOGLE,
+          version: 1,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("writes the meeting once; a repeated sync, a retried create or a new run never makes a second event; nobody is invited", async () => {
+    const [m] = await owner.crmMeeting.findMany({ where: { ownerUserId: mgr.userId } });
+    const run = await sync.runOnce();
+    expect(run).toMatchObject({ claimed: 1, written: 1, failed: 0 });
+    let events = fake.live(GOOGLE);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ calendarId: GOOGLE, attendees: [] });
+    expect(events[0]!.body.title).toBe("R2 plant visit");
+    expect(events[0]!.body.description).toContain("Company: R2 Harbour Oils");
+    expect(events[0]!.body.description).toContain("Participants: Pia R2");
+    expect(events[0]!.body.description).not.toContain("pia.r2@harbour.example");
+    expect(fake.invitations).toEqual([]);
+    const l = await linkRow(m!.id);
+    expect(l).toMatchObject({
+      status: "SYNCED",
+      syncedVersion: m!.version,
+      externalEventId: events[0]!.id,
+    });
+    expect(await sync.runOnce()).toMatchObject({ claimed: 0 });
+    expect(fake.creates).toHaveLength(1);
+    // The answer of the create was lost (the event exists, the CRM does not know its id): the
+    // retry uses the same idempotent key and finds it.
+    await owner.crmCalendarEventLink.update({
+      where: { id: l.id },
+      data: { externalEventId: null, externalEtag: null, nextAttemptAt: new Date() },
+    });
+    expect(await sync.runOnce()).toMatchObject({ claimed: 1, written: 1 });
+    expect(fake.creates.at(-1)).toMatchObject({ deduplicated: true });
+    events = fake.live(GOOGLE);
+    expect(events).toHaveLength(1);
+    // Readers of the meeting see its state; the event's address only its connection's owner.
+    const mine = await links(mgr, m!.id);
+    expect(mine.links[0]).toMatchObject({
+      status: "SYNCED",
+      externalUrl: expect.stringContaining(events[0]!.id),
+    });
+    const theirs = await links(officer, m!.id);
+    expect(theirs.links[0]).toMatchObject({ status: "SYNCED", externalUrl: null, actions: [] });
+    // Another site's staff do not reach the meeting or its mapping.
+    expect((await crm(comMgr, "GET", `/calendar-sync/meetings/${m!.id}`)).status).toBe(404);
+    expect((await decide(comMgr, l.id, "retry")).status).toBe(404);
+    // The audit trail names ids and states, never the title or an address.
+    const audit = await lastAudit("calendar.sync_synced");
+    expect(audit).toMatchObject({ resourceType: "crm_calendar_link", siteId: BV });
+    expect(JSON.stringify(audit)).not.toMatch(/R2 plant visit|planner\.r2|harbour/);
+  });
+
+  it("creates, updates and cancels the event with the meeting; a new meeting is queued by itself", async () => {
+    const m = await plan(mgr, { title: "R2 tasting", startsAt: at(96), endsAt: at(97) });
+    expect((await linkRow(m.id)).status).toBe("PENDING");
+    await sync.runOnce();
+    const ev = fake.live(GOOGLE).find((e) => e.body.title === "R2 tasting");
+    expect(ev).toBeTruthy();
+    const moved = await edit(mgr, m.id, {
+      title: "R2 tasting (moved)",
+      startsAt: at(120),
+      endsAt: at(121.5),
+    });
+    expect((await linkRow(m.id)).wantedVersion).toBe(moved.version);
+    await sync.runOnce();
+    const after = fake.list(GOOGLE).find((e) => e.id === ev!.id)!;
+    expect(after.body.title).toBe("R2 tasting (moved)");
+    expect(after.body.startsAt.toISOString()).toBe(moved.startsAt);
+    expect(after.body.endsAt.getTime() - after.body.startsAt.getTime()).toBe(90 * 60_000);
+    expect(fake.list(GOOGLE).filter((e) => e.body.title.startsWith("R2 tasting"))).toHaveLength(1);
+    const cancel = await crm(mgr, "POST", `/meetings/${m.id}/cancel`, {
+      version: moved.version,
+      reason: "Customer asked",
+    });
+    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+    await sync.runOnce();
+    expect(fake.list(GOOGLE).find((e) => e.id === ev!.id)).toMatchObject({ cancelled: true });
+    const final = await links(mgr, m.id);
+    expect(final.links[0]).toMatchObject({ status: "CANCELLED", actions: [] });
+    expect(final.notSynced).toBe("final");
+    expect(fake.invitations).toEqual([]);
+  });
+
+  it("never overwrites a change made in the calendar: conflict, keep the calendar's or apply the CRM's", async () => {
+    const m = await plan(mgr, { title: "R2 audit", startsAt: at(150), endsAt: at(151) });
+    await sync.runOnce();
+    const ev = fake.live(GOOGLE).find((e) => e.body.title === "R2 audit")!;
+    // Changed outside only: the read-back sees it, the CRM meeting stays as it is.
+    fake.editOutside(GOOGLE, ev.id, "R2 audit (renamed in Google)");
+    const l = await linkRow(m.id);
+    await checkNow(l.id);
+    expect(await sync.runOnce()).toMatchObject({ checked: 1 });
+    expect((await linkRow(m.id)).status).toBe("EXTERNAL_CHANGED");
+    expect(
+      CrmMeetingResponseSchema.parse((await crm(mgr, "GET", `/meetings/${m.id}`)).body).meeting
+        .title,
+    ).toBe("R2 audit");
+    // Changed in the CRM too: a conflict, nothing overwritten.
+    await edit(mgr, m.id, { title: "R2 audit (CRM)" });
+    expect((await linkRow(m.id)).status).toBe("CONFLICT");
+    expect(await sync.runOnce()).toMatchObject({ conflicts: 1 });
+    expect(fake.list(GOOGLE).find((e) => e.id === ev.id)!.body.title).toBe(
+      "R2 audit (renamed in Google)",
+    );
+    const view = await links(mgr, m.id);
+    expect(view.links[0]).toMatchObject({
+      status: "CONFLICT",
+      actions: ["apply_crm", "keep_external"],
+    });
+    // Not their decision: a reader of the meeting; not a valid one: retry on a conflict.
+    expect((await decide(officer, l.id, "apply_crm")).status).toBe(403);
+    expect(rule((await decide(mgr, l.id, "recreate")).body)).toBe("action_not_available");
+    // Keep the calendar's version: the warning ends, nothing is written.
+    expect((await decide(mgr, l.id, "keep_external")).status).toBe(200);
+    await sync.runOnce();
+    expect((await linkRow(m.id)).status).toBe("SYNCED");
+    expect(fake.list(GOOGLE).find((e) => e.id === ev.id)!.body.title).toBe(
+      "R2 audit (renamed in Google)",
+    );
+    // A later CRM change is written again (with the accepted version as the base).
+    await edit(mgr, m.id, { title: "R2 audit (CRM 2)" });
+    await sync.runOnce();
+    expect(fake.list(GOOGLE).find((e) => e.id === ev.id)!.body.title).toBe("R2 audit (CRM 2)");
+    // Another conflict, settled the other way: the CRM's version overwrites.
+    fake.editOutside(GOOGLE, ev.id, "R2 audit (Google again)");
+    await edit(mgr, m.id, { title: "R2 audit (CRM 3)" });
+    await sync.runOnce();
+    expect((await linkRow(m.id)).status).toBe("CONFLICT");
+    expect((await decide(mgr, l.id, "apply_crm")).status).toBe(200);
+    await sync.runOnce();
+    expect((await linkRow(m.id)).status).toBe("SYNCED");
+    expect(fake.list(GOOGLE).find((e) => e.id === ev.id)!.body.title).toBe("R2 audit (CRM 3)");
+    expect(fake.list(GOOGLE).filter((e) => e.body.title.startsWith("R2 audit"))).toHaveLength(1);
+  });
+
+  it("shows an event deleted in the calendar and creates it again only when asked", async () => {
+    const m = await plan(mgr, { title: "R2 workshop", startsAt: at(170), endsAt: at(172) });
+    await sync.runOnce();
+    const ev = fake.live(GOOGLE).find((e) => e.body.title === "R2 workshop")!;
+    fake.deleteOutside(GOOGLE, ev.id);
+    const l = await linkRow(m.id);
+    await checkNow(l.id);
+    await sync.runOnce();
+    expect((await linkRow(m.id)).status).toBe("EXTERNAL_DELETED");
+    // A CRM change does not bring it back by itself.
+    await edit(mgr, m.id, { title: "R2 workshop (agenda)" });
+    expect(await sync.runOnce()).toMatchObject({ claimed: 0 });
+    expect(fake.live(GOOGLE).some((e) => e.body.title.startsWith("R2 workshop"))).toBe(false);
+    const view = await links(mgr, m.id);
+    expect(view.links[0]).toMatchObject({ status: "EXTERNAL_DELETED", actions: ["recreate"] });
+    expect((await decide(mgr, l.id, "recreate")).status).toBe(200);
+    await sync.runOnce();
+    const again = fake.live(GOOGLE).filter((e) => e.body.title === "R2 workshop (agenda)");
+    expect(again).toHaveLength(1);
+    expect(again[0]!.id).not.toBe(ev.id);
+    expect((await linkRow(m.id)).generation).toBe(1);
+  });
+
+  it("keeps the meeting when a write fails; retries; a refused grant waits for a new consent", async () => {
+    const m = await plan(mgr, { title: "R2 contract", startsAt: at(200), endsAt: at(201) });
+    fake.failNext(GOOGLE, "provider_unavailable");
+    expect(await sync.runOnce()).toMatchObject({ failed: 1, reauth: 0 });
+    const failed = await linkRow(m.id);
+    expect(failed).toMatchObject({
+      status: "ERROR",
+      lastErrorCode: "provider_unavailable",
+      failures: 1,
+    });
+    const meeting = CrmMeetingResponseSchema.parse(
+      (await crm(mgr, "GET", `/meetings/${m.id}`)).body,
+    ).meeting;
+    expect(meeting).toMatchObject({ status: "PLANNED", title: "R2 contract", version: m.version });
+    expect((await links(mgr, m.id)).links[0]).toMatchObject({
+      status: "ERROR",
+      actions: ["retry"],
+    });
+    expect((await decide(mgr, failed.id, "retry")).status).toBe(200);
+    await sync.runOnce();
+    expect((await linkRow(m.id)).status).toBe("SYNCED");
+    // The grant is revoked at the provider: the connection waits for its owner.
+    fake.failNext(GOOGLE, "token_revoked");
+    await edit(mgr, m.id, { title: "R2 contract (signed)" });
+    expect(await sync.runOnce()).toMatchObject({ failed: 1, reauth: 1 });
+    const conn = CrmCalendarOverviewResponseSchema.parse(
+      (await crm(mgr, "GET", "/calendar-sync")).body,
+    ).connections[0]!;
+    expect(conn).toMatchObject({
+      id: connection,
+      status: "REAUTH_REQUIRED",
+      lastErrorCode: "token_revoked",
+    });
+    expect(await sync.runOnce()).toMatchObject({ claimed: 0 });
+    // Reconnecting the same account keeps the calendar and the queue.
+    const back = await connectGoogle(mgr, GOOGLE);
+    expect(CrmCalendarCallbackResponseSchema.parse(back.body)).toMatchObject({
+      outcome: "reconnected",
+      connection: { id: connection, status: "CONNECTED", calendarId: GOOGLE },
+    });
+    await sync.runOnce();
+    expect((await linkRow(m.id)).status).toBe("SYNCED");
+    expect(fake.live(GOOGLE).find((e) => e.body.title === "R2 contract (signed)")).toBeTruthy();
+  });
+
+  it("keeps the real instants across a daylight-saving change (Europe/Amsterdam)", async () => {
+    // 2027-03-28 02:00 CET → 03:00 CEST: 01:30–03:30 local is one hour.
+    const m = await plan(mgr, {
+      title: "R2 DST",
+      startsAt: "2027-03-28T00:30:00.000Z",
+      endsAt: "2027-03-28T01:30:00.000Z",
+    });
+    await sync.runOnce();
+    const ev = fake.live(GOOGLE).find((e) => e.body.title === "R2 DST")!;
+    expect(ev.body.startsAt.toISOString()).toBe("2027-03-28T00:30:00.000Z");
+    expect(ev.body.endsAt.toISOString()).toBe("2027-03-28T01:30:00.000Z");
+    expect(ev.body.timeZone).toBe("Europe/Amsterdam");
+    expect((await linkRow(m.id)).syncedVersion).toBe(m.version);
+  });
+
+  it("moves the event with the responsible staff member: removed from the old calendar, none for one without a calendar", async () => {
+    const m = await plan(mgr, { title: "R2 handover", startsAt: at(220), endsAt: at(221) });
+    await sync.runOnce();
+    const ev = fake.live(GOOGLE).find((e) => e.body.title === "R2 handover")!;
+    await edit(mgr, m.id, { ownerUserId: mgr2.userId });
+    await sync.runOnce();
+    expect(fake.list(GOOGLE).find((e) => e.id === ev.id)).toMatchObject({ cancelled: true });
+    const view = await links(mgr, m.id);
+    expect(view.links[0]).toMatchObject({ status: "REMOVED" });
+    expect(view.notSynced).toBe("no_connection");
+    // Back to the first: the mapping lives again with a new event (no duplicate of the old one).
+    await edit(mgr, m.id, { ownerUserId: mgr.userId });
+    await sync.runOnce();
+    expect(fake.live(GOOGLE).filter((e) => e.body.title === "R2 handover")).toHaveLength(1);
+    expect((await links(mgr, m.id)).links[0]).toMatchObject({ status: "SYNCED" });
+  });
+
+  it("switching the module off stops every write at once; switching it on catches up", async () => {
+    const m = await plan(mgr, { title: "R2 switch", startsAt: at(240), endsAt: at(241) });
+    await switchModule(false);
+    expect(await sync.runOnce()).toMatchObject({ claimed: 0 });
+    expect((await crm(mgr, "GET", `/calendar-sync/meetings/${m.id}`)).status).toBe(404);
+    expect((await linkRow(m.id)).status).toBe("PENDING");
+    // The meetings themselves are untouched.
+    expect((await crm(mgr, "GET", `/meetings/${m.id}`)).status).toBe(200);
+    const none = await appIn({ staff: mgr.token }, (tx) => tx.crmCalendarEventLink.count());
+    expect(none).toBe(0);
+    await switchModule(true);
+    await sync.runOnce();
+    expect((await linkRow(m.id)).status).toBe("SYNCED");
+  });
+
+  it("is disconnected by a connection manager: tokens gone, grant revoked, events left in the calendar", async () => {
+    const liveBefore = fake.live(GOOGLE).length;
+    const r = await crm(siteAdmin, "POST", `/calendar-sync/connections/${connection}/disconnect`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(CrmCalendarConnectionResponseSchema.parse(r.body).connection).toMatchObject({
+      status: "DISCONNECTED",
+      canDisconnect: false,
+    });
+    const row = await owner.crmCalendarConnection.findUniqueOrThrow({ where: { id: connection } });
+    expect(row.tokenCiphertext).toBeNull();
+    expect(fake.revoked).toContain(`fake-cal-refresh:${GOOGLE}`);
+    expect(
+      await owner.crmCalendarEventLink.count({
+        where: { connectionId: connection, status: { notIn: ["REMOVED", "CANCELLED"] } },
+      }),
+    ).toBe(0);
+    expect(fake.live(GOOGLE)).toHaveLength(liveBefore);
+    const m = await plan(mgr, { title: "R2 after", startsAt: at(260), endsAt: at(261) });
+    expect(await owner.crmCalendarEventLink.count({ where: { meetingId: m.id } })).toBe(0);
+    expect((await links(mgr, m.id)).notSynced).toBe("no_connection");
+    expect(await lastAudit("calendar.disconnected")).toMatchObject({
+      resourceId: connection,
+      metadata: expect.objectContaining({ ownConnection: false, revokedAtProvider: true }),
+    });
+    // Over the whole block: not one invitation.
+    expect(fake.invitations).toEqual([]);
   });
 });

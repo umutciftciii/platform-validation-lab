@@ -521,10 +521,38 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "ai_terms_hold", owner: "dp_owner", lead: false },
       { f: "ai_terms_hold_valid", owner: "dp_owner", lead: false },
       { f: "ai_upper_cost_micros", owner: "dp_owner", lead: false },
+      // CRM R2 (ADR-032 D17): the calendar integration — consent start/take, connect, settings,
+      // tokens, re-consent mark and disconnect of one's own connection (staff session), the
+      // session's module sites, the mapping counts, a meeting's mappings and target, the staff's
+      // decisions, the mapping upsert (trigger, settings) and the sync worker's claim / tokens /
+      // done / fail (the claim names the people of the meeting, from their own details or a live
+      // lead; their addresses only with invitations on).
+      { f: "calendar_connection_connect", owner: "dp_owner", lead: false },
+      { f: "calendar_connection_counts", owner: "dp_owner", lead: false },
+      { f: "calendar_connection_disconnect", owner: "dp_owner", lead: false },
+      { f: "calendar_connection_reauth", owner: "dp_owner", lead: false },
+      { f: "calendar_connection_secret", owner: "dp_owner", lead: false },
+      { f: "calendar_connection_settings", owner: "dp_owner", lead: false },
+      { f: "calendar_connection_tokens", owner: "dp_owner", lead: false },
+      { f: "calendar_link_decide", owner: "dp_owner", lead: false },
+      { f: "calendar_link_upsert", owner: "dp_owner", lead: false },
+      { f: "calendar_meeting_links", owner: "dp_owner", lead: false },
+      { f: "calendar_meeting_target", owner: "dp_owner", lead: false },
+      { f: "calendar_oauth_start", owner: "dp_owner", lead: false },
+      { f: "calendar_oauth_take", owner: "dp_owner", lead: false },
+      { f: "calendar_rls_module_on", owner: "dp_owner", lead: false },
+      { f: "calendar_rls_staff_sites", owner: "dp_owner", lead: false },
+      { f: "calendar_rls_user_sites", owner: "dp_owner", lead: false },
+      { f: "calendar_sync_claim", owner: "dp_owner", lead: true },
+      { f: "calendar_sync_done", owner: "dp_owner", lead: false },
+      { f: "calendar_sync_fail", owner: "dp_owner", lead: false },
+      { f: "calendar_sync_tokens", owner: "dp_owner", lead: false },
       // DP-193: one boolean — may this ACTIVE staff user publish directly on this site.
       { f: "catalog_direct_publish_allowed", owner: "dp_owner", lead: false },
       // DP-173: one boolean about one preview link's session (live, ACTIVE user, review role).
       { f: "catalog_preview_session_allowed", owner: "dp_owner", lead: false },
+      // CRM R2: the queue trigger of "CrmMeeting" (writes mappings only, AFTER the guard).
+      { f: "crm_calendar_meeting_queue", owner: "dp_owner", lead: false },
       // CRM-1 (ADR-032): the session's CRM sites, one staff user's owner eligibility and the
       // (site, user) ids of possible account owners.
       { f: "crm_rls_assignable_owners", owner: "dp_owner", lead: false },
@@ -959,6 +987,97 @@ describe("DP-103: what can step around row-level security", () => {
         { n: 0 },
       ]);
     }
+  });
+
+  it("CRM R2: keeps calendar connections, consents and meeting mappings behind row-level security; tokens and leases unselectable, writes only by functions", async () => {
+    const TABLES = ["CrmCalendarConnection", "CrmCalendarEventLink", "CrmCalendarOAuthState"];
+    const list = TABLES.map((t) => `'${t}'`).join(", ");
+    const rls = await su.$queryRawUnsafe<{ t: string; rls: boolean; force: boolean }[]>(
+      `SELECT relname::text AS t, relrowsecurity AS rls, relforcerowsecurity AS force FROM pg_class
+       WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname IN (${list}) ORDER BY 1`,
+    );
+    expect(rls).toEqual(TABLES.map((t) => ({ t, rls: true, force: false })));
+    // No table privilege at all (column SELECT only); retention has none either (DP-340 decides).
+    const privileges = await su.$queryRawUnsafe<{ t: string; who: string; p: string }[]>(
+      `SELECT table_name::text AS t, grantee::text AS who,
+              string_agg(privilege_type, ',' ORDER BY privilege_type) AS p
+       FROM information_schema.role_table_grants
+       WHERE table_name IN (${list})
+         AND grantee IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention',
+                         'dp_migrator')
+       GROUP BY table_name, grantee ORDER BY 1, 2`,
+    );
+    expect(privileges).toEqual([]);
+    const columns = await su.$queryRawUnsafe<{ t: string; c: string; p: string }[]>(
+      `SELECT table_name::text AS t, column_name::text AS c,
+              string_agg(privilege_type, ',' ORDER BY privilege_type) AS p
+       FROM information_schema.column_privileges
+       WHERE grantee = 'dp_app' AND table_name IN (${list})
+       GROUP BY 1, 2 ORDER BY 1, 2`,
+    );
+    expect(columns.every((r) => r.p === "SELECT")).toBe(true);
+    const of = (t: string) => columns.filter((r) => r.t === t).map((r) => r.c);
+    expect(of("CrmCalendarConnection")).not.toContain("tokenCiphertext");
+    expect(of("CrmCalendarConnection")).toContain("calendarId");
+    expect(of("CrmCalendarEventLink")).not.toContain("leaseToken");
+    expect(of("CrmCalendarEventLink")).not.toContain("externalEtag");
+    expect(of("CrmCalendarEventLink")).not.toContain("externalUrl");
+    expect(of("CrmCalendarOAuthState")).toEqual([]);
+    const policies = await su.$queryRawUnsafe<{ t: string; name: string; cmd: string }[]>(
+      `SELECT tablename::text AS t, policyname::text AS name, cmd::text AS cmd FROM pg_policies
+       WHERE tablename IN (${list}) ORDER BY 1, 2`,
+    );
+    expect(policies).toEqual([
+      { t: "CrmCalendarConnection", name: "crm_calendar_connection_staff_read", cmd: "SELECT" },
+      { t: "CrmCalendarEventLink", name: "crm_calendar_event_link_staff_read", cmd: "SELECT" },
+    ]);
+    const exec = await su.$queryRawUnsafe<{ f: string; who: string | null }[]>(
+      `SELECT p.proname::text AS f,
+              string_agg(r.rolname, ',' ORDER BY r.rolname) FILTER (
+                WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')) AS who
+       FROM pg_proc p CROSS JOIN pg_roles r
+       WHERE p.pronamespace = 'public'::regnamespace
+         AND (p.proname ~ '^calendar_' OR p.proname = 'crm_calendar_meeting_queue') AND p.prosecdef
+         AND r.rolname IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention',
+                           'dp_migrator')
+       GROUP BY p.proname ORDER BY 1`,
+    );
+    // Internal: any user's sites, the mapping upsert and the trigger function.
+    for (const f of [
+      "calendar_rls_user_sites",
+      "calendar_link_upsert",
+      "crm_calendar_meeting_queue",
+    ]) {
+      expect(exec.find((e) => e.f === f)?.who ?? null, f).toBeNull();
+    }
+    expect(
+      exec
+        .filter(
+          (e) =>
+            ![
+              "calendar_rls_user_sites",
+              "calendar_link_upsert",
+              "crm_calendar_meeting_queue",
+            ].includes(e.f),
+        )
+        .every((e) => e.who === "dp_app"),
+    ).toBe(true);
+    expect(exec.length).toBeGreaterThanOrEqual(20);
+    // Without a session context dp_app sees nothing and cannot read a token or write anything.
+    for (const t of ["CrmCalendarConnection", "CrmCalendarEventLink"]) {
+      await expect(app.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${t}"`)).resolves.toEqual([
+        { n: 0 },
+      ]);
+    }
+    await expect(
+      app.$queryRawUnsafe(`SELECT "tokenCiphertext" FROM "CrmCalendarConnection"`),
+    ).rejects.toThrow();
+    await expect(
+      app.$queryRawUnsafe(`SELECT count(*) FROM "CrmCalendarOAuthState"`),
+    ).rejects.toThrow();
+    await expect(
+      app.$executeRawUnsafe(`UPDATE "CrmCalendarEventLink" SET "status" = 'SYNCED'`),
+    ).rejects.toThrow();
   });
 
   it("DP-288: keeps the AI tables behind row-level security, without DELETE, the key column unselectable", async () => {

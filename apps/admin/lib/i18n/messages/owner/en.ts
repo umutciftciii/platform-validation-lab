@@ -75,6 +75,11 @@ export const owner = {
       description:
         "Gmail and Microsoft 365 mailboxes synchronised into the CRM (optional; switched platform-wide by the system owner)",
     },
+    calendar_sync: {
+      name: "Calendar integration",
+      description:
+        "CRM meetings written to connected Google and Microsoft Outlook calendars (optional; switched platform-wide by the system owner)",
+    },
   },
   // Step-up prompt (components/owner/owner-actions.tsx).
   stepUp: {

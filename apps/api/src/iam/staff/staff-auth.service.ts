@@ -10,6 +10,7 @@
  */
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  CALENDAR_SYNC_MODULE,
   EMAIL_TRACKING_MODULE,
   ADMIN_CHALLENGE_COOKIE,
   ADMIN_SESSION_COOKIE,
@@ -348,6 +349,8 @@ export class StaffAuthService {
         legalTexts: await this.legalTextsAvailable(ctx, s, now),
         // CRM-6: presentation only; every e-mail route answers 404 while the module is off.
         emailTracking: await this.emailTrackingAvailable(ctx, s, now),
+        // CRM R2: presentation only; every calendar route answers 404 while the module is off.
+        calendarSync: await this.calendarSyncAvailable(ctx, s, now),
       },
     };
   }
@@ -387,6 +390,28 @@ export class StaffAuthService {
     if (!snapshot) return false;
     const sites = await this.prisma.site.findMany({ select: { id: true } });
     return ["email:read", "email:link", "mailbox:connect", "email_admin:manage"].some((p) =>
+      sites.some((site) => decide(snapshot, p, { scope: "site", siteId: site.id }, now).allowed),
+    );
+  }
+
+  /**
+   * CRM R2 (ADR-032 D17): the calendar integration is shown only while the owner keeps it on and
+   * the user connects calendars or manages connections on some site, or reads the CRM there (the
+   * meeting's sync state). Off = one boolean read, no snapshot.
+   */
+  private async calendarSyncAvailable(
+    ctx: RequestContext,
+    s: ActiveSession,
+    now: Date,
+  ): Promise<boolean> {
+    if (!(await isPlatformModuleEnabled(this.prisma, CALENDAR_SYNC_MODULE))) return false;
+    const token = ctx.cookies.get(ADMIN_SESSION_COOKIE) ?? "";
+    const snapshot = await inStaffContext(this.prisma, token, (tx) =>
+      loadAuthorizationSnapshot(tx, s.userId, { mfaVerified: true }),
+    );
+    if (!snapshot) return false;
+    const sites = await this.prisma.site.findMany({ select: { id: true } });
+    return ["calendar:connect", "calendar_admin:manage", "crm:read"].some((p) =>
       sites.some((site) => decide(snapshot, p, { scope: "site", siteId: site.id }, now).allowed),
     );
   }

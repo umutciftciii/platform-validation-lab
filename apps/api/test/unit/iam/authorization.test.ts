@@ -356,7 +356,7 @@ describe("decide: the system owner's God Mode (DP-108, ADR-018)", () => {
     const s = owner({
       enabled: { [BV]: ["crm", "automation", "integrations"] },
       // CRM-6: and with the e-mail integration switched on.
-      platformModules: ["ai", "email_tracking"],
+      platformModules: ["ai", "email_tracking", "calendar_sync"],
     });
     for (const p of PERMISSIONS.filter((x) => x.audience === "STAFF")) {
       const target = p.scopeType === "PLATFORM" ? platform : bv;
