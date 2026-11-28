@@ -2090,6 +2090,7 @@ describe("DP-096 lead retention, anonymisation and erasure", () => {
       ipHmacCleared: 0,
       unusedGrantsDeleted: 0,
       rateLimitBucketsDeleted: 0,
+      crmPeopleCleared: 0,
     });
     expect(r.plan.leadsDue).toBeGreaterThanOrEqual(1);
     expect(r.plan.leadsHeld).toBe(1);
@@ -2272,7 +2273,14 @@ describe("DP-096 lead retention, anonymisation and erasure", () => {
         { email: "unknown@retention.example", identityCheck: "DSR-1", apply: false },
         new Date(),
       );
-      expect(dry).toEqual({ outcome: "no_match", matched: 0, held: 0, anonymised: 0 });
+      expect(dry).toEqual({
+        outcome: "no_match",
+        matched: 0,
+        held: 0,
+        anonymised: 0,
+        people: 0,
+        peopleCleared: 0,
+      });
       await eraseByEmail(
         operator,
         { email: "unknown@retention.example", identityCheck: "DSR-1", apply: true },
@@ -2289,7 +2297,14 @@ describe("DP-096 lead retention, anonymisation and erasure", () => {
         { email: "held.person@retention.example", identityCheck: "DSR-2", apply: true },
         new Date(),
       );
-      expect(r).toEqual({ outcome: "held", matched: 1, held: 1, anonymised: 0 });
+      expect(r).toEqual({
+        outcome: "held",
+        matched: 1,
+        held: 1,
+        anonymised: 0,
+        people: 0,
+        peopleCleared: 0,
+      });
       const h = await owner.lead.findUniqueOrThrow({ where: { id: held.leadId } });
       expect(h.anonymisedAt).toBeNull();
       const audit = await lastAudit("leads.erasure_requested");
@@ -2307,7 +2322,14 @@ describe("DP-096 lead retention, anonymisation and erasure", () => {
         { email: ` ${EMAIL.toUpperCase()} `, identityCheck: "DSR-3", apply: false },
         new Date(),
       );
-      expect(dry).toEqual({ outcome: "would_erase", matched: 2, held: 0, anonymised: 0 });
+      expect(dry).toEqual({
+        outcome: "would_erase",
+        matched: 2,
+        held: 0,
+        anonymised: 0,
+        people: 0,
+        peopleCleared: 0,
+      });
       expect(await fingerprint()).toBe(before);
 
       const done = await eraseByEmail(
@@ -2315,7 +2337,14 @@ describe("DP-096 lead retention, anonymisation and erasure", () => {
         { email: EMAIL, identityCheck: "DSR-3", apply: true },
         new Date(),
       );
-      expect(done).toEqual({ outcome: "erased", matched: 2, held: 0, anonymised: 2 });
+      expect(done).toEqual({
+        outcome: "erased",
+        matched: 2,
+        held: 0,
+        anonymised: 2,
+        people: 0,
+        peopleCleared: 0,
+      });
       expect(await owner.lead.count({ where: { email: EMAIL } })).toBe(0);
       const audits = await owner.auditEvent.findMany({
         where: { action: "leads.erasure_applied" },
@@ -7448,5 +7477,371 @@ describe("CRM-5 people entered by hand, manual work and the dashboard (ADR-032 D
     for (const s of statuses) expect(["NEW", "CONTACTED", "QUALIFIED"]).toContain(s);
     // An editor without customer data sees no CRM at all.
     expect((await crm(editor, "GET", "/overview")).status).toBe(403);
+  });
+});
+
+describe("DP-343 retention and erasure clear the own details of CRM people (ADR-032 D13)", () => {
+  let operator: PrismaClient;
+  let mgr: Staff; // sales_crm_user @ BV
+  let co: string; // BV company of the people below
+  const person: Record<string, string> = {};
+  const lead: Record<string, string> = {};
+  const DAY = 86_400_000;
+  const crm = (method: "GET" | "POST", p: string, body?: unknown) =>
+    mgr.admin(method, `/crm${p}`, body);
+  const OWN = {
+    firstName: null,
+    lastName: null,
+    email: null,
+    phone: null,
+    title: null,
+    description: null,
+  };
+  /** The CRM rows that must not change, as one comparable text. */
+  async function crmFingerprint(where: { personIds: string[] }): Promise<string> {
+    const rows = await owner.$queryRaw<{ t: string; h: string | null }[]>`
+      SELECT 'company' AS t, md5(string_agg(c::text, '|' ORDER BY c."id")) AS h FROM "CrmCompany" c
+      UNION ALL SELECT 'people', md5(string_agg(p::text, '|' ORDER BY p."id")) FROM "CrmPerson" p
+        WHERE p."id" = ANY(${where.personIds}::uuid[])
+      UNION ALL SELECT 'links', md5(string_agg(l::text, '|' ORDER BY l."leadId")) FROM "CrmPersonLead" l
+      UNION ALL SELECT 'history', md5(string_agg(a::text, '|' ORDER BY a."id")) FROM "CrmActivity" a`;
+    return JSON.stringify(rows);
+  }
+  async function manual(key: string, body: Record<string, unknown>) {
+    const r = await crm("POST", "/people", {
+      siteId: BV,
+      companyId: co,
+      ownerUserId: mgr.userId,
+      confirmDistinct: true,
+      ...body,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    person[key] = CrmPersonCreatedResponseSchema.parse(r.body).person.id;
+  }
+  async function webLead(key: string, email: string, fullName: string, ageDays: number) {
+    const at = new Date(Date.now() - ageDays * DAY);
+    lead[key] = (
+      await owner.lead.create({
+        data: {
+          siteId: BV,
+          email,
+          fullName,
+          company: "Dp343 Lubes",
+          country: "NL",
+          firstRequestAt: at,
+          lastRequestAt: at,
+        },
+      })
+    ).id;
+  }
+  async function giveDetails(id: string, details: Record<string, unknown>) {
+    const p = CrmPersonProfileResponseSchema.parse((await crm("GET", `/people/${id}`)).body);
+    const r = await crm("POST", `/people/${id}`, { version: p.person.version, ...details });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  }
+
+  beforeAll(async () => {
+    operator = new PrismaClient({ adapter: new PrismaPg({ connectionString: urls.boot }) });
+    mgr = await staff("dp343-mgr", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(mgr, "sales_crm_user", BV);
+    const c = await crm("POST", "/companies", { siteId: BV, name: "Dp343 Lubes" });
+    expect(c.status, JSON.stringify(c.body)).toBe(201);
+    co = CrmCompanyResponseSchema.parse(c.body).company.id;
+    // Two people entered by hand (no lead) at the same company: one asks for erasure.
+    await manual("nora", {
+      firstName: "Nora",
+      lastName: "Vink",
+      email: "nora.vink@dp343.example",
+      phone: "+31 10 343 0001",
+      title: "Buyer",
+      description: "Met Nora at the fair.",
+    });
+    await manual("otto", {
+      firstName: "Otto",
+      lastName: "Graaf",
+      email: "otto.graaf@dp343.example",
+      phone: "+31 10 343 0002",
+    });
+    const note = await crm("POST", `/people/${person["nora"]}/timeline`, {
+      type: "NOTE",
+      body: "Prefers e-mail.",
+    });
+    expect(note.status, JSON.stringify(note.body)).toBe(201);
+    // A person made from an old web request, with own details added by staff.
+    await webLead("lena", "lena@dp343.example", "Lena Web", 800);
+    const add = await crm("POST", `/companies/${co}/people`, { leadId: lead["lena"] });
+    expect(add.status, JSON.stringify(add.body)).toBe(200);
+    person["lena"] = CrmPersonResponseSchema.parse(add.body).person!.id;
+    await giveDetails(person["lena"], { phone: "+31 10 343 0003", title: "Planner" });
+    // A person with two requests: an old one (due) and a recent one (not due).
+    await webLead("maxOld", "max.old@dp343.example", "Max Twee", 800);
+    await webLead("maxNew", "max.new@dp343.example", "Max Twee", 10);
+    const max = await crm("POST", `/companies/${co}/people`, { leadId: lead["maxOld"] });
+    person["max"] = CrmPersonResponseSchema.parse(max.body).person!.id;
+    const join = await crm("POST", `/people/${person["max"]}/leads`, { leadId: lead["maxNew"] });
+    expect(join.status, JSON.stringify(join.body)).toBe(200);
+    await giveDetails(person["max"], {
+      firstName: "Max",
+      lastName: "Twee",
+      email: "max.own@dp343.example",
+      phone: "+31 10 343 0004",
+    });
+    // A person whose other request is a customer (held).
+    await webLead("hal", "hal.work@dp343.example", "Hal Houd", 10);
+    const hal = await crm("POST", `/companies/${co}/people`, { leadId: lead["hal"] });
+    person["hal"] = CrmPersonResponseSchema.parse(hal.body).person!.id;
+    await giveDetails(person["hal"], { firstName: "Hal", email: "hal.own@dp343.example" });
+    const hold = await setRetentionHold(
+      operator,
+      { email: "hal.work@dp343.example", siteKey: "BV", hold: "CUSTOMER", reference: "HOLD-343" },
+      new Date(),
+    );
+    expect(hold.outcome).toBe("set");
+  });
+  afterAll(async () => {
+    await operator.$disconnect();
+  });
+
+  it("the database lets retention only clear a person's own details", async () => {
+    const asRetention = (sql: string) =>
+      operator.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`SET LOCAL ROLE dp_lead_retention`);
+        return tx.$executeRawUnsafe(sql);
+      });
+    await expect(
+      asRetention(`UPDATE "CrmPerson" SET "firstName" = 'X' WHERE "id" = '${person["otto"]}'`),
+    ).rejects.toThrow(/never writes them/);
+    for (const sql of [
+      `UPDATE "CrmPerson" SET "companyId" = NULL WHERE "id" = '${person["otto"]}'`,
+      `UPDATE "CrmPerson" SET "ownerUserId" = NULL WHERE "id" = '${person["otto"]}'`,
+      `DELETE FROM "CrmPerson" WHERE "id" = '${person["otto"]}'`,
+      `DELETE FROM "CrmPersonLead" WHERE "personId" = '${person["max"]}'`,
+      `UPDATE "CrmActivity" SET "body" = NULL WHERE "personId" = '${person["nora"]}'`,
+      `UPDATE "CrmCompany" SET "description" = NULL WHERE "id" = '${co}'`,
+    ]) {
+      await expect(asRetention(sql), sql).rejects.toThrow(/permission denied/);
+    }
+    const otto = await owner.crmPerson.findUniqueOrThrow({ where: { id: person["otto"] } });
+    expect(otto).toMatchObject({ firstName: "Otto", version: 0 });
+  });
+
+  it("erasure of a person entered by hand: dry run first, then only that person's own details", async () => {
+    const keep = [person["otto"]!, person["max"]!, person["hal"]!];
+    const before = await crmFingerprint({ personIds: keep });
+    const nora0 = await owner.crmPerson.findUniqueOrThrow({ where: { id: person["nora"] } });
+    const dry = await eraseByEmail(
+      operator,
+      { email: " Nora.Vink@DP343.example ", identityCheck: "DSR-343-1", apply: false },
+      new Date(),
+    );
+    expect(dry).toEqual({
+      outcome: "would_erase",
+      matched: 0,
+      held: 0,
+      anonymised: 0,
+      people: 1,
+      peopleCleared: 0,
+    });
+    expect(await owner.crmPerson.findUniqueOrThrow({ where: { id: person["nora"] } })).toEqual(
+      nora0,
+    );
+    const done = await eraseByEmail(
+      operator,
+      { email: "nora.vink@dp343.example", identityCheck: "DSR-343-1", apply: true },
+      new Date(),
+    );
+    expect(done).toEqual({
+      outcome: "erased",
+      matched: 0,
+      held: 0,
+      anonymised: 0,
+      people: 1,
+      peopleCleared: 1,
+    });
+    const nora = await owner.crmPerson.findUniqueOrThrow({ where: { id: person["nora"] } });
+    // Own details gone; id, site, company, owner, creator stay (references intact).
+    expect(nora).toMatchObject({
+      ...OWN,
+      id: nora0.id,
+      siteId: BV,
+      companyId: co,
+      ownerUserId: mgr.userId,
+      createdById: nora0.createdById,
+      updatedById: nora0.updatedById,
+      version: nora0.version + 1,
+    });
+    // The other people, the company, every link and the history did not change.
+    expect(await crmFingerprint({ personIds: keep })).toBe(before);
+    const history = await owner.crmActivity.findMany({ where: { personId: person["nora"] } });
+    expect(history.map((a) => a.kind).sort()).toEqual(
+      ["NOTE", "PERSON_COMPANY_CHANGED", "PERSON_CREATED"].sort(),
+    );
+    const audit = await lastAudit("leads.erasure_applied");
+    expect(audit).toMatchObject({
+      resourceType: "crm_person",
+      resourceId: person["nora"],
+      siteId: BV,
+      outcome: "SUCCESS",
+    });
+    expect(JSON.stringify(audit)).not.toMatch(/nora|vink|dp343\.example|343 0001/i);
+    // Repeating the request is safe: nothing is left to match.
+    const again = await eraseByEmail(
+      operator,
+      { email: "nora.vink@dp343.example", identityCheck: "DSR-343-1", apply: true },
+      new Date(),
+    );
+    expect(again).toMatchObject({ outcome: "no_match", people: 0, peopleCleared: 0 });
+    expect(await owner.crmPerson.findUniqueOrThrow({ where: { id: person["nora"] } })).toEqual(
+      nora,
+    );
+  });
+
+  it("refuses a person linked to a held request as a whole and changes nothing", async () => {
+    const before = await crmFingerprint({ personIds: [person["hal"]!] });
+    const r = await eraseByEmail(
+      operator,
+      { email: "hal.own@dp343.example", identityCheck: "DSR-343-2", apply: true },
+      new Date(),
+    );
+    expect(r).toEqual({
+      outcome: "held",
+      matched: 0,
+      held: 1,
+      anonymised: 0,
+      people: 1,
+      peopleCleared: 0,
+    });
+    expect(await crmFingerprint({ personIds: [person["hal"]!] })).toBe(before);
+    expect(await lastAudit("leads.erasure_requested")).toMatchObject({
+      resourceType: "crm_person",
+      resourceId: person["hal"],
+      outcome: "DENIED",
+    });
+  });
+
+  it("the retention run clears a person when all its leads are anonymised, never one with a live lead", async () => {
+    const maxNew0 = await owner.lead.findUniqueOrThrow({ where: { id: lead["maxNew"] } });
+    const otto0 = await owner.crmPerson.findUniqueOrThrow({ where: { id: person["otto"] } });
+    const dry = await runRetention(operator, new Date(), { apply: false });
+    expect(dry.crmPeopleDue).toBeGreaterThanOrEqual(1);
+    expect(dry.applied.crmPeopleCleared).toBe(0);
+    expect(
+      await owner.crmPerson.findUniqueOrThrow({ where: { id: person["lena"] } }),
+    ).toMatchObject({ phone: "+31 10 343 0003" });
+    const r = await runRetention(operator, new Date(), { apply: true });
+    expect(r.applied.crmPeopleCleared).toBeGreaterThanOrEqual(1);
+    // Lena: her only lead was due → anonymised, her own details cleared, still at the company.
+    const lenaLead = await owner.lead.findUniqueOrThrow({ where: { id: lead["lena"] } });
+    expect(lenaLead.anonymisedAt).not.toBeNull();
+    expect(
+      await owner.crmPerson.findUniqueOrThrow({ where: { id: person["lena"] } }),
+    ).toMatchObject({ ...OWN, companyId: co });
+    // Max: the old lead is anonymised, the recent one is untouched; Max keeps his own details.
+    expect(
+      (await owner.lead.findUniqueOrThrow({ where: { id: lead["maxOld"] } })).anonymisedAt,
+    ).not.toBeNull();
+    expect(await owner.lead.findUniqueOrThrow({ where: { id: lead["maxNew"] } })).toEqual(maxNew0);
+    expect(await owner.crmPerson.findUniqueOrThrow({ where: { id: person["max"] } })).toMatchObject(
+      { firstName: "Max", email: "max.own@dp343.example" },
+    );
+    // A person entered by hand without leads is not touched by the run (no lead retention).
+    expect(await owner.crmPerson.findUniqueOrThrow({ where: { id: person["otto"] } })).toEqual(
+      otto0,
+    );
+    const audit = await lastAudit("leads.retention_applied");
+    expect(audit?.metadata).toMatchObject({ crmPeopleCleared: r.applied.crmPeopleCleared });
+    expect(JSON.stringify(audit)).not.toMatch(/dp343\.example|Lena|343 0003/);
+    // Running again changes nothing more.
+    const lena = await owner.crmPerson.findUniqueOrThrow({ where: { id: person["lena"] } });
+    const again = await runRetention(operator, new Date(), { apply: true });
+    expect(again.applied.crmPeopleCleared).toBe(0);
+    expect(await owner.crmPerson.findUniqueOrThrow({ where: { id: person["lena"] } })).toEqual(
+      lena,
+    );
+  });
+
+  it("erasure by a person's own address clears it but leaves its other live lead's retention as it was", async () => {
+    const maxNew0 = await owner.lead.findUniqueOrThrow({ where: { id: lead["maxNew"] } });
+    const r = await eraseByEmail(
+      operator,
+      { email: "max.own@dp343.example", identityCheck: "DSR-343-3", apply: true },
+      new Date(),
+    );
+    expect(r).toEqual({
+      outcome: "erased",
+      matched: 0,
+      held: 0,
+      anonymised: 0,
+      people: 1,
+      peopleCleared: 1,
+    });
+    expect(await owner.crmPerson.findUniqueOrThrow({ where: { id: person["max"] } })).toMatchObject(
+      { ...OWN, companyId: co },
+    );
+    expect(await owner.lead.findUniqueOrThrow({ where: { id: lead["maxNew"] } })).toEqual(maxNew0);
+    expect(await owner.crmPersonLead.count({ where: { personId: person["max"] } })).toBe(2);
+  });
+
+  it("erasure by a lead's address also clears its person once every lead of the person is anonymised", async () => {
+    // A lead-made person with own details and one live lead.
+    await webLead("kim", "kim@dp343.example", "Kim Lead", 5);
+    const add = await crm("POST", `/companies/${co}/people`, { leadId: lead["kim"] });
+    person["kim"] = CrmPersonResponseSchema.parse(add.body).person!.id;
+    await giveDetails(person["kim"], { phone: "+31 10 343 0005" });
+    const r = await eraseByEmail(
+      operator,
+      { email: "kim@dp343.example", identityCheck: "DSR-343-4", apply: true },
+      new Date(),
+    );
+    expect(r).toEqual({
+      outcome: "erased",
+      matched: 1,
+      held: 0,
+      anonymised: 1,
+      people: 0,
+      peopleCleared: 1,
+    });
+    expect(await owner.crmPerson.findUniqueOrThrow({ where: { id: person["kim"] } })).toMatchObject(
+      OWN,
+    );
+  });
+
+  it("the CRM screens show the cleared people correctly", async () => {
+    // Nora (entered by hand, no leads, no name left) is no longer shown anywhere.
+    const list = CrmPeopleListResponseSchema.parse((await crm("GET", "/people?q=Nora")).body);
+    expect(list.items).toEqual([]);
+    expect((await crm("GET", `/people/${person["nora"]}`)).status).toBe(404);
+    // Lena: shown through her anonymised request, without any name, e-mail or phone.
+    const lena = CrmPersonProfileResponseSchema.parse(
+      (await crm("GET", `/people/${person["lena"]}`)).body,
+    );
+    expect(lena.email).toBeNull();
+    expect(lena.phone).toBeNull();
+    expect(lena.person.leads.every((l) => l.anonymised)).toBe(true);
+    expect(JSON.stringify(lena)).not.toMatch(/Lena|lena@|343 0003|Planner/);
+    // Max: shown with what his live request says; his own details are gone.
+    const max = CrmPersonProfileResponseSchema.parse(
+      (await crm("GET", `/people/${person["max"]}`)).body,
+    );
+    expect(max.email).toBe("max.new@dp343.example");
+    expect(JSON.stringify(max)).not.toMatch(/max\.own@|343 0004/);
+    // Otto and the company are as they were; the company lists the people still shown.
+    const otto = CrmPersonProfileResponseSchema.parse(
+      (await crm("GET", `/people/${person["otto"]}`)).body,
+    );
+    expect(otto).toMatchObject({ email: "otto.graaf@dp343.example", phone: "+31 10 343 0002" });
+    const company = await crm("GET", `/companies/${co}`);
+    expect(company.status, JSON.stringify(company.body)).toBe(200);
+    const people = CrmCompanyPeopleResponseSchema.parse(
+      (await crm("GET", `/companies/${co}/people`)).body,
+    );
+    const ids = people.people.map((p) => p.id);
+    expect(ids).toContain(person["otto"]);
+    expect(ids).toContain(person["max"]);
+    expect(ids).not.toContain(person["nora"]);
+    expect(JSON.stringify(people)).not.toMatch(/Nora|Vink|Lena|max\.own@/);
+    // The history entries stay (their free text is DP-340's retention decision, not cleared here).
+    const t = CrmTimelineResponseSchema.parse((await crm("GET", `/companies/${co}/timeline`)).body);
+    expect(t.items.length).toBeGreaterThan(0);
   });
 });
