@@ -7,7 +7,7 @@ export const owner = {
   console: {
     title: "Owner console",
     description:
-      "God Mode of the system owner. Switch optional modules per site and review the protected audit trail. Only you see this page; it cannot be handed on.",
+      "System administration by the system owner. Switch optional modules per site and review the protected audit trail. Only you see this page; it cannot be handed on.",
     auditLink: "Protected audit trail",
     loadError: "The owner console could not be loaded",
     loadErrorText: "Try again in a moment.",
@@ -40,7 +40,7 @@ export const owner = {
     },
     platform: {
       name: "Platform administration",
-      description: "Sites and the God Mode module catalogue",
+      description: "Sites and the module catalogue of system administration",
     },
     cms: { name: "Content management", description: "Pages, sections, media and publishing" },
     catalog: { name: "Product catalogue", description: "Products, technical data and documents" },
@@ -137,7 +137,7 @@ export const owner = {
   confirm: {
     title: "Confirm owner designation",
     description:
-      "You were named as the system owner. After confirmation your account holds God Mode, which cannot be transferred to anyone else.",
+      "You were named as the system owner. After confirmation your account holds system administration rights, which cannot be transferred to anyone else.",
     panel: "Confirm with your password and authenticator",
     noLink: "This page needs the confirmation link from the operator. Open the full link again.",
     success: "You are now the system owner. The owner console is in the navigation.",

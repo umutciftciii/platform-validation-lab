@@ -143,7 +143,7 @@ export const MODULES: readonly ModuleDef[] = [
   {
     key: "platform",
     name: "Platform administration",
-    description: "Sites and the God Mode module catalogue",
+    description: "Sites and the module catalogue of system administration",
     isCore: true,
   },
   // Standard product core (K-03: CMS, product, lead and member core is always on).
@@ -532,7 +532,7 @@ export const ROLES: readonly RoleDef[] = [
     key: SYSTEM_OWNER,
     name: "System Owner",
     description:
-      "God Mode of the system owner: every module, every site, all data and administration, module switches and the protected audit stream. Never assigned; held by the one designated owner (DP-108).",
+      "Full authority of the system owner (system administration): every module, every site, all data and administration, module switches and the protected audit stream. Never assigned; held by the one designated owner (DP-108).",
     audience: "STAFF",
     scopeType: "PLATFORM",
     permissions: systemOwnerPermissions,

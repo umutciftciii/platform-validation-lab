@@ -212,7 +212,7 @@ export const crmEmail = {
     notReady:
       "Not ready yet: the module is switched on, but the connection to the providers is not set up.",
     godMode:
-      "The system owner switches the module on or off (God Mode). How the providers are reached is set by the platform administrator in the deployment's environment (.env), never in this screen.",
+      "The system owner switches the module on or off (System Administration). How the providers are reached is set by the platform administrator in the deployment's environment (.env), never in this screen.",
     problems: "Problems",
     problem: {
       invalid: "{variable} has an invalid value.",
@@ -224,6 +224,13 @@ export const crmEmail = {
     missingVars: "Needs {variables}",
     redirect: "Redirect URI to register with Google and Microsoft",
     redirectHint: "Use the admin console on this same address when you connect a mailbox.",
+    /** CRM R4 (item 7C): the configured redirect URI is on a *.localhost host. */
+    redirectConfigured: "Redirect URI configured now",
+    localhostWarning:
+      "Google does not accept *.localhost hosts ({host}) in redirect URIs, so connecting a Gmail mailbox will fail with this address. On a localhost installation the platform administrator sets DP_EMAIL_REDIRECT_BASE_URL to the plain localhost origin in .env.",
+    localhostSuggested: "Address to set and register for this installation",
+    localhostSuggestedHint:
+      "Register this address with the OAuth applications and open the admin console on the same origin when connecting a mailbox. Nothing is changed from this screen.",
     restricted:
       "Sending is limited to an allow-list of addresses in this deployment (DP_EMAIL_SEND_ALLOWLIST).",
   },
@@ -250,6 +257,10 @@ export const crmEmail = {
   compose: {
     title: "New e-mail",
     replyTitle: "Reply",
+    /** CRM R4 (item 7B): the e-mail to answer does not exist or cannot be read. */
+    messageNotFound: "E-mail not found",
+    messageNotFoundText:
+      "The e-mail does not exist, or it is not in one of your mailboxes and not linked to a record you can see.",
     description:
       "Written here and sent from your own mailbox through the provider. It is shown as sent only after the provider accepted it.",
     from: "From",

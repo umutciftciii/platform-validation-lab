@@ -5,6 +5,8 @@
 // pipeline, so the console names the module "CRM 360°" with its new description, and the session's
 // navigation (shown in one render as JSON) has the new CRM entry after Leads. Nothing else changed:
 // not one tag or attribute.
+// CRM R4 recorded owner-en again (item 7A, crm-r4-en-texts.test.ts); the recording it replaced,
+// in fixtures/crmr4-en, is the CRM-1 recording this test compares with.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +34,7 @@ function approved(html: string): string {
 
 describe("CRM-1: EN renders of the Owner Console changed only where approved", () => {
   const before = load("crm1-en", "owner-en");
-  const after = load("catalog-en", "owner-en");
+  const after = load("crmr4-en", "owner-en");
 
   it("keeps every render and changes only the CRM module's name and description", () => {
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());

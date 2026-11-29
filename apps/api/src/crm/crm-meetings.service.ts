@@ -364,6 +364,39 @@ export class CrmMeetingsService {
     };
   }
 
+  /**
+   * CRM R4 (ADR-032 D19): meetings of the agenda (CRM overview) — not cancelled, starting in
+   * [from, to), soonest first, at most `take`, with how many match. The caller audits the agenda.
+   */
+  async agenda(
+    access: StaffAccess,
+    siteIds: readonly string[],
+    range: { from: Date; to: Date; plannedOnly: boolean },
+    take: number,
+  ): Promise<{ meetings: CrmMeeting[]; total: number }> {
+    if (siteIds.length === 0) return { meetings: [], total: 0 };
+    return access.crmData({ siteIds: [...siteIds], includePlatform: false }, async (tx) => {
+      const where = {
+        siteId: { in: [...siteIds] },
+        status: range.plannedOnly
+          ? ("PLANNED" as const)
+          : { in: ["PLANNED", "COMPLETED"] as CrmMeetingStatus[] },
+        startsAt: { gte: range.from, lt: range.to },
+      };
+      const [rows, total] = await Promise.all([
+        tx.crmMeeting.findMany({
+          where,
+          select: MEETING_SELECT,
+          orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+          take,
+        }) as Promise<MeetingRow[]>,
+        tx.crmMeeting.count({ where }),
+      ]);
+      const refs = await this.refs(access, tx, rows);
+      return { meetings: rows.map((r) => this.view(access, r, refs)), total };
+    });
+  }
+
   private async load(access: StaffAccess, siteIds: readonly string[], rawId: string) {
     const id = this.people.id(rawId);
     const found = siteIds.length
