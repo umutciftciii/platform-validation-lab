@@ -13,6 +13,7 @@ import type {
   InviteUserResponse,
   MfaResetResponse,
   RecoveryCodesResponse,
+  StaffAccountResponse,
   StaffLoginResponse,
   StaffSessionListResponse,
   StaffSessionResponse,
@@ -66,6 +67,12 @@ export class StaffAuthController {
   @Get("session")
   session(@Ctx() ctx: RequestContext): Promise<StaffSessionResponse> {
     return this.auth.session(ctx);
+  }
+
+  /** A1 (DP-117): the caller's own account for Settings → Account (read-only). */
+  @Get("account")
+  account(@Ctx() ctx: RequestContext): Promise<StaffAccountResponse> {
+    return this.auth.account(ctx);
   }
 
   @Post("step-up")
