@@ -3,10 +3,13 @@
  * CRM R2 (ADR-032 D17): finishes a calendar connection on the provider's redirect. Reads `state`
  * and `code` (or `error`) from the address once, replaces the address so the code never stays in
  * the history or a Referer, and posts them to the API. Shows the outcome; never retries a code.
+ * DP-365: the page loads without a session (cross-site return, SameSite=Strict cookie); the post
+ * is same-origin and carries it. Signed out: says so, connects nothing (lib/oauth-return.ts).
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { finishCalendarConnect } from "../../lib/crm-calendar-sync-client";
+import { finishOAuthReturn, takeOAuthParams } from "../../lib/oauth-return";
 import { FormMessage } from "../catalog/parts";
 import { useT } from "../i18n/locale-provider";
 import { buttonStyles, Spinner } from "../ui";
@@ -14,6 +17,7 @@ import { buttonStyles, Spinner } from "../ui";
 type State =
   | { kind: "working" }
   | { kind: "missing" }
+  | { kind: "signed_out" }
   | { kind: "done"; outcome: "connected" | "reconnected"; address: string; chosen: boolean }
   | { kind: "failed"; message: string };
 
@@ -25,27 +29,17 @@ export function CalendarCallback() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const s = params.get("state");
-    const code = params.get("code");
-    const error = params.get("error");
-    // The code is single-use and secret: off the address bar before anything else.
-    window.history.replaceState(null, "", window.location.pathname);
+    const body = takeOAuthParams(window.location, window.history);
     async function finish(): Promise<State> {
-      if (!s || (!code && !error)) return { kind: "missing" };
-      const res = await finishCalendarConnect({
-        state: s.slice(0, 200),
-        ...(code ? { code: code.slice(0, 4096) } : {}),
-        ...(error ? { error: error.slice(0, 200) } : {}),
-      });
-      return res.ok
+      const res = await finishOAuthReturn(body, finishCalendarConnect);
+      return res.kind === "done"
         ? {
             kind: "done",
             outcome: res.data.outcome,
             address: res.data.connection.address,
             chosen: res.data.connection.calendarId !== null,
           }
-        : { kind: "failed", message: res.message };
+        : res;
     }
     void finish().then(setState);
   }, []);
@@ -62,6 +56,11 @@ export function CalendarCallback() {
         <p key="missing" className="text-sm text-ink-2">
           {t("crmCalendarSync.callback.missing")}
         </p>
+      ) : null}
+      {state.kind === "signed_out" ? (
+        <FormMessage key="signed_out" kind="error">
+          <span>{t("crmCalendarSync.callback.signedOut")}</span>
+        </FormMessage>
       ) : null}
       {state.kind === "done" ? (
         <FormMessage key="done" kind="success">
@@ -84,6 +83,11 @@ export function CalendarCallback() {
             {t("crmCalendarSync.callback.failed")} {state.message}
           </span>
         </FormMessage>
+      ) : null}
+      {state.kind === "signed_out" ? (
+        <Link key="login" href="/login" className={buttonStyles.primary}>
+          {t("crmCalendarSync.callback.signIn")}
+        </Link>
       ) : null}
       {state.kind !== "working" ? (
         <Link key="back" href="/crm/calendar#external" className={buttonStyles.secondary}>

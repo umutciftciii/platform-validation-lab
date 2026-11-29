@@ -113,6 +113,9 @@ export const crmEmail = {
     missing:
       "This page is opened by the provider after you approve access. Start from the e-mail integration page.",
     back: "Back to the e-mail integration",
+    signedOut:
+      "You are not signed in to the console (or your session has ended), so the mailbox was not connected. Sign in, then start the connection again from the e-mail integration page.",
+    signIn: "Sign in",
   },
   rules: {
     consent_denied: "Access was not approved at the provider.",

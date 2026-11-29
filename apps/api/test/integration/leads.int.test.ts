@@ -8502,6 +8502,113 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     expect((await crm(officer, "GET", `/email/messages/${msgId["g1"]}`)).status).toBe(200);
     expect((await sync.runOnce()).stored).toBe(1);
   });
+
+  it("DP-365 OAuth return: no session never connects; missing, malformed, unknown, expired, used and another user's state are refused", async () => {
+    await switchModule(true);
+    const owner365 = await staff("dp365-mail", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(owner365, "sales_crm_user", BV);
+    const ADDR = "dp365.mail@dream.test";
+    /** The callback post as a browser without (or with an invalid) session cookie sends it. */
+    const anonymous = async (body: unknown, cookie?: string) =>
+      parse(
+        await fetch(`${base}/api/v1/admin/crm/email/callback`, {
+          method: "POST",
+          headers: {
+            "x-dp-proxy-key": TEST_KEYS.admin,
+            "x-dp-client-ip": "10.20.30.40",
+            origin: ADMIN_ORIGIN,
+            "content-type": "application/json",
+            ...(cookie ? { cookie } : {}),
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+    const begin = async (who: Staff) => {
+      fake.nextAccount("GMAIL", ADDR);
+      const start = await crm(who, "POST", "/email/connect", { siteId: BV, provider: "GMAIL" });
+      expect(start.status, JSON.stringify(start.body)).toBe(200);
+      const url = new URL(CrmEmailConnectResponseSchema.parse(start.body).authorizeUrl);
+      const state = url.searchParams.get("state") as string;
+      const code = url.searchParams.get("code") as string;
+      const row = await owner.crmMailboxOAuthState.findUniqueOrThrow({
+        where: { stateHash: createHash("sha256").update(state).digest("hex") },
+      });
+      return { state, code, row };
+    };
+    const unused = async (id: string) =>
+      (await owner.crmMailboxOAuthState.findUniqueOrThrow({ where: { id } })).usedAt;
+    const mailboxesOf = () => owner.crmMailbox.count({ where: { ownerUserId: owner365.userId } });
+
+    // 1. No session (the provider's cross-site return without the Strict cookie, a signed-out
+    //    browser, an ended session): 401 before the state is touched; nothing is connected.
+    const a = await begin(owner365);
+    for (const cookie of [undefined, `__Host-dp_admin_session=${"x".repeat(43)}`]) {
+      const r = await anonymous({ state: a.state, code: a.code }, cookie);
+      expect(r.status, JSON.stringify(r.body)).toBe(401);
+      expect(ErrorBodySchema.parse(r.body).error.code).toBe("AUTH_SESSION_REQUIRED");
+    }
+    expect(await unused(a.row.id)).toBeNull();
+    expect(await mailboxesOf()).toBe(0);
+    expect(await owner.crmMailbox.count({ where: { address: ADDR } })).toBe(0);
+    // 2. Another staff member cannot use it: refused, and it stays the owner's.
+    const other = await crm(mgr2, "POST", "/email/callback", { state: a.state, code: a.code });
+    expect(other.status).toBe(409);
+    expect(rule(other.body)).toBe("oauth_state_invalid");
+    expect(await unused(a.row.id)).toBeNull();
+    // 3. Missing or malformed values: refused by validation, nothing used.
+    for (const body of [{ code: a.code }, { state: "short", code: a.code }, {}]) {
+      const r = await crm(owner365, "POST", "/email/callback", body);
+      expect(r.status, JSON.stringify(body)).toBe(400);
+    }
+    // 4. An unknown state.
+    const unknown = await crm(owner365, "POST", "/email/callback", {
+      state: "u".repeat(43),
+      code: a.code,
+    });
+    expect(unknown.status).toBe(409);
+    expect(rule(unknown.body)).toBe("oauth_state_invalid");
+    expect(await unused(a.row.id)).toBeNull();
+    // 5. With the session (the page's same-origin post) the same state connects: the earlier
+    //    refusals did not use it up.
+    const done = await crm(owner365, "POST", "/email/callback", { state: a.state, code: a.code });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const connected = CrmEmailCallbackResponseSchema.parse(done.body).mailbox;
+    expect(connected).toMatchObject({ address: ADDR, mine: true, status: "CONNECTED" });
+    expect(await unused(a.row.id)).not.toBeNull();
+    // 6. Used: a replay with the session is refused; nothing new.
+    const replay = await crm(owner365, "POST", "/email/callback", { state: a.state, code: a.code });
+    expect(replay.status).toBe(409);
+    expect(rule(replay.body)).toBe("oauth_state_invalid");
+    expect(await mailboxesOf()).toBe(1);
+    // 7. Expired (older than its 10 minutes): refused, never used, the code is never tried.
+    const b = await begin(owner365);
+    await owner.crmMailboxOAuthState.update({
+      where: { id: b.row.id },
+      // (The expiry check keeps expiresAt after createdAt: both move back, like a stale consent.)
+      data: {
+        createdAt: new Date(Date.now() - 11 * 60_000),
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    });
+    const expired = await crm(owner365, "POST", "/email/callback", {
+      state: b.state,
+      code: b.code,
+    });
+    expect(expired.status).toBe(409);
+    expect(rule(expired.body)).toBe("oauth_state_invalid");
+    expect(await unused(b.row.id)).toBeNull();
+    expect(await mailboxesOf()).toBe(1);
+    // The refusals are audited without the state or the code.
+    const denied = await owner.auditEvent.findMany({
+      where: { actorUserId: owner365.userId, outcome: "DENIED" },
+    });
+    expect(denied.length).toBeGreaterThan(0);
+    expect(JSON.stringify(denied)).not.toContain(a.state);
+    expect(JSON.stringify(denied)).not.toContain(a.code);
+    // Leaves nothing running for the next blocks.
+    const off = await crm(owner365, "POST", `/email/mailboxes/${connected.id}/disconnect`);
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+  });
 });
 
 describe("CRM R3 e-mail sending: consent, compose, send, reply, failures, sync de-duplication, module switch (ADR-032 D18, DP-353)", () => {
@@ -10062,6 +10169,111 @@ describe("CRM R2 calendar integration: OAuth, queue, sync, conflicts, module swi
     });
     // Over the whole block: not one invitation.
     expect(fake.invitations).toEqual([]);
+  });
+
+  it("DP-365 OAuth return: no session never connects; missing, malformed, unknown, expired, used and another user's state are refused", async () => {
+    await switchModule(true);
+    const owner365 = await staff("dp365-cal", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(owner365, "sales_crm_user", BV);
+    const ADDR = "dp365.calendar@dream.test";
+    /** The callback post as a browser without (or with an invalid) session cookie sends it. */
+    const anonymous = async (body: unknown, cookie?: string) =>
+      parse(
+        await fetch(`${base}/api/v1/admin/crm/calendar-sync/callback`, {
+          method: "POST",
+          headers: {
+            "x-dp-proxy-key": TEST_KEYS.admin,
+            "x-dp-client-ip": "10.20.30.40",
+            origin: ADMIN_ORIGIN,
+            "content-type": "application/json",
+            ...(cookie ? { cookie } : {}),
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+    const begin = async (who: Staff) => {
+      fake.nextAccount("GOOGLE", ADDR);
+      const start = await crm(who, "POST", "/calendar-sync/connect", {
+        siteId: BV,
+        provider: "GOOGLE",
+      });
+      expect(start.status, JSON.stringify(start.body)).toBe(200);
+      const url = new URL(CrmCalendarConnectResponseSchema.parse(start.body).authorizeUrl);
+      const state = url.searchParams.get("state") as string;
+      const code = url.searchParams.get("code") as string;
+      const row = await owner.crmCalendarOAuthState.findUniqueOrThrow({
+        where: { stateHash: createHash("sha256").update(state).digest("hex") },
+      });
+      return { state, code, row };
+    };
+    const unused = async (id: string) =>
+      (await owner.crmCalendarOAuthState.findUniqueOrThrow({ where: { id } })).usedAt;
+    const connectionsOf = () =>
+      owner.crmCalendarConnection.count({ where: { ownerUserId: owner365.userId } });
+    const callback = (who: Staff, body: unknown) =>
+      crm(who, "POST", "/calendar-sync/callback", body);
+
+    // 1. No session: 401 before the state is touched; nothing is connected.
+    const a = await begin(owner365);
+    for (const cookie of [undefined, `__Host-dp_admin_session=${"x".repeat(43)}`]) {
+      const r = await anonymous({ state: a.state, code: a.code }, cookie);
+      expect(r.status, JSON.stringify(r.body)).toBe(401);
+      expect(ErrorBodySchema.parse(r.body).error.code).toBe("AUTH_SESSION_REQUIRED");
+    }
+    expect(await unused(a.row.id)).toBeNull();
+    expect(await connectionsOf()).toBe(0);
+    // 2. Another staff member cannot use it.
+    const other = await callback(mgr2, { state: a.state, code: a.code });
+    expect(other.status).toBe(409);
+    expect(rule(other.body)).toBe("oauth_state_invalid");
+    expect(await unused(a.row.id)).toBeNull();
+    // 3. Missing or malformed values.
+    for (const body of [{ code: a.code }, { state: "short", code: a.code }, {}]) {
+      expect((await callback(owner365, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    // 4. An unknown state.
+    const unknown = await callback(owner365, { state: "u".repeat(43), code: a.code });
+    expect(unknown.status).toBe(409);
+    expect(rule(unknown.body)).toBe("oauth_state_invalid");
+    expect(await unused(a.row.id)).toBeNull();
+    // 5. With the session the same state connects: the refusals did not use it up.
+    const done = await callback(owner365, { state: a.state, code: a.code });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const connected = CrmCalendarCallbackResponseSchema.parse(done.body).connection;
+    expect(connected).toMatchObject({ address: ADDR, status: "CONNECTED" });
+    expect(await unused(a.row.id)).not.toBeNull();
+    // 6. Used: a replay is refused; nothing new.
+    const replay = await callback(owner365, { state: a.state, code: a.code });
+    expect(replay.status).toBe(409);
+    expect(rule(replay.body)).toBe("oauth_state_invalid");
+    expect(await connectionsOf()).toBe(1);
+    // 7. Expired: refused, never used.
+    const b = await begin(owner365);
+    await owner.crmCalendarOAuthState.update({
+      where: { id: b.row.id },
+      // (The expiry check keeps expiresAt after createdAt: both move back, like a stale consent.)
+      data: {
+        createdAt: new Date(Date.now() - 11 * 60_000),
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    });
+    const expired = await callback(owner365, { state: b.state, code: b.code });
+    expect(expired.status).toBe(409);
+    expect(rule(expired.body)).toBe("oauth_state_invalid");
+    expect(await unused(b.row.id)).toBeNull();
+    expect(await connectionsOf()).toBe(1);
+    const denied = await owner.auditEvent.findMany({
+      where: { actorUserId: owner365.userId, outcome: "DENIED" },
+    });
+    expect(denied.length).toBeGreaterThan(0);
+    expect(JSON.stringify(denied)).not.toContain(a.state);
+    expect(JSON.stringify(denied)).not.toContain(a.code);
+    const off = await crm(
+      owner365,
+      "POST",
+      `/calendar-sync/connections/${connected.id}/disconnect`,
+    );
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
   });
 });
 
