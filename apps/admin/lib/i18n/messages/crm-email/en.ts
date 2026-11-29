@@ -64,6 +64,11 @@ export const crmEmail = {
     canSend: "Sends",
     readOnly: "Reads only",
     reapprove: "Approve again for sending",
+    reapproveRead: "Approve again for reading",
+    reapproveConsent: "Approve the mailbox again",
+    lastFailure: "Last failed attempt",
+    retryNote:
+      "A temporary provider error. It will be tried again later; no new approval is needed.",
     reapproveHint:
       "This mailbox was approved for reading only. Approve it again to send from the CRM; its e-mails stay.",
   },
@@ -76,7 +81,9 @@ export const crmEmail = {
   errorCodes: {
     token_revoked: "The provider no longer accepts the approval. Connect the mailbox again.",
     invalid_grant: "The approval expired or was withdrawn. Connect the mailbox again.",
-    permission_denied: "Read access to the mailbox was not granted.",
+    permission_denied:
+      "The provider says the approval does not allow reading the mailbox. Approve it again with reading.",
+    provider_refused: "The provider refused the request; it will be tried again later.",
     rate_limited: "The provider asked to slow down; retrying later.",
     provider_unavailable: "The provider did not answer; retrying later.",
     network_error: "The provider could not be reached; retrying later.",

@@ -692,7 +692,14 @@ export class CrmEmailSendService {
         siteId,
         permission: MAILBOX_CONNECT,
         failure: { reason: code },
-        metadata: { provider: box.provider, reauth, uncertain: UNCERTAIN_CODES.has(code) },
+        metadata: {
+          provider: box.provider,
+          reauth,
+          uncertain: UNCERTAIN_CODES.has(code),
+          // DP-366: the provider's own reason code and status (never its message).
+          httpStatus: error instanceof MailProviderError ? error.status : null,
+          providerReason: error instanceof MailProviderError ? error.reason : null,
+        },
       });
       return "failed";
     }

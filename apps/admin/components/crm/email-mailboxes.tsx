@@ -31,6 +31,7 @@ const KNOWN_CODES = [
   "invalid_grant",
   "permission_denied",
   "rate_limited",
+  "provider_refused",
   "provider_unavailable",
   "network_error",
   "timeout",
@@ -41,6 +42,18 @@ const KNOWN_CODES = [
   "token_unreadable",
   "sync_failed",
 ] as const;
+
+/**
+ * DP-366: the label of the approve-again button. A mailbox that needs a new consent says why:
+ * the read permission (the provider refused reading) or the consent itself (withdrawn, expired,
+ * unreadable); a working mailbox approved for reading only is approved again for sending.
+ */
+export function reapproveLabel(m: Pick<CrmMailbox, "status" | "lastErrorCode">, t: Translate) {
+  if (m.status !== "REAUTH_REQUIRED") return t("crmEmail.mailboxes.reapprove");
+  return m.lastErrorCode === "permission_denied"
+    ? t("crmEmail.mailboxes.reapproveRead")
+    : t("crmEmail.mailboxes.reapproveConsent");
+}
 
 export function errorCodeText(code: string, t: Translate): string {
   return (KNOWN_CODES as readonly string[]).includes(code)
@@ -291,21 +304,32 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                 <dt className="text-ink-3">{t("crmEmail.mailboxes.stored")}:</dt>
                 <dd className="tabular-nums text-ink">{m.messagesStored}</dd>
               </div>
-              {m.status !== "DISCONNECTED" ? (
+              {m.status === "CONNECTED" || m.status === "ERROR" ? (
                 <div key="next" className="flex gap-2">
                   <dt className="text-ink-3">{t("crmEmail.mailboxes.nextSync")}:</dt>
                   <dd className="text-ink">{when(m.nextSyncAt)}</dd>
                 </div>
               ) : null}
+              {m.lastErrorAt ? (
+                <div key="failed-at" className="flex gap-2">
+                  <dt className="text-ink-3">{t("crmEmail.mailboxes.lastFailure")}:</dt>
+                  <dd className="text-ink">{when(m.lastErrorAt)}</dd>
+                </div>
+              ) : null}
               {m.lastErrorCode ? (
                 <div key="error" className="flex gap-2 sm:col-span-2">
-                  <dt className="text-ink-3">{t("crmEmail.mailboxes.error")}:</dt>
-                  <dd className="text-danger">
-                    {errorCodeText(m.lastErrorCode, t)} ({when(m.lastErrorAt)})
+                  <dt className="shrink-0 text-ink-3">{t("crmEmail.mailboxes.error")}:</dt>
+                  <dd className={m.status === "ERROR" ? "text-amber-ink" : "text-danger"}>
+                    {errorCodeText(m.lastErrorCode, t)}
                   </dd>
                 </div>
               ) : null}
             </dl>
+            {m.status === "ERROR" ? (
+              <p key="retry" className="mt-2 text-xs text-ink-3" role="status">
+                {t("crmEmail.mailboxes.retryNote")}
+              </p>
+            ) : null}
             {m.mine &&
             m.status !== "DISCONNECTED" &&
             (!m.sendScope || m.status === "REAUTH_REQUIRED") ? (
@@ -317,9 +341,9 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                   className={buttonStyles.secondary}
                 >
                   {approving === m.id ? <Spinner size={14} /> : null}
-                  <span>{t("crmEmail.mailboxes.reapprove")}</span>
+                  <span>{reapproveLabel(m, t)}</span>
                 </button>
-                {!m.sendScope ? (
+                {!m.sendScope && m.status !== "REAUTH_REQUIRED" ? (
                   <span key="why" className="text-xs text-ink-3">
                     {t("crmEmail.mailboxes.reapproveHint")}
                   </span>
