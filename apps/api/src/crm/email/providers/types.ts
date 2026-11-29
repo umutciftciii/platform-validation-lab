@@ -101,6 +101,11 @@ export interface ProviderMessage {
   sentAt: Date;
   /** The provider's own signal (Gmail SENT label, Graph Sent Items); else by the from address. */
   sent: boolean | null;
+  /**
+   * EMAIL-SETUP E1: the provider classified it as bulk mail (Gmail promotions / social): kept
+   * only when it concerns a CRM record. Absent: not bulk.
+   */
+  bulk?: boolean;
   bodyText: string | null;
   bodyHtml: string | null;
   attachments: { name: string; contentType: string; size: number }[];

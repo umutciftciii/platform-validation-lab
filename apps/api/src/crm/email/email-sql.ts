@@ -161,6 +161,8 @@ export interface StoreResult {
   skipped?: number;
   linked?: number;
   suggested?: number;
+  /** EMAIL-SETUP E1: received e-mails kept without a link (no record matched). */
+  unlinked?: number;
 }
 
 export async function sqlSyncStore(
@@ -356,4 +358,106 @@ export async function sqlOutboundReconcile(tx: Db, mailboxId: string): Promise<n
   const rows = await tx.$queryRaw<{ n: number | null }[]>`
     SELECT email_outbound_reconcile(${mailboxId}::uuid) AS "n"`;
   return Number(rows[0]?.n ?? 0);
+}
+
+// --- EMAIL-SETUP E1 (DP-368, ADR-032 D20): the platform OAuth clients (migration email_setup_e1)
+
+export interface StoredCredential {
+  provider: CrmMailboxProvider;
+  clientId: string;
+  ciphertext: string;
+  tenant: string | null;
+  version: number;
+}
+
+export async function sqlProviderCredentials(tx: Db): Promise<StoredCredential[]> {
+  const rows = await tx.$queryRaw<
+    {
+      provider: CrmMailboxProvider;
+      client_id: string;
+      secret_ciphertext: string;
+      tenant: string | null;
+      version: number;
+    }[]
+  >`SELECT provider::text AS provider, client_id, secret_ciphertext, tenant, version
+    FROM email_provider_credentials()`;
+  return rows.map((r) => ({
+    provider: r.provider,
+    clientId: r.client_id,
+    ciphertext: r.secret_ciphertext,
+    tenant: r.tenant,
+    version: Number(r.version),
+  }));
+}
+
+export interface StoredSetting {
+  provider: CrmMailboxProvider;
+  clientId: string | null;
+  secretHint: string | null;
+  tenant: string | null;
+  version: number;
+  updatedById: string;
+  updatedAt: Date;
+}
+
+/** The owner's page (session context; nothing for anyone else). */
+export async function sqlProviderSettings(tx: Db): Promise<StoredSetting[]> {
+  const rows = await tx.$queryRaw<
+    {
+      provider: CrmMailboxProvider;
+      client_id: string | null;
+      secret_hint: string | null;
+      tenant: string | null;
+      version: number;
+      updated_by: string;
+      updated_at: Date;
+    }[]
+  >`SELECT provider::text AS provider, client_id, secret_hint, tenant, version, updated_by, updated_at
+    FROM email_provider_settings()`;
+  return rows.map((r) => ({
+    provider: r.provider,
+    clientId: r.client_id,
+    secretHint: r.secret_hint,
+    tenant: r.tenant,
+    version: Number(r.version),
+    updatedById: r.updated_by,
+    updatedAt: r.updated_at,
+  }));
+}
+
+export type SaveOutcome = "saved" | "refused" | "stale" | "secret_required";
+
+export async function sqlProviderSave(
+  tx: Db,
+  input: {
+    provider: CrmMailboxProvider;
+    clientId: string;
+    ciphertext: string | null;
+    hint: string | null;
+    tenant: string | null;
+    version: number | null;
+  },
+): Promise<{ outcome: SaveOutcome; version: number | null }> {
+  const rows = await tx.$queryRaw<{ r: { outcome?: string; version?: number | null } | null }[]>`
+    SELECT email_provider_save(${input.provider}::"CrmMailboxProvider", ${input.clientId},
+      ${input.ciphertext}, ${input.hint}, ${input.tenant}, ${input.version}::int) AS "r"`;
+  const r = rows[0]?.r ?? null;
+  const outcome = (["saved", "refused", "stale", "secret_required"] as const).find(
+    (o) => o === r?.outcome,
+  );
+  return { outcome: outcome ?? "refused", version: r?.version ?? null };
+}
+
+export type RemoveOutcome = "removed" | "refused" | "stale" | "none";
+
+export async function sqlProviderRemove(
+  tx: Db,
+  provider: CrmMailboxProvider,
+  version: number,
+): Promise<{ outcome: RemoveOutcome; version: number | null }> {
+  const rows = await tx.$queryRaw<{ r: { outcome?: string; version?: number | null } | null }[]>`
+    SELECT email_provider_remove(${provider}::"CrmMailboxProvider", ${version}::int) AS "r"`;
+  const r = rows[0]?.r ?? null;
+  const outcome = (["removed", "refused", "stale", "none"] as const).find((o) => o === r?.outcome);
+  return { outcome: outcome ?? "refused", version: r?.version ?? null };
 }

@@ -64,6 +64,12 @@ function newKey(): string {
       );
 }
 
+/** EMAIL-SETUP E1: the text sent — the author's words, then the quote when chosen. */
+export function composeBody(text: string, quote: string): string {
+  if (!quote) return text;
+  return `${text.replace(/\s+$/, "")}${quote}`;
+}
+
 export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
   const t = useT();
   const id = useId();
@@ -73,7 +79,10 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
   const [to, setTo] = useState(data.to.join(", "));
   const [cc, setCc] = useState(data.cc.join(", "));
   const [subject, setSubject] = useState(data.subject);
-  const [body, setBody] = useState(data.quote);
+  // EMAIL-SETUP E1: the answered e-mail is quoted only when the author wants it (on by default);
+  // the text field holds the author's own words, the quote is shown below it.
+  const [body, setBody] = useState("");
+  const [withQuote, setWithQuote] = useState(data.quote !== "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{
@@ -91,7 +100,7 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
       setError(t("crmEmail.compose.invalidAddress", { value: bad.join(", ") }));
       return;
     }
-    if (toList.ok.length === 0 || !body.trim() || !mailboxId) {
+    if (toList.ok.length === 0 || (!body.trim() && !(withQuote && data.quote)) || !mailboxId) {
       setError(t("crmEmail.compose.required"));
       return;
     }
@@ -103,7 +112,7 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
       to: toList.ok,
       cc: ccList.ok.filter((a) => !toList.ok.includes(a)),
       subject: subject.replace(/[\r\n]+/g, " ").trim(),
-      bodyText: body,
+      bodyText: composeBody(body, withQuote ? data.quote : ""),
       ...(data.replyTo ? { replyToMessageId: data.replyTo.id } : {}),
       ...(data.person ? { personId: data.person.id } : {}),
       ...(data.company ? { companyId: data.company.id } : {}),
@@ -235,6 +244,29 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
           disabled={locked}
         />
       </Field>
+      {data.quote ? (
+        <div key="quote" className="space-y-2">
+          <label className="flex items-center gap-2 text-sm text-ink">
+            <input
+              type="checkbox"
+              checked={withQuote}
+              onChange={(e) => setWithQuote(e.target.checked)}
+              disabled={locked}
+              className="accent-[var(--color-petrol)]"
+            />
+            <span>{t("crmEmail.compose.includeQuote")}</span>
+          </label>
+          {withQuote ? (
+            <pre
+              key="preview"
+              aria-label={t("crmEmail.compose.quotePreview")}
+              className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs text-ink-2"
+            >
+              {data.quote.replace(/^\n+/, "")}
+            </pre>
+          ) : null}
+        </div>
+      ) : null}
       {data.sendRestricted ? (
         <p key="restricted" className="text-xs text-ink-3">
           {t("crmEmail.compose.restricted")}

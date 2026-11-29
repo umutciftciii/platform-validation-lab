@@ -58,6 +58,9 @@ const LEGAL_TEXTS_NAV = /<li><a [^>]*href="\/legal-texts">[\s\S]*?<\/a><\/li>/g;
 const CRM_NAV = /<li><a [^>]*href="\/crm">[\s\S]*?<\/a><\/li>/g;
 /** A1 (DP-117): Settings is ready now (no "Soon" mark); the entry is compared without it. */
 const SETTINGS_NAV = /<li><a [^>]*href="\/settings">[\s\S]*?<\/a><\/li>/g;
+/** EMAIL-SETUP E1 (ADR-032 D20): System administration → E-mail integrations (owner only). */
+const EMAIL_INTEGRATIONS_NAV =
+  /<li><a [^>]*href="\/owner\/email-integrations">[\s\S]*?<\/a><\/li>/g;
 
 /**
  * Removes the ML-11 language switch (and its phone-only row), the DP-273 theme-switch tabindex,
@@ -70,6 +73,7 @@ export function normalize(html: string): string {
       .replace(LEGAL_TEXTS_NAV, "")
       .replace(CRM_NAV, "")
       .replace(SETTINGS_NAV, "")
+      .replace(EMAIL_INTEGRATIONS_NAV, "")
       .replace(
         /<div class="mt-3 flex items-center justify-between text-xs text-ink-3 sm:hidden"><span>Language<\/span><div role="radiogroup" aria-label="Language"[\s\S]*?<\/div><\/div>/g,
         "",

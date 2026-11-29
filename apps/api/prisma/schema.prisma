@@ -3098,6 +3098,28 @@ model CrmEmailOutbound {
   @@index([companyId, siteId])
 }
 
+/// EMAIL-SETUP E1 (DP-368, ADR-032 D20): the platform's OAuth application of one e-mail provider,
+/// managed by the system owner (System administration → E-mail integrations). A row here wins over
+/// the environment's DP_EMAIL_GOOGLE_* / DP_EMAIL_MICROSOFT_* client; no row = the environment.
+/// `secretCiphertext` is the client secret (secret-box, DP_EMAIL_ENC_KEYS, additional data bound to
+/// the provider); `secretHint` its last four characters. dp_app has no table privilege: owner-only
+/// SECURITY DEFINER functions write it, `email_provider_credentials` hands the API the ciphertext.
+/// Removing a setting empties it (client id, secret, hint and tenant null; CHECK): the row keeps
+/// who removed it and when, and the environment's client applies again.
+model EmailProviderSetting {
+  provider         CrmMailboxProvider @id
+  clientId         String?            @db.VarChar(300)
+  secretCiphertext String?
+  secretHint       String?            @db.VarChar(8)
+  tenant           String?            @db.VarChar(100)
+  version          Int                @default(1)
+  updatedById      String             @db.Uuid
+  createdAt        DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime           @default(now()) @db.Timestamptz(3)
+
+  @@index([updatedById])
+}
+
 /// CRM-6: an e-mail linked to (confirmed) or suggested for a person or a company of its site.
 model CrmEmailLink {
   id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid

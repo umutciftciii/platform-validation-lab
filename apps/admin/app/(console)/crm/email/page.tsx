@@ -36,6 +36,9 @@ type View = (typeof VIEWS)[number];
  *
  * CRM R3 (ADR-032 D18): the deployment's set-up (told apart from the module switch), the owner's
  * Inbox and Sent folders, the review list, the sends with their state and retry, and "New e-mail".
+ * EMAIL-SETUP E1 (ADR-032 D20): "My accounts" (connect with Gmail / Microsoft 365, the connected
+ * accounts, authorise again, disconnect); the set-up panel words the state for staff and shows the
+ * technical detail only to the system owner; the Inbox lists received mail linked or not.
  */
 export default async function EmailIntegrationPage({ searchParams }: PageProps<"/crm/email">) {
   const session = await requireStaffSession();
@@ -102,7 +105,9 @@ export default async function EmailIntegrationPage({ searchParams }: PageProps<"
     : [null, null, null];
   const transportText =
     overview.transport === "off"
-      ? t("crmEmail.transport.off")
+      ? overview.setup.canManageSetup
+        ? t("crmEmail.transport.off")
+        : t("crmEmail.transport.offStaff")
       : overview.setup.problems.length
         ? t("crmEmail.transport.misconfigured")
         : overview.transport === "fake"
@@ -157,20 +162,29 @@ export default async function EmailIntegrationPage({ searchParams }: PageProps<"
           <SetupPanel overview={overview} t={t} />
         </Panel>
       ) : null}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        {canConnect ? (
-          <Panel key="connect" id="connect" title={t("crmEmail.connect.title")}>
-            <ConnectMailbox overview={overview} />
+      <section id="accounts" aria-labelledby="accounts-title" className="space-y-3">
+        <h2 id="accounts-title" className="text-base font-semibold text-ink">
+          {t("crmEmail.accounts.title")}
+        </h2>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+          {canConnect ? (
+            <Panel key="connect" id="connect" title={t("crmEmail.connect.title")}>
+              <ConnectMailbox overview={overview} />
+            </Panel>
+          ) : null}
+          <Panel
+            id="mailboxes"
+            title={
+              overview.mailboxes.some((m) => !m.mine)
+                ? t("crmEmail.mailboxes.title")
+                : t("crmEmail.mailboxes.titleMine")
+            }
+            className={canConnect ? undefined : "lg:col-span-2"}
+          >
+            <MailboxList mailboxes={overview.mailboxes} />
           </Panel>
-        ) : null}
-        <Panel
-          id="mailboxes"
-          title={t("crmEmail.mailboxes.title")}
-          className={canConnect ? undefined : "lg:col-span-2"}
-        >
-          <MailboxList mailboxes={overview.mailboxes} />
-        </Panel>
-      </div>
+        </div>
+      </section>
       {canConnect ? (
         <div key="views" id="views" className="space-y-4">
           <ViewTabs

@@ -257,6 +257,11 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     // A1 (DP-117, ADR-033) adds Settings → Account (one module, account.*); no existing text changes.
     const a1 = (k: string) => k.startsWith("account.");
     expect(Object.keys(before).filter(a1)).toEqual([]);
+    // EMAIL-SETUP E1 (DP-368, ADR-032 D20) adds System administration → E-mail integrations (one
+    // area, owner.emailIntegrations.*) and its navigation entry.
+    const e1 = (k: string) =>
+      k.startsWith("owner.emailIntegrations.") || k.startsWith("nav.items.emailIntegrations.");
+    expect(Object.keys(before).filter(e1)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -271,7 +276,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !crmR1(k) &&
           !crmR2(k) &&
           !crmR4(k) &&
-          !a1(k),
+          !a1(k) &&
+          !e1(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

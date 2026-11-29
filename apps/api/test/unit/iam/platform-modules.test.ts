@@ -3,7 +3,7 @@
  * database side (row-level security, triggers, the FOR SHARE hold, the switch-off race) is tested
  * in test/integration/owner.int.test.ts (DP-287 block).
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -64,8 +64,18 @@ describe("DP-287: the AI Center in the catalogue", () => {
   });
 
   it("lists the same owner-only permissions in the database guard as in the catalogue", () => {
-    const sql = readFileSync(MIGRATION, "utf8");
-    const m = /SELECT ARRAY\[([^\]]*)\]::text\[\]/.exec(sql);
+    // EMAIL-SETUP E1: the last migration that (re)defines the list (email_setup_e1 adds one key).
+    const dir = path.dirname(path.dirname(MIGRATION));
+    const sql = readdirSync(dir)
+      .filter((d) => /^\d{14}_/.test(d))
+      .sort()
+      .map((d) => path.join(dir, d, "migration.sql"))
+      .filter((f) => existsSync(f))
+      .map((f) => readFileSync(f, "utf8"))
+      .filter((t) => /FUNCTION iam_owner_only_permission_keys\(\)/.test(t))
+      .at(-1) as string;
+    const fn = sql.slice(sql.indexOf("FUNCTION iam_owner_only_permission_keys()"));
+    const m = /SELECT ARRAY\[([^\]]*)\]::text\[\]/.exec(fn);
     const fromSql = (m?.[1] ?? "").split(",").map((s) => s.trim().replace(/^'|'$/g, ""));
     const fromCatalog = PERMISSIONS.filter((p) => p.ownerOnly).map((p) => p.key);
     expect(fromSql.sort()).toEqual(fromCatalog.sort());

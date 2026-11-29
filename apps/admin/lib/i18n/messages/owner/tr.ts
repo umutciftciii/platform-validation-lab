@@ -157,4 +157,128 @@ export const owner: Messages["owner"] = {
     unreachable: "Yönetim API'sine ulaşılamıyor.",
     failed: "İstek başarısız oldu. Biraz sonra tekrar deneyin.",
   },
+  // EMAIL-SETUP E1 (DP-368, ADR-032 D20): Sistem Yönetimi → E-posta Entegrasyonları.
+  emailIntegrations: {
+    title: "E-posta entegrasyonları",
+    description:
+      "Personelin kendi posta kutusunu bağlarken kullandığı platform düzeyindeki Google ve Microsoft OAuth uygulamaları. Personel bu ayarları hiçbir zaman görmez; yalnız “Gmail ile bağlan” veya “Microsoft 365 ile bağlan” düğmesine basar.",
+    loadError: "E-posta entegrasyonları yüklenemedi.",
+    deployment: "Bu kurulum",
+    transport: "Senkronizasyon",
+    transportState: {
+      off: "Kurulmadı (kapalı)",
+      fake: "Test modu (yerleşik test sağlayıcısı)",
+      live: "Gerçek sağlayıcılar",
+    },
+    keyring: "Şifreleme anahtarı",
+    keyringReady: "Hazır",
+    keyringNotReady: "Eksik",
+    module: "E-posta modülü",
+    moduleOn: "Açık",
+    moduleOff: "Kapalı",
+    moduleLink: "Modül anahtarları",
+    environmentNote:
+      "Senkronizasyon, şifreleme anahtarı, yönlendirme adresi ve gönderim izin listesi kurulumun ortam ayarlarında kalır. Burada kaydedilen istemci ortam ayarlarındakinin önüne geçer; kaldırıldığında ortam ayarlarındaki kullanılır.",
+    redirect: "Yönlendirme URI'si",
+    redirectText:
+      "Bu adresi iki OAuth uygulamasında da (Google Cloud Console ve Microsoft Entra) yetkili yönlendirme URI'si olarak kaydedin.",
+    copy: "Kopyala",
+    copied: "Kopyalandı.",
+    copyFailed: "Kopyalanamadı; adresi seçip elle kopyalayın.",
+    provider: {
+      GMAIL: "Google (Gmail / Google Workspace)",
+      MICROSOFT: "Microsoft (Microsoft 365 / Outlook)",
+    },
+    providerText: {
+      GMAIL:
+        "Google Cloud Console'da Gmail API'si etkin, “Web uygulaması” türünde bir OAuth istemcisi.",
+      MICROSOFT:
+        "Microsoft Entra'da gizli anahtarı ve Mail.Read ile Mail.Send temsilci izinleri olan bir uygulama kaydı.",
+    },
+    source: {
+      database: "Burada kaydedildi",
+      environment: "Ortam ayarlarından",
+      none: "Kurulmadı",
+    },
+    usable: "Bağlantıya hazır",
+    notUsable: "Kullanılamıyor",
+    environmentToo: "Ortam ayarlarında da bir istemci var; burada kaydedilen kullanılır.",
+    problem: {
+      secret_unreadable:
+        "Kayıtlı gizli anahtar mevcut şifreleme anahtarıyla çözülemiyor. Gizli anahtarı yeniden kaydedin.",
+      keyring_missing:
+        "Bir istemci kayıtlı, ancak bu kurulumda kullanılabilir şifreleme anahtarı olmadığından okunamıyor.",
+      environment_invalid: "Bu sağlayıcı için ortam ayarlarındaki istemci eksik veya hatalı.",
+    },
+    secretStored: "Kayıtlı gizli anahtar",
+    updated: "Son değişiklik",
+    clientId: "İstemci kimliği (Client ID)",
+    clientSecret: "Gizli anahtar (Client secret)",
+    secretKeep:
+      "Kayıtlı gizli anahtarı korumak için boş bırakın. Kaydedildikten sonra bir daha gösterilmez.",
+    secretNew: "İlk kayıtta gereklidir. Kaydedildikten sonra bir daha gösterilmez.",
+    tenant: "Kiracı (tenant)",
+    tenantHint:
+      "Kiracı kimliği veya alan adı; boş: “organizations” (herhangi bir kiracının iş ve okul hesapları).",
+    reason: "Değişiklik nedeni",
+    reasonHint: "Korumalı denetim kaydına yazılır (en az 3 karakter).",
+    keyringMissing:
+      "Gizli anahtar kaydedilemez: kurulumda kullanılabilir şifreleme anahtarı (DP_EMAIL_ENC_KEYS) yok.",
+    required: "İstemci kimliğini, gizli anahtarı (ilk kayıt) ve bir nedeni girin.",
+    reasonRequired: "Kaldırmadan önce bir neden girin.",
+    save: "Kaydet",
+    saved: "Kaydedildi. Bağlantılarda bundan sonra yeni istemci kullanılır.",
+    remove: "Kayıtlı istemciyi kaldır",
+    removed: "Kaldırıldı. Varsa ortam ayarlarındaki istemci yeniden kullanılır.",
+    removeConfirmEnv:
+      "Burada kaydedilen istemci kaldırılsın mı? Kurulumun ortam ayarlarındaki istemci yeniden kullanılır.",
+    removeConfirmNone:
+      "Burada kaydedilen istemci kaldırılsın mı? Başka istemci tanımlı değil: personel bu sağlayıcıyla bağlanamaz ve bağlı posta kutularının senkronizasyonu yeni bir istemci kurulana kadar durur.",
+    diagnose: "Teşhis çalıştır",
+    diagnosisOk: "Tüm kontroller geçti.",
+    diagnosisNotOk: "Bazı kontroller dikkat gerektiriyor.",
+    outcome: { pass: "Tamam", warn: "Not", fail: "Sorun", skipped: "Atlandı" },
+    check: {
+      transport: "Senkronizasyon",
+      keyring: "Şifreleme anahtarı",
+      client: "OAuth istemcisi",
+      redirect: "Yönlendirme URI'si",
+      provider: "Sağlayıcı kontrolü",
+    },
+    code: {
+      live: "Gerçek sağlayıcılar kullanılıyor.",
+      fake: "Test modu: gerçek sağlayıcıya bağlanılmaz.",
+      off: "Bu kurulumda senkronizasyon kurulmadı.",
+      ready: "Kullanılabilir.",
+      missing: "Eksik.",
+      setup_problem: "Kurulumun yapılandırmasında bir sorun var (yukarıya bakın).",
+      database: "Burada kaydedilen istemci kullanılıyor.",
+      environment: "Ortam ayarlarındaki istemci kullanılıyor.",
+      not_configured: "İstemci kurulmadı.",
+      not_live: "Yalnız gerçek sağlayıcılarla kontrol edilir.",
+      secret_unreadable: "Kayıtlı gizli anahtar çözülemiyor.",
+      keyring_missing: "Kayıtlı istemciyi okuyacak şifreleme anahtarı yok.",
+      google_localhost:
+        "Google *.localhost yönlendirme URI'lerini kabul etmez; yalın localhost adresini kullanın.",
+      https: "Yönlendirme URI'si HTTPS kullanıyor.",
+      not_https: "Yönlendirme URI'si HTTPS kullanmıyor (yalnız localhost'ta kabul edilebilir).",
+      no_client: "Kontrol edilecek istemci yok.",
+      client_accepted: "Sağlayıcı istemci kimliğini ve gizli anahtarı kabul ediyor.",
+      invalid_client: "Sağlayıcı istemci kimliğini veya gizli anahtarı reddediyor.",
+      redirect_uri_mismatch: "Sağlayıcı bu istemci için bu yönlendirme URI'sini tanımıyor.",
+      rate_limited: "Sağlayıcı yavaşlamayı istedi; birkaç dakika sonra yeniden deneyin.",
+      unreachable: "Sağlayıcıya ulaşılamadı.",
+      unexpected_answer: "Sağlayıcı beklenmeyen bir yanıt verdi.",
+      other: "Sonuç: {code}",
+    },
+    rules: {
+      stale_version: "Bu ayar bu arada başka bir yerden değiştirildi. Sayfayı yenileyin.",
+      secret_required: "Gizli anahtarı girin (henüz kayıtlı değil).",
+      keyring_missing:
+        "Gizli anahtar kaydedilemez: kurulumda kullanılabilir şifreleme anahtarı yok.",
+      nothing_stored: "Bu sağlayıcı için kayıtlı bir şey yok.",
+      microsoft_only: "Kiracı yalnız Microsoft için geçerlidir.",
+    },
+    toCrm: "CRM e-posta sayfasına",
+  },
 };

@@ -149,6 +149,10 @@ export const tr: Messages = {
         label: "Sistem sahibi konsolu",
         summary: "Modül anahtarları ve korumalı denetim kaydı (yalnız sistem sahibi).",
       },
+      emailIntegrations: {
+        label: "E-posta entegrasyonları",
+        summary: "Platformun Google ve Microsoft OAuth uygulamaları (yalnız sistem sahibi).",
+      },
     },
   },
   userMenu: {

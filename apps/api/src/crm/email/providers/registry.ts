@@ -14,6 +14,11 @@ export interface MailAdapters {
   get(provider: CrmMailboxProvider): MailProviderAdapter | null;
   /** The fake server (transport fake only). */
   fake: FakeMailServer | null;
+  /**
+   * EMAIL-SETUP E1: rebuild the live adapters from the config's (effective) clients, after the
+   * system owner changed a stored client. Nothing changes for `off` and `fake`.
+   */
+  reload(config: EmailConfig): void;
 }
 
 export function createMailAdapters(
@@ -21,16 +26,21 @@ export function createMailAdapters(
   fetchImpl: FetchLike = fetch,
 ): MailAdapters {
   if (config.transport === "off" || config.problems.length > 0)
-    return { get: () => null, fake: null };
+    return { get: () => null, fake: null, reload: () => undefined };
   if (config.transport === "fake") {
     const server = new FakeMailServer();
     const gmail = new FakeMailAdapter("GMAIL", server);
     const ms = new FakeMailAdapter("MICROSOFT", server);
-    return { get: (p) => (p === "GMAIL" ? gmail : ms), fake: server };
+    return { get: (p) => (p === "GMAIL" ? gmail : ms), fake: server, reload: () => undefined };
   }
-  const gmail = config.google ? new GmailAdapter(config.google, fetchImpl) : null;
-  const ms = config.microsoft ? new MicrosoftAdapter(config.microsoft, fetchImpl) : null;
-  return { get: (p) => (p === "GMAIL" ? gmail : ms), fake: null };
+  let gmail: MailProviderAdapter | null = null;
+  let ms: MailProviderAdapter | null = null;
+  const build = (c: EmailConfig) => {
+    gmail = c.google ? new GmailAdapter(c.google, fetchImpl) : null;
+    ms = c.microsoft ? new MicrosoftAdapter(c.microsoft, fetchImpl) : null;
+  };
+  build(config);
+  return { get: (p) => (p === "GMAIL" ? gmail : ms), fake: null, reload: build };
 }
 
 /** Injection tokens (strings: the integration tests reach the fake server by name). */

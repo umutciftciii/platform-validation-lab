@@ -14,6 +14,9 @@ import {
 import { loadEmailConfigSafe, type EmailConfig } from "./email/config.js";
 import { AdminCrmEmailController } from "./email/email.controller.js";
 import { EmailGateGuard } from "./email/email-gate.guard.js";
+import { OwnerEmailIntegrationsController } from "./email/email-integrations.controller.js";
+import { EmailIntegrationsService } from "./email/email-integrations.service.js";
+import { EmailProviderClients } from "./email/provider-settings.js";
 import { CrmEmailService } from "./email/email.service.js";
 import { CrmEmailSendService } from "./email/email-send.service.js";
 import { EmailSyncService } from "./email/email-sync.service.js";
@@ -43,6 +46,8 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
 // switched by the system owner): mailbox connections, the synchronisation worker, e-mail links.
 // CRM R3 (DP-353, ADR-032 D18): CrmEmailSendService writes and sends e-mail from the owner's
 // mailbox (same module and switch).
+// EMAIL-SETUP E1 (DP-368, ADR-032 D20): the OAuth applications are managed by the system owner
+// (EmailIntegrationsService, database over .env); the Inbox shows received mail matching no record.
 // CRM R1 (DP-351, ADR-032 D16): CrmMeetingsService plans meetings and reads the CRM calendar.
 // CRM R2 (DP-352, ADR-032 D17): the optional calendar integration (module "calendar_sync", OFF by
 // default): Google / Microsoft calendar connections and the worker writing meetings there.
@@ -59,6 +64,7 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     AdminCrmNotificationsController,
     AdminCrmAgendaController,
     AdminCrmEmailController,
+    OwnerEmailIntegrationsController,
     AdminCrmCalendarController,
   ],
   providers: [
@@ -79,6 +85,10 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
       inject: [EMAIL_CONFIG],
       useFactory: (config: EmailConfig) => createMailAdapters(config),
     },
+    // EMAIL-SETUP E1 (ADR-032 D20): the platform OAuth clients (database over environment) and
+    // System administration → E-mail integrations (system owner).
+    EmailProviderClients,
+    EmailIntegrationsService,
     CrmEmailService,
     CrmEmailSendService,
     EmailSyncService,
