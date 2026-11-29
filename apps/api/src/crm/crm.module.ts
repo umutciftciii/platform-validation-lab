@@ -11,10 +11,11 @@ import {
   CALENDAR_CONFIG,
   createCalendarAdapters,
 } from "./calendar/providers/registry.js";
-import { loadEmailConfig, type EmailConfig } from "./email/config.js";
+import { loadEmailConfigSafe, type EmailConfig } from "./email/config.js";
 import { AdminCrmEmailController } from "./email/email.controller.js";
 import { EmailGateGuard } from "./email/email-gate.guard.js";
 import { CrmEmailService } from "./email/email.service.js";
+import { CrmEmailSendService } from "./email/email-send.service.js";
 import { EmailSyncService } from "./email/email-sync.service.js";
 import { createMailAdapters, EMAIL_CONFIG, MAIL_ADAPTERS } from "./email/providers/registry.js";
 import { AdminCrmController } from "./crm.controller.js";
@@ -34,6 +35,8 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
 // CRM-5 (CrmManualService) people entered by hand, duplicate suggestions and their web requests.
 // CRM-6 (ADR-032 D15): the optional e-mail integration (module "email_tracking", OFF by default,
 // switched by the system owner): mailbox connections, the synchronisation worker, e-mail links.
+// CRM R3 (DP-353, ADR-032 D18): CrmEmailSendService writes and sends e-mail from the owner's
+// mailbox (same module and switch).
 // CRM R1 (DP-351, ADR-032 D16): CrmMeetingsService plans meetings and reads the CRM calendar.
 // CRM R2 (DP-352, ADR-032 D17): the optional calendar integration (module "calendar_sync", OFF by
 // default): Google / Microsoft calendar connections and the worker writing meetings there.
@@ -57,7 +60,7 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     {
       provide: EMAIL_CONFIG,
       inject: [API_CONFIG],
-      useFactory: (api: ApiConfig) => loadEmailConfig(process.env, api.adminBaseUrl),
+      useFactory: (api: ApiConfig) => loadEmailConfigSafe(process.env, api.adminBaseUrl),
     },
     {
       provide: MAIL_ADAPTERS,
@@ -65,6 +68,7 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
       useFactory: (config: EmailConfig) => createMailAdapters(config),
     },
     CrmEmailService,
+    CrmEmailSendService,
     EmailSyncService,
     EmailGateGuard,
     {

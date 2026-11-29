@@ -567,8 +567,21 @@ describe("DP-103: what can step around row-level security", () => {
       // other participants' addresses against people, live leads and companies of the site).
       { f: "email_mailbox_connect", owner: "dp_owner", lead: false },
       { f: "email_mailbox_disconnect", owner: "dp_owner", lead: false },
+      // CRM R3 (ADR-032 D18): whether a consent granted sending; the author's send — begin and
+      // retry (the mailbox's encrypted tokens once), refreshed tokens, the Message-ID known before
+      // the send, sent (the copy and its links: the recipients' people by their own or a live
+      // lead's address), failed — and the worker's reconciliation of a lost answer.
+      { f: "email_mailbox_grant", owner: "dp_owner", lead: false },
       { f: "email_oauth_start", owner: "dp_owner", lead: false },
       { f: "email_oauth_take", owner: "dp_owner", lead: false },
+      { f: "email_outbound_begin", owner: "dp_owner", lead: false },
+      { f: "email_outbound_failed", owner: "dp_owner", lead: false },
+      { f: "email_outbound_link", owner: "dp_owner", lead: true },
+      { f: "email_outbound_prepared", owner: "dp_owner", lead: false },
+      { f: "email_outbound_reconcile", owner: "dp_owner", lead: false },
+      { f: "email_outbound_retry", owner: "dp_owner", lead: false },
+      { f: "email_outbound_sent", owner: "dp_owner", lead: false },
+      { f: "email_outbound_tokens", owner: "dp_owner", lead: false },
       { f: "email_rls_has_confirmed_link", owner: "dp_owner", lead: false },
       { f: "email_rls_in_own_mailbox", owner: "dp_owner", lead: false },
       { f: "email_rls_mailbox_is_mine", owner: "dp_owner", lead: false },
@@ -929,11 +942,11 @@ describe("DP-103: what can step around row-level security", () => {
                            'dp_migrator')
        GROUP BY p.proname ORDER BY 1`,
     );
-    // email_rls_user_sites (any user's sites) is internal: dp_app asks for the session's only.
-    expect(exec.find((e) => e.f === "email_rls_user_sites")?.who ?? null).toBeNull();
-    expect(
-      exec.filter((e) => e.f !== "email_rls_user_sites").every((e) => e.who === "dp_app"),
-    ).toBe(true);
+    // email_rls_user_sites (any user's sites) and, CRM R3, email_outbound_link (the links of a
+    // sent copy) are internal: dp_app reaches them only through the functions that hold the checks.
+    const INTERNAL = ["email_outbound_link", "email_rls_user_sites"];
+    for (const f of INTERNAL) expect(exec.find((e) => e.f === f)?.who ?? null, f).toBeNull();
+    expect(exec.filter((e) => !INTERNAL.includes(e.f)).every((e) => e.who === "dp_app")).toBe(true);
     // Without a session context dp_app sees nothing (fail closed) and cannot read a token.
     for (const t of ["CrmEmailMessage", "CrmEmailMailboxMessage", "CrmEmailLink"]) {
       await expect(app.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${t}"`)).resolves.toEqual([
@@ -946,6 +959,58 @@ describe("DP-103: what can step around row-level security", () => {
     await expect(
       app.$queryRawUnsafe(`SELECT count(*) FROM "CrmMailboxOAuthState"`),
     ).rejects.toThrow();
+  });
+
+  it("CRM R3: keeps sends behind row-level security (author only), written only by functions; the send scope readable, the helpers internal", async () => {
+    const rls = await su.$queryRawUnsafe<{ rls: boolean }[]>(
+      `SELECT relrowsecurity AS rls FROM pg_class
+       WHERE relnamespace = 'public'::regnamespace AND relname = 'CrmEmailOutbound'`,
+    );
+    expect(rls).toEqual([{ rls: true }]);
+    const privileges = await su.$queryRawUnsafe<{ who: string; p: string }[]>(
+      `SELECT grantee::text AS who, string_agg(privilege_type, ',' ORDER BY privilege_type) AS p
+       FROM information_schema.role_table_grants
+       WHERE table_name = 'CrmEmailOutbound'
+         AND grantee IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention',
+                         'dp_migrator')
+       GROUP BY grantee ORDER BY 1`,
+    );
+    expect(privileges).toEqual([{ who: "dp_app", p: "SELECT" }]);
+    const policies = await su.$queryRawUnsafe<{ name: string; cmd: string }[]>(
+      `SELECT policyname::text AS name, cmd::text AS cmd FROM pg_policies
+       WHERE tablename = 'CrmEmailOutbound' ORDER BY 1`,
+    );
+    expect(policies).toEqual([{ name: "crm_email_outbound_author_read", cmd: "SELECT" }]);
+    const columns = await su.$queryRawUnsafe<{ c: string }[]>(
+      `SELECT column_name::text AS c FROM information_schema.column_privileges
+       WHERE grantee = 'dp_app' AND table_name = 'CrmMailbox' AND privilege_type = 'SELECT' ORDER BY 1`,
+    );
+    expect(columns.map((r) => r.c)).toContain("sendScope");
+    expect(columns.map((r) => r.c)).not.toContain("tokenCiphertext");
+    // The address check and the link helper are not callable by the API role.
+    for (const f of ["email_outbound_addresses_ok(text[])", "email_outbound_link(uuid, uuid)"]) {
+      const r = await su.$queryRawUnsafe<{ ok: boolean }[]>(
+        `SELECT has_function_privilege('dp_app', '${f}', 'EXECUTE') AS ok`,
+      );
+      expect(r, f).toEqual([{ ok: false }]);
+    }
+    // Without a session context dp_app sees no send and starts none.
+    await expect(
+      app.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "CrmEmailOutbound"`),
+    ).resolves.toEqual([{ n: 0 }]);
+    await expect(
+      app.$queryRawUnsafe(
+        `INSERT INTO "CrmEmailOutbound" ("id", "siteId", "mailboxId", "ownerUserId", "clientKey",
+           "toAddresses", "ccAddresses", "subject", "bodyText")
+         VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(),
+           gen_random_uuid(), '{a@b.c}', '{}', 's', 't')`,
+      ),
+    ).rejects.toThrow(/permission denied/);
+    const begun = await app.$queryRawUnsafe<{ outcome: string }[]>(
+      `SELECT outcome FROM email_outbound_begin(gen_random_uuid(), gen_random_uuid(),
+         gen_random_uuid(), '{a@b.example}', '{}', 's', 't', NULL, NULL, NULL)`,
+    );
+    expect(begun).toEqual([{ outcome: "refused" }]);
   });
 
   it("CRM R1: keeps meetings and their people behind row-level security; no delete of meetings, people added or removed only", async () => {

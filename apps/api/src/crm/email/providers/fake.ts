@@ -4,22 +4,38 @@
  * the next account of the provider (`nextAccount`, default `fake.<provider>.<n>@mailbox.test`).
  * Tests and fixtures drive it through `FakeMailServer` (`deliver`, `failNext`); the cursor is the
  * number of messages already returned. Codes containing "denied" fail with consent_denied.
+ *
+ * CRM R3: `send` records every accepted e-mail in `sent` and puts its copy in the mailbox (marked
+ * sent) the way the provider does: under the same id (`copyMode` "same", Gmail), under a new id
+ * with the same Message-ID ("new_id", Graph's Sent Items) or not at all ("none"). `failNext` with
+ * a send code refuses the next send; `outcome_unknown` stores the copy and then loses the answer
+ * (a timeout). `nextAccount(…, { send: false })` signs in with a read-only consent.
  */
 import type { CrmMailboxProvider } from "@dream/contracts";
 import {
   MailProviderError,
   type ChangePage,
+  type GrantedAccess,
   type MailErrorCode,
   type MailProviderAdapter,
+  type OutgoingMail,
   type ProviderMessage,
+  type SentMail,
   type TokenSet,
 } from "./types.js";
 
+/** A failure the fake can be told to produce next (provider codes, or a lost send answer). */
+export type FakeFailure = MailErrorCode | "outcome_unknown";
+
 export class FakeMailServer {
-  private readonly accounts = new Map<string, string[]>();
-  private readonly codes = new Map<string, string>();
+  private readonly accounts = new Map<string, { address: string; send: boolean }[]>();
+  private readonly codes = new Map<string, { address: string; send: boolean }>();
   private readonly boxes = new Map<string, ProviderMessage[]>();
-  private readonly failures = new Map<string, MailErrorCode[]>();
+  private readonly failures = new Map<string, FakeFailure[]>();
+  /** CRM R3: every e-mail the fake accepted (tests read recipients, subject, reply, MIME-free). */
+  readonly sent: (OutgoingMail & SentMail & { address: string })[] = [];
+  /** CRM R3: how the sent copy appears in the mailbox for the sync (see the class comment). */
+  copyMode: "same" | "new_id" | "none" = "same";
   private counter = 0;
   /** Grants revoked through `revoke` (refresh tokens). */
   readonly revoked: string[] = [];
@@ -27,25 +43,31 @@ export class FakeMailServer {
   readonly calls: { address: string; cursor: string | null }[] = [];
 
   /** The account the next consent of this provider signs in as. */
-  nextAccount(provider: CrmMailboxProvider, address: string): void {
+  nextAccount(provider: CrmMailboxProvider, address: string, grant: { send?: boolean } = {}): void {
     const list = this.accounts.get(provider) ?? [];
-    list.push(address.toLowerCase());
+    list.push({ address: address.toLowerCase(), send: grant.send ?? true });
     this.accounts.set(provider, list);
   }
 
   issueCode(provider: CrmMailboxProvider): string {
     const queued = this.accounts.get(provider);
-    const address =
-      queued?.shift() ?? `fake.${provider.toLowerCase()}.${++this.counter}@mailbox.test`;
+    const account = queued?.shift() ?? {
+      address: `fake.${provider.toLowerCase()}.${++this.counter}@mailbox.test`,
+      send: true,
+    };
     const code = `fake-code-${provider.toLowerCase()}-${++this.counter}`;
-    this.codes.set(code, address);
+    this.codes.set(code, account);
     return code;
   }
 
-  addressOfCode(code: string): string | undefined {
-    const address = this.codes.get(code);
+  accountOfCode(code: string): { address: string; send: boolean } | undefined {
+    const account = this.codes.get(code);
     this.codes.delete(code);
-    return address;
+    return account;
+  }
+
+  nextId(prefix: string): string {
+    return `${prefix}-${++this.counter}`;
   }
 
   /** A message arrives in (or is sent from) the mailbox. */
@@ -61,13 +83,13 @@ export class FakeMailServer {
   }
 
   /** The next provider call for this mailbox fails with `code`. */
-  failNext(address: string, code: MailErrorCode): void {
+  failNext(address: string, code: FakeFailure): void {
     const list = this.failures.get(address.toLowerCase()) ?? [];
     list.push(code);
     this.failures.set(address.toLowerCase(), list);
   }
 
-  takeFailure(address: string): MailErrorCode | undefined {
+  takeFailure(address: string): FakeFailure | undefined {
     return this.failures.get(address)?.shift();
   }
 
@@ -96,14 +118,15 @@ export class FakeMailAdapter implements MailProviderAdapter {
     return `${input.redirectUri}?${q.toString()}`;
   }
 
-  async exchangeCode(input: { code: string }): Promise<TokenSet> {
+  async exchangeCode(input: { code: string }): Promise<TokenSet & GrantedAccess> {
     if (input.code.includes("denied")) throw new MailProviderError("consent_denied");
-    const address = this.server.addressOfCode(input.code);
-    if (!address) throw new MailProviderError("invalid_grant", 400);
+    const account = this.server.accountOfCode(input.code);
+    if (!account) throw new MailProviderError("invalid_grant", 400);
     return {
-      accessToken: `fake-access:${address}`,
-      refreshToken: `fake-refresh:${address}`,
+      accessToken: `fake-access:${account.address}`,
+      refreshToken: `fake-refresh:${account.address}`,
       expiresAt: Date.now() + 3_600_000,
+      canSend: account.send,
     };
   }
 
@@ -130,13 +153,58 @@ export class FakeMailAdapter implements MailProviderAdapter {
     const address = addressOfToken(accessToken);
     this.server.calls.push({ address, cursor });
     const failure = this.server.takeFailure(address);
-    if (failure) throw new MailProviderError(failure);
+    if (failure) throw new MailProviderError(failure === "outcome_unknown" ? "timeout" : failure);
     const from = cursor === null ? 0 : Number(cursor);
     if (!Number.isInteger(from) || from < 0) throw new MailProviderError("cursor_expired");
     const all = this.server.messages(address);
     const page = all.slice(from, from + input.pageSize);
     const next = from + page.length;
     return { messages: page, cursor: String(next), more: next < all.length };
+  }
+
+  async send(
+    accessToken: string,
+    mail: OutgoingMail,
+    opts: { prepared?: (internetMessageId: string) => Promise<void> },
+  ): Promise<SentMail> {
+    const address = addressOfToken(accessToken);
+    // The Message-ID is fixed before the send (as Graph drafts do).
+    if (opts.prepared) await opts.prepared(mail.messageId.toLowerCase());
+    const failure = this.server.takeFailure(address);
+    if (failure && failure !== "outcome_unknown") {
+      throw new MailProviderError(
+        failure,
+        failure === "message_rejected" ? 400 : failure === "scope_missing" ? 403 : null,
+      );
+    }
+    const result: SentMail = {
+      providerMessageId: this.server.nextId("fake-sent"),
+      providerThreadId: mail.reply?.providerThreadId ?? this.server.nextId("fake-thread"),
+      internetMessageId: mail.messageId.toLowerCase(),
+    };
+    this.server.sent.push({ ...mail, ...result, address });
+    if (this.server.copyMode !== "none") {
+      this.server.deliver(address, {
+        providerMessageId:
+          this.server.copyMode === "same"
+            ? result.providerMessageId
+            : this.server.nextId("fake-copy"),
+        providerThreadId: result.providerThreadId,
+        internetMessageId: result.internetMessageId,
+        subject: mail.subject,
+        from: { address, name: null },
+        to: mail.to,
+        cc: mail.cc,
+        sentAt: new Date(),
+        sent: true,
+        bodyText: mail.bodyText,
+        bodyHtml: null,
+        attachments: [],
+      });
+    }
+    // Sent, but the answer is lost on the way back.
+    if (failure === "outcome_unknown") throw new MailProviderError("timeout");
+    return result;
   }
 
   async revoke(token: string): Promise<boolean> {

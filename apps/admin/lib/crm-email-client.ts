@@ -13,6 +13,8 @@ import {
   type CrmEmailConnectResponse,
   type CrmEmailLinkInput,
   type CrmEmailLinksResponse,
+  type CrmEmailSendInput,
+  type CrmEmailSendResponse,
   type CrmMailboxProvider,
   type CrmMailboxResponse,
   type CrmPeopleListResponse,
@@ -32,6 +34,14 @@ const RULES = [
   "db_guard",
   "invalid_grant",
   "permission_denied",
+  // CRM R3 (sending)
+  "send_scope_missing",
+  "mailbox_unavailable",
+  "reply_not_in_mailbox",
+  "record_not_here",
+  "recipient_not_allowed",
+  "not_retryable",
+  "send_refused",
 ] as const;
 type EmailRule = (typeof RULES)[number];
 const isRule = (r: string): r is EmailRule => (RULES as readonly string[]).includes(r);
@@ -123,3 +133,13 @@ export const searchCompanies = (siteId: string, q: string) =>
     "GET",
     `${ADMIN_CRM_COMPANIES_API}?${new URLSearchParams({ siteId, q }).toString()}`,
   );
+
+// --- CRM R3 (DP-353, ADR-032 D18): sending ------------------------------------------------------
+
+/** Sends a written e-mail (the form's clientKey makes a repeated submit the same send). */
+export const sendEmail = (body: CrmEmailSendInput) =>
+  call<CrmEmailSendResponse>("POST", `${ADMIN_CRM_EMAIL_API}/send`, body);
+
+/** Sends a failed e-mail again (the same send, never a new one). */
+export const retrySend = (outboundId: string) =>
+  call<CrmEmailSendResponse>("POST", `${ADMIN_CRM_EMAIL_API}/outbox/${enc(outboundId)}/retry`);
