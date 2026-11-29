@@ -194,12 +194,17 @@ services:
     # (public CI dev-up OOM). Measured cold builds (1 CPU): heap 896 → RSS peak 1039 MiB (above the
     # 1024 MiB container); heap 960 → RSS peak 1093 MiB (85 % of 1280 MiB). Now 1280 MiB / heap
     # 960 MiB (+256 MiB for the dev plan). DP-304 stays the lasting fix.
-    mem_limit: 1280m
-    memswap_limit: 1280m
+    # A1 (2026-11-29): the two CRM R4 models (CrmTask, CrmNotification) and A1 reached the limit
+    # again: public CI dev-up OOM (heap 924 MiB live after mark-compact, limit 960). Measured cold
+    # builds of A1 (tsc --extendedDiagnostics): heap 960 → Memory used 963 MiB (at the limit),
+    # heap 1152 → 1037 MiB (~115 MiB left). Now 1536 MiB / heap 1152 MiB (+256 MiB for the dev
+    # plan; DEV only, the default local mode is unchanged). DP-304 stays the lasting fix.
+    mem_limit: 1536m
+    memswap_limit: 1536m
     cpus: 1.0
     environment:
       <<: *dev-env
-      NODE_OPTIONS: --max-old-space-size=960
+      NODE_OPTIONS: --max-old-space-size=1152
       DATABASE_URL: postgresql://dp_app:${DEV_DP_APP_PASSWORD}@postgres:5432/${DEV_POSTGRES_DB}?schema=public
       DB_ENV: dev
       DB_EXPECTED_NAME: ${DEV_POSTGRES_DB}

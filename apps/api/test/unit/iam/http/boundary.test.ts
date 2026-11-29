@@ -300,12 +300,12 @@ describe("static guarantees", () => {
     }
   });
 
-  it("NT-C4: GET handlers only read (session view and device list)", () => {
+  it("NT-C4: GET handlers only read (session view, device list and, A1, the own account)", () => {
     const controller = readFileSync(path.join(SRC, "iam/staff/staff-auth.controller.ts"), "utf8");
     const gets = [...controller.matchAll(/@Get\("([^"]*)"\)\s+(\w+)\([^)]*\)[^{]*\{([^}]*)\}/g)];
-    expect(gets.map((g) => g[1])).toEqual(["session", "sessions"]);
+    expect(gets.map((g) => g[1])).toEqual(["session", "account", "sessions"]);
     for (const [, , , body] of gets) {
-      expect(body?.trim()).toMatch(/^return this\.auth\.(session|listSessions)\(ctx\);$/);
+      expect(body?.trim()).toMatch(/^return this\.auth\.(session|account|listSessions)\(ctx\);$/);
     }
   });
 });

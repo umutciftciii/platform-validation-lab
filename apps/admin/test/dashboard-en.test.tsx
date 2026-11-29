@@ -334,10 +334,14 @@ describe("Sample data (EN)", () => {
 
 describe("Console placeholders (EN)", () => {
   it("renders the placeholder page of every module not built yet, and its titles", async () => {
-    for (const slug of ["sites", "audit", "settings"]) {
+    for (const slug of ["sites", "audit"]) {
       html((await sectionModule.default(section(slug))) as ReactElement);
       html(<pre>{JSON.stringify(await sectionModule.generateMetadata(section(slug)))}</pre>);
     }
+    // A1 (DP-117): Settings is a real page now (app/(console)/settings); its placeholder render
+    // was removed from the recording (keys renumbered), its title is unchanged.
+    await expect(sectionModule.default(section("settings"))).rejects.toThrow("NEXT_NOT_FOUND");
+    html(<pre>{JSON.stringify(await sectionModule.generateMetadata(section("settings")))}</pre>);
     html(<pre>{JSON.stringify(await sectionModule.generateMetadata(section("nope")))}</pre>);
     await expect(sectionModule.default(section("nope"))).rejects.toThrow("NEXT_NOT_FOUND");
     await expect(sectionModule.default(section("content"))).rejects.toThrow("NEXT_NOT_FOUND");

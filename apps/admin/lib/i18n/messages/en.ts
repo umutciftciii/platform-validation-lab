@@ -32,6 +32,7 @@ import { crmEmail } from "./crm-email/en";
 import { crmMeetings } from "./crm-meetings/en";
 import { crmCalendarSync } from "./crm-calendar-sync/en";
 import { crmTasks } from "./crm-tasks/en";
+import { account } from "./account/en";
 import { staff } from "./staff/en";
 import { owner } from "./owner/en";
 import { dashboard } from "./dashboard/en";
@@ -418,6 +419,8 @@ export const en = {
   crmCalendarSync,
   /** CRM R4 (DP-354, ADR-032 D19): tasks, in-app reminders and the agenda (./crm-tasks/). */
   crmTasks,
+  /** A1 (DP-117, ADR-033): Settings → Account (./account/). */
+  account,
   staff,
   owner,
   dashboard,

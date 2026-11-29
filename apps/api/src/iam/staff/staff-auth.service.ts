@@ -19,6 +19,7 @@ import {
   StaffPasswordChangeRequestSchema,
   StaffPasswordResetRequestSchema,
   type RecoveryCodesResponse,
+  type StaffAccountResponse,
   type StaffLoginResponse,
   type StaffSessionListResponse,
   type StaffSessionResponse,
@@ -352,6 +353,60 @@ export class StaffAuthService {
         // CRM R2: presentation only; every calendar route answers 404 while the module is off.
         calendarSync: await this.calendarSyncAvailable(ctx, s, now),
       },
+    };
+  }
+
+  /**
+   * A1 (DP-117, ADR-033): the caller's own account — profile, password date, authenticator and
+   * the number of unused recovery codes (never a code or a hash), and the roles held now (read in
+   * the session's own context, as the authorization snapshot). Not audited, like `session`.
+   */
+  async account(ctx: RequestContext): Promise<StaffAccountResponse> {
+    const s = await this.sessions.require(ctx);
+    const now = this.clock.now();
+    const token = ctx.cookies.get(ADMIN_SESSION_COOKIE) ?? "";
+    const [user, remaining, total, snapshot, sites] = await Promise.all([
+      this.prisma.user.findUniqueOrThrow({
+        where: { id: s.userId },
+        select: { createdAt: true, passwordUpdatedAt: true, mfaEnrolledAt: true },
+      }),
+      this.prisma.mfaRecoveryCode.count({ where: { userId: s.userId, usedAt: null } }),
+      this.prisma.mfaRecoveryCode.count({ where: { userId: s.userId } }),
+      inStaffContext(this.prisma, token, (tx) =>
+        loadAuthorizationSnapshot(tx, s.userId, { mfaVerified: true }),
+      ),
+      this.prisma.site.findMany({ select: { id: true, key: true, name: true } }),
+    ]);
+    const siteById = new Map(sites.map((x) => [x.id, x]));
+    const roles = (snapshot?.grants ?? [])
+      .filter((g) => g.revokedAt === null && (g.expiresAt === null || g.expiresAt > now))
+      .map((g) => {
+        const site = g.siteId ? siteById.get(g.siteId) : undefined;
+        return {
+          key: g.roleKey,
+          scopeType: g.scopeType === "SITE" ? ("SITE" as const) : ("PLATFORM" as const),
+          site: site ? { id: site.id, key: String(site.key), name: site.name } : null,
+          expiresAt: g.expiresAt?.toISOString() ?? null,
+        };
+      })
+      .sort(
+        (a, b) =>
+          (a.site?.name ?? "").localeCompare(b.site?.name ?? "") || a.key.localeCompare(b.key),
+      );
+    return {
+      user: {
+        id: s.user.id,
+        email: s.user.email,
+        displayName: s.user.displayName,
+        createdAt: user.createdAt.toISOString(),
+      },
+      passwordUpdatedAt: user.passwordUpdatedAt?.toISOString() ?? null,
+      mfa: {
+        enrolledAt: user.mfaEnrolledAt?.toISOString() ?? null,
+        recoveryCodesRemaining: remaining,
+        recoveryCodesTotal: total,
+      },
+      roles,
     };
   }
 
