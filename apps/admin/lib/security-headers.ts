@@ -25,3 +25,14 @@ export const CREDENTIAL_LINK_HEADERS: ReadonlyArray<{ key: string; value: string
   { key: "Referrer-Policy", value: "no-referrer" },
   { key: "Cache-Control", value: "no-store, max-age=0" },
 ];
+
+/**
+ * DP-365: the OAuth return pages (CRM-6 e-mail, CRM R2 calendar). The provider puts a single-use
+ * authorisation code in the query; the page removes it from the address at once and posts it to
+ * the API. The same headers as the credential link pages: no Referer can carry the code away, and
+ * no cache keeps the page. The list matches OAUTH_CALLBACK_PATHS in lib/route-guard.ts.
+ */
+export const OAUTH_CALLBACK_HEADER_PATHS: readonly string[] = [
+  "/crm/email/callback",
+  "/crm/calendar/callback",
+];

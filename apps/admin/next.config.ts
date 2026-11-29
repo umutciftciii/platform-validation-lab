@@ -4,6 +4,7 @@ import {
   CREDENTIAL_LINK_HEADERS,
   CREDENTIAL_LINK_PATHS,
   FRAME_PROTECTION_HEADERS,
+  OAUTH_CALLBACK_HEADER_PATHS,
 } from "./lib/security-headers";
 
 const nextConfig: NextConfig = {
@@ -15,6 +16,11 @@ const nextConfig: NextConfig = {
       { source: ALL_PATHS, headers: [...FRAME_PROTECTION_HEADERS] },
       // DP-114: credential link pages send no Referer and are never cached.
       ...CREDENTIAL_LINK_PATHS.map((source) => ({ source, headers: [...CREDENTIAL_LINK_HEADERS] })),
+      // DP-365: the OAuth return pages (the code is in the query until the page removes it).
+      ...OAUTH_CALLBACK_HEADER_PATHS.map((source) => ({
+        source,
+        headers: [...CREDENTIAL_LINK_HEADERS],
+      })),
     ];
   },
   // The dev-only Next.js badge sat on top of the sidebar's environment label.

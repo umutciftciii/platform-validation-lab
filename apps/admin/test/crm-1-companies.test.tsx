@@ -1508,12 +1508,14 @@ describe("CRM-1 static rules", () => {
     const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
     const files = listFiles(ROOT, [
       "app/(console)/crm",
+      "app/(oauth-return)/crm",
       "components/crm",
       "lib/crm-view.ts",
       "lib/crm-client.ts",
       "lib/crm-meetings-client.ts",
       "lib/crm-calendar-sync-client.ts",
       "lib/crm-tasks-client.ts",
+      "lib/oauth-return.ts",
     ]);
     // CRM-2 adds the people, history, note and lead panels (4 components); CRM-3 the layout,
     // the people list and profile, the section bar, tabs, lead records and contact history (7);
@@ -1529,7 +1531,9 @@ describe("CRM-1 static rules", () => {
     // CRM R3: the compose page and the compose and outbox components (+3).
     // CRM R4: the tasks, new, task, edit and notifications pages, the task form, list and
     // actions, the notifications list, profile tasks, the agenda and the tasks client (+12).
-    expect(files.length).toBe(61);
+    // DP-365: the two callback pages moved to the (oauth-return) group (still scanned) and the
+    // shared OAuth return helper (+1).
+    expect(files.length).toBe(62);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });
