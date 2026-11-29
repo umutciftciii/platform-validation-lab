@@ -344,19 +344,30 @@ describe("CRM R3 Gmail send", () => {
     expect(raw).toContain("To: mira@acme.example");
   });
 
-  it("a refusal says whether it left: 400 → message_rejected, 403 → scope_missing, 5xx stays uncertain", async () => {
-    const answer = (status: number) =>
+  it("a refusal says whether it left: 400 → message_rejected, 403 insufficientPermissions → scope_missing, 5xx stays uncertain", async () => {
+    const answer = (status: number, reason?: string) =>
       recorded([
         [
           /\/messages\/send$/,
           "POST",
-          () => ({ status, body: { error: { code: status, status: "X" } } }),
+          () => ({
+            status,
+            body: {
+              error: { code: status, status: "X", ...(reason ? { errors: [{ reason }] } : {}) },
+            },
+          }),
         ],
       ]).fetchImpl;
-    const g = (status: number) =>
-      new GmailAdapter(client, answer(status)).send("AT", mail(), { signal });
+    const g = (status: number, reason?: string) =>
+      new GmailAdapter(client, answer(status, reason)).send("AT", mail(), { signal });
     await expect(g(400)).rejects.toMatchObject({ code: "message_rejected" });
-    await expect(g(403)).rejects.toMatchObject({ code: "scope_missing" });
+    // DP-366: a 403 is a missing send permission only when Google says so; a rate limit or another
+    // refusal is not (nothing left either way, the sender may try again).
+    await expect(g(403, "insufficientPermissions")).rejects.toMatchObject({
+      code: "scope_missing",
+    });
+    await expect(g(403, "userRateLimitExceeded")).rejects.toMatchObject({ code: "rate_limited" });
+    await expect(g(403)).rejects.toMatchObject({ code: "provider_refused" });
     await expect(g(401)).rejects.toMatchObject({ code: "token_revoked" });
     await expect(g(429)).rejects.toMatchObject({ code: "rate_limited" });
     await expect(g(503)).rejects.toMatchObject({ code: "provider_unavailable" });

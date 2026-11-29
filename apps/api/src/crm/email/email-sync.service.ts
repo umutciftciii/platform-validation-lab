@@ -16,6 +16,11 @@
  * Failures: a refused grant → REAUTH_REQUIRED (the owner connects again); a position the
  * provider forgot → started over; anything else → ERROR, retried with back-off. Reason codes only:
  * no token, address, subject or text ever reaches a log or an audit event.
+ * DP-366: only a refused refresh token, an access token refused again after a refresh, or a
+ * provider that says the consent lacks a permission needs a new consent. Rate limits (also as
+ * 403), outages and other 403 answers are retried: in the call (reads, READ_RETRY), then by the
+ * back-off, never shorter than Retry-After. The page is stored only when it is complete, so a
+ * failed run resumes at the last stored position and nothing is stored twice.
  *
  * CRM R3: after each stored page, sends of that mailbox whose provider answer was lost are marked
  * SENT when the page brought their copy (same Message-ID).
@@ -49,14 +54,13 @@ import {
 import { toStoreMessage } from "./normalize.js";
 import { EMAIL_CONFIG, MAIL_ADAPTERS, type MailAdapters } from "./providers/registry.js";
 import { MailProviderError, needsReauth } from "./providers/types.js";
+import { retrySecondsFor } from "./sync-retry.js";
+
+export { RETRY_SECONDS, retrySecondsFor } from "./sync-retry.js";
 
 export const LEASE_SECONDS = 300;
 export const CALL_TIMEOUT_MS = 60_000;
 export const MAX_PAGES_PER_RUN = 20;
-/** Base retry of a failed run (doubled per failure in a row by the database, ≤ 6 h). */
-export const RETRY_SECONDS: Record<string, number> = { rate_limited: 300 };
-const DEFAULT_RETRY_SECONDS = 120;
-
 export interface SyncRunSummary {
   pages: number;
   stored: number;
@@ -145,21 +149,38 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
       if (!adapter) throw new MailProviderError("not_configured");
       if (!m.ciphertext) throw new MailProviderError("token_revoked");
       let tokens = openTokens(this.config, ref, m.ciphertext);
-      if (tokens.expiresAt - Date.now() < 60_000) {
+      let refreshed = false;
+      const refresh = async () => {
         tokens = await adapter.refresh(tokens.refreshToken, { signal: controller.signal });
+        refreshed = true;
         const sealed = sealTokens(this.config, ref, tokens);
         await this.prisma.$transaction((tx) => sqlSyncTokens(tx, m.mailboxId, m.lease, sealed), {
           timeout: 10_000,
         });
-      }
-      let page;
-      try {
-        page = await adapter.changes(
+      };
+      if (tokens.expiresAt - Date.now() < 60_000) await refresh();
+      const changes = () =>
+        adapter.changes(
           tokens.accessToken,
           m.cursor,
           { sinceDays: this.config.initialDays, pageSize: this.config.pageSize },
           { signal: controller.signal },
         );
+      let page;
+      try {
+        try {
+          page = await changes();
+        } catch (error) {
+          // DP-366: an access token refused (401) before it should expire: refreshed once and
+          // the page asked again. Refused again → token_revoked (a new consent); a refresh token
+          // the provider no longer accepts → invalid_grant (from the refresh itself).
+          if (error instanceof MailProviderError && error.code === "token_revoked" && !refreshed) {
+            await refresh();
+            page = await changes();
+          } else {
+            throw error;
+          }
+        }
       } catch (error) {
         if (
           error instanceof MailProviderError &&
@@ -207,6 +228,7 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
             : "sync_failed";
       const reauth =
         error instanceof MailProviderError ? needsReauth(error.code) : code === "token_unreadable";
+      const provider = error instanceof MailProviderError ? error : null;
       summary.failed++;
       if (reauth) summary.reauth++;
       await this.prisma
@@ -217,12 +239,18 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
               lease: m.lease,
               code,
               reauth,
-              retrySeconds: RETRY_SECONDS[code] ?? DEFAULT_RETRY_SECONDS,
+              retrySeconds: retrySecondsFor(code, provider?.retryAfterSeconds ?? null),
             }),
           { timeout: 10_000 },
         )
         .catch((e: unknown) => this.logger.error(`fail record failed: ${(e as Error).name}`));
-      await this.audit(m, "email.sync_failed", "FAILURE", code, { reauth });
+      // DP-366: the provider's own reason code and status for diagnosis (never its message).
+      await this.audit(m, "email.sync_failed", "FAILURE", code, {
+        reauth,
+        httpStatus: provider?.status ?? null,
+        providerReason: provider?.reason ?? null,
+        retryAfterSeconds: provider?.retryAfterSeconds ?? null,
+      });
       return "failed";
     } finally {
       clearTimeout(deadline);

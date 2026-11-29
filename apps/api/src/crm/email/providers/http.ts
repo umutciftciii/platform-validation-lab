@@ -1,9 +1,10 @@
 /**
  * CRM-6: the HTTP layer of the mail adapters — deadline (the caller's signal), size limit, JSON,
  * no redirects, and the mapping of failures to reason codes. Bodies of error answers are read for
- * their OAuth `error` field only, never logged.
+ * their codes only (OAuth `error`, Google `error.status` / `errors[].reason`, Graph `error.code`),
+ * never their message, and never logged. DP-366: reads are retried on transient failures.
  */
-import { MailProviderError, type FetchLike, type MailErrorCode } from "./types.js";
+import { isTransient, MailProviderError, type FetchLike, type MailErrorCode } from "./types.js";
 
 /** Largest answer read: a page of full messages with HTML parts. */
 export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -30,38 +31,158 @@ async function readJson(res: Response, limit = MAX_RESPONSE_BYTES): Promise<unkn
   }
 }
 
-/** The OAuth / API error field of an error answer (e.g. `invalid_grant`), or "". */
-async function errorField(res: Response): Promise<string> {
+/** DP-366: what an error answer says, parsed without its human-readable message. */
+export interface ErrorAnswer {
+  /** OAuth `error` (token endpoint): `invalid_grant`, `invalid_client`, … ("" if none). */
+  oauthError: string;
+  /** Google `error.status` (`PERMISSION_DENIED`, `RESOURCE_EXHAUSTED`, …) or Graph `error.code`. */
+  apiStatus: string;
+  /** Google `error.errors[].reason` and `error.details[].reason` (ErrorInfo), in order. */
+  reasons: string[];
+}
+
+const REASON_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const safe = (v: unknown): string | null => (typeof v === "string" && REASON_RE.test(v) ? v : null);
+
+/** Reads an error answer (≤ 64 KiB) for its codes only; the message is never kept. */
+async function readErrorAnswer(res: Response): Promise<ErrorAnswer> {
+  const out: ErrorAnswer = { oauthError: "", apiStatus: "", reasons: [] };
   try {
     const body = (await readJson(res, 64 * 1024)) as Record<string, unknown> | null;
     const e = body?.["error"];
-    if (typeof e === "string") return e;
-    if (e && typeof e === "object") {
+    if (typeof e === "string") {
+      out.oauthError = safe(e) ?? "";
+    } else if (e && typeof e === "object") {
       const o = e as Record<string, unknown>;
-      return String(o["status"] ?? o["code"] ?? "");
+      // Google: { code: 403, status: "PERMISSION_DENIED", errors: [{ reason }], details: [...] }
+      // Graph:  { code: "ErrorAccessDenied", message, innerError }
+      out.apiStatus = safe(o["status"]) ?? safe(o["code"]) ?? "";
+      for (const list of [o["errors"], o["details"]]) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          const r = safe((item as Record<string, unknown> | null)?.["reason"]);
+          if (r && !out.reasons.includes(r)) out.reasons.push(r);
+        }
+      }
     }
   } catch {
     // Mapped by status alone.
   }
-  return "";
+  return out;
+}
+
+/** Retry-After as seconds (delta-seconds or an HTTP date), at most a day; null if absent. */
+export function retryAfterSeconds(header: string | null, now = Date.now()): number | null {
+  if (!header) return null;
+  const v = header.trim();
+  let s: number;
+  if (/^\d{1,9}$/.test(v)) s = Number(v);
+  else {
+    const at = Date.parse(v);
+    if (!Number.isFinite(at)) return null;
+    s = Math.ceil((at - now) / 1000);
+  }
+  return Math.max(0, Math.min(s, 86_400));
+}
+
+/** Google and Graph reason codes of a rate or quota limit (lower case, substring match). */
+const RATE_HINTS = [
+  "ratelimit",
+  "rate_limit",
+  "quota",
+  "dailylimit",
+  "throttl",
+  "resource_exhausted",
+  "concurrency",
+  "toomanyrequests",
+];
+/** Reason codes of a consent without the needed permission (lower case, exact). */
+const PERMISSION_REASONS = new Set([
+  "insufficientpermissions",
+  "access_token_scope_insufficient",
+  "insufficient_scope",
+  "erroraccessdenied",
+  "accessdenied",
+  "authorization_requestdenied",
+]);
+
+/**
+ * DP-366: one failure → a reason code. A 403 is a missing permission only when the provider says
+ * so (`insufficientPermissions`, `ACCESS_TOKEN_SCOPE_INSUFFICIENT`, Graph `ErrorAccessDenied`);
+ * a rate or quota reason is `rate_limited`; any other 403 is `provider_refused` (retried, never a
+ * new consent). Token endpoint: `invalid_grant` (or an unexplained 400) is a refused refresh
+ * token; `invalid_client` / `unauthorized_client` is the deployment's OAuth client.
+ */
+export function classifyError(
+  status: number,
+  answer: ErrorAnswer,
+  tokenEndpoint: boolean,
+): MailErrorCode {
+  const oauth = answer.oauthError.toLowerCase();
+  const api = answer.apiStatus.toLowerCase();
+  const reasons = answer.reasons.map((r) => r.toLowerCase());
+  const all = [oauth, api, ...reasons].filter(Boolean);
+  const rate = all.some((r) => RATE_HINTS.some((h) => r.includes(h)));
+  if (tokenEndpoint) {
+    if (oauth === "invalid_client" || oauth === "unauthorized_client") return "not_configured";
+    if (oauth === "invalid_grant" || (status === 400 && oauth === "")) return "invalid_grant";
+    if (status === 400) return "invalid_grant";
+  }
+  if (status === 401) return "token_revoked";
+  if (status === 403) {
+    if (rate) return "rate_limited";
+    if (all.some((r) => PERMISSION_REASONS.has(r))) return "permission_denied";
+    return "provider_refused";
+  }
+  if (status === 404 || status === 410) return "cursor_expired";
+  if (status === 429) return "rate_limited";
+  if (status === 408 || status === 504) return "timeout";
+  if (status >= 500) return "provider_unavailable";
+  return "bad_response";
 }
 
 export async function mapHttpError(
   res: Response,
   tokenEndpoint: boolean,
 ): Promise<MailProviderError> {
-  const field = (await errorField(res)).toLowerCase();
-  let code: MailErrorCode;
-  if (tokenEndpoint && (field === "invalid_grant" || res.status === 400)) code = "invalid_grant";
-  else if (res.status === 401) code = "token_revoked";
-  else if (res.status === 403) code = field.includes("rate") ? "rate_limited" : "permission_denied";
-  else if (res.status === 404) code = "cursor_expired";
-  else if (res.status === 410) code = "cursor_expired";
-  else if (res.status === 429) code = "rate_limited";
-  else if (res.status === 408 || res.status === 504) code = "timeout";
-  else if (res.status >= 500) code = "provider_unavailable";
-  else code = "bad_response";
-  return new MailProviderError(code, res.status);
+  const answer = await readErrorAnswer(res);
+  const code = classifyError(res.status, answer, tokenEndpoint);
+  return new MailProviderError(code, res.status, {
+    reason: answer.reasons[0] ?? (answer.apiStatus || answer.oauthError || null),
+    retryAfterSeconds: retryAfterSeconds(res.headers.get("retry-after")),
+  });
+}
+
+/**
+ * DP-366: retries of an idempotent read (GET) inside one call: at most `attempts` tries for a
+ * transient failure (rate limit, 5xx, timeout, network), waiting base · 2^n with ±50 % jitter, or
+ * the provider's Retry-After when it is short. A longer Retry-After, a permission or token
+ * failure, or the caller's deadline ends the call at once (the worker's back-off takes over).
+ * Writes (sending) are never retried here. Exported for tests (sleep, random).
+ */
+export const READ_RETRY = {
+  attempts: 3,
+  baseMs: 500,
+  /** Retry-After up to this is waited in the call; longer is left to the worker's back-off. */
+  maxInlineWaitMs: 10_000,
+  sleep: (ms: number, signal: AbortSignal): Promise<void> =>
+    new Promise((resolve) => {
+      if (signal.aborted) return resolve();
+      const t = setTimeout(resolve, ms);
+      signal.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
+    }),
+  random: (): number => Math.random(),
+};
+
+/** The wait before retry `n` (1-based), or null when the call should not wait. */
+export function readRetryDelay(error: MailProviderError, n: number): number | null {
+  if (!isTransient(error.code)) return null;
+  if (error.retryAfterSeconds !== null) {
+    const ms = error.retryAfterSeconds * 1000;
+    return ms <= READ_RETRY.maxInlineWaitMs ? ms : null;
+  }
+  const base = READ_RETRY.baseMs * 2 ** (n - 1);
+  return Math.round(base * (0.5 + READ_RETRY.random()));
 }
 
 async function send(
@@ -79,7 +200,10 @@ async function send(
   }
 }
 
-/** One GET with a JSON answer (bearer token). */
+/**
+ * One GET with a JSON answer (bearer token). DP-366: a transient failure is tried again
+ * (READ_RETRY); every other failure, and the last try, throws its reason code.
+ */
 export async function getJson(
   fetchImpl: FetchLike,
   url: string,
@@ -87,17 +211,33 @@ export async function getJson(
   signal: AbortSignal,
   headers: Record<string, string> = {},
 ): Promise<unknown> {
-  const res = await send(
-    fetchImpl,
-    url,
-    {
-      method: "GET",
-      headers: { accept: "application/json", authorization: `Bearer ${accessToken}`, ...headers },
-    },
-    signal,
-  );
-  if (!res.ok) throw await mapHttpError(res, false);
-  return readJson(res);
+  for (let n = 1; ; n++) {
+    try {
+      const res = await send(
+        fetchImpl,
+        url,
+        {
+          method: "GET",
+          headers: {
+            accept: "application/json",
+            authorization: `Bearer ${accessToken}`,
+            ...headers,
+          },
+        },
+        signal,
+      );
+      if (!res.ok) throw await mapHttpError(res, false);
+      return await readJson(res);
+    } catch (error) {
+      if (!(error instanceof MailProviderError) || n >= READ_RETRY.attempts || signal.aborted) {
+        throw error;
+      }
+      const wait = readRetryDelay(error, n);
+      if (wait === null) throw error;
+      await READ_RETRY.sleep(wait, signal);
+      if (signal.aborted) throw new MailProviderError("timeout");
+    }
+  }
 }
 
 /**

@@ -19,6 +19,7 @@ import {
   type MailErrorCode,
   type MailProviderAdapter,
   type OutgoingMail,
+  type ProviderErrorDetail,
   type ProviderMessage,
   type SentMail,
   type TokenSet,
@@ -26,12 +27,14 @@ import {
 
 /** A failure the fake can be told to produce next (provider codes, or a lost send answer). */
 export type FakeFailure = MailErrorCode | "outcome_unknown";
+/** DP-366: what the provider would have said with it (HTTP status, reason code, Retry-After). */
+export type FakeFailureDetail = ProviderErrorDetail & { status?: number };
 
 export class FakeMailServer {
   private readonly accounts = new Map<string, { address: string; send: boolean }[]>();
   private readonly codes = new Map<string, { address: string; send: boolean }>();
   private readonly boxes = new Map<string, ProviderMessage[]>();
-  private readonly failures = new Map<string, FakeFailure[]>();
+  private readonly failures = new Map<string, { code: FakeFailure; detail: FakeFailureDetail }[]>();
   /** CRM R3: every e-mail the fake accepted (tests read recipients, subject, reply, MIME-free). */
   readonly sent: (OutgoingMail & SentMail & { address: string })[] = [];
   /** CRM R3: how the sent copy appears in the mailbox for the sync (see the class comment). */
@@ -82,14 +85,22 @@ export class FakeMailServer {
     return id;
   }
 
-  /** The next provider call for this mailbox fails with `code`. */
-  failNext(address: string, code: FakeFailure): void {
+  /**
+   * The next provider call for this mailbox fails with `code`. DP-366: `detail` adds what the
+   * provider said (HTTP status, its reason code, Retry-After) as a real adapter reports it.
+   */
+  failNext(address: string, code: FakeFailure, detail: FakeFailureDetail = {}): void {
     const list = this.failures.get(address.toLowerCase()) ?? [];
-    list.push(code);
+    list.push({ code, detail });
     this.failures.set(address.toLowerCase(), list);
   }
 
   takeFailure(address: string): FakeFailure | undefined {
+    return this.takeFailureDetail(address)?.code;
+  }
+
+  /** DP-366: the next failure with its detail (the sync's `changes` reports both). */
+  takeFailureDetail(address: string): { code: FakeFailure; detail: FakeFailureDetail } | undefined {
     return this.failures.get(address)?.shift();
   }
 
@@ -152,8 +163,14 @@ export class FakeMailAdapter implements MailProviderAdapter {
   ): Promise<ChangePage> {
     const address = addressOfToken(accessToken);
     this.server.calls.push({ address, cursor });
-    const failure = this.server.takeFailure(address);
-    if (failure) throw new MailProviderError(failure === "outcome_unknown" ? "timeout" : failure);
+    const failure = this.server.takeFailureDetail(address);
+    if (failure) {
+      throw new MailProviderError(
+        failure.code === "outcome_unknown" ? "timeout" : failure.code,
+        failure.detail.status ?? null,
+        failure.detail,
+      );
+    }
     const from = cursor === null ? 0 : Number(cursor);
     if (!Number.isInteger(from) || from < 0) throw new MailProviderError("cursor_expired");
     const all = this.server.messages(address);
