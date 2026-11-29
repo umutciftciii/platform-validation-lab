@@ -64,7 +64,7 @@ const cal = await import("../lib/crm-calendar");
 const client = await import("../lib/crm-calendar-sync-client");
 const { default: CalendarPage } = await import("../app/(console)/crm/calendar/page");
 const { default: MeetingPage } = await import("../app/(console)/crm/calendar/[id]/page");
-const { default: CallbackPage } = await import("../app/(console)/crm/calendar/callback/page");
+const { default: CallbackPage } = await import("../app/(oauth-return)/crm/calendar/callback/page");
 const { ConnectionList } = await import("../components/crm/calendar-connections");
 const { MeetingCalendarSync } = await import("../components/crm/meeting-calendar-sync");
 
@@ -372,10 +372,15 @@ describe("CRM R2 a meeting's calendar state", () => {
     expect(off).not.toContain('id="external"');
   });
 
-  it("the callback page exists only while the module is on", async () => {
+  it("the callback page is only the frame and needs no session (DP-365: the API decides)", async () => {
+    // The provider's cross-site return carries no SameSite=Strict cookie: the page must render
+    // without the session; the module switch and the session are checked by the API on the post.
     expect(html(await CallbackPage())).toContain("Connecting your calendar");
     ui.calendarSync = false;
-    await expect(CallbackPage()).rejects.toThrow("NEXT_NOT_FOUND");
+    const out = html(await CallbackPage());
+    expect(out).toContain("Connecting your calendar");
+    expect(out).toContain("Finishing the connection");
+    expect(out).not.toMatch(/<form|state=|code=/);
   });
 });
 

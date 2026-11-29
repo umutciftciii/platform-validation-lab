@@ -137,6 +137,9 @@ export const crmCalendarSync: Messages["crmCalendarSync"] = {
     failed: "Takvim bağlanamadı.",
     missing: "Bu sayfayı, erişimi onayladıktan sonra sağlayıcı açar. CRM takviminden başlayın.",
     back: "Takvime dön",
+    signedOut:
+      "Konsolda oturumunuz açık değil (veya oturumunuz sona erdi); takvim bağlanmadı. Oturum açın, sonra bağlantıyı CRM takviminden yeniden başlatın.",
+    signIn: "Oturum aç",
   },
   errorCodes: {
     token_revoked: "Sağlayıcı bağlantıyı artık kabul etmiyor.",
