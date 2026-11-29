@@ -184,6 +184,8 @@ model User {
   crmMailboxesDisconnected    CrmMailbox[]                  @relation("CrmMailboxDisconnectedBy")
   crmMailboxOAuthStates       CrmMailboxOAuthState[]
   crmEmailLinks               CrmEmailLink[]
+  /// CRM R3 (ADR-032 D18): e-mails this staff user sent (or tried to send) from the CRM.
+  crmEmailOutbound            CrmEmailOutbound[]            @relation("CrmEmailOutboundOwner")
   // CRM R1 (DP-351, ADR-032 D16): meetings the user is responsible for, created and last changed.
   crmMeetingsOwned            CrmMeeting[]                  @relation("CrmMeetingOwner")
   crmMeetingsCreated          CrmMeeting[]                  @relation("CrmMeetingCreatedBy")
@@ -265,6 +267,7 @@ model Site {
   crmEmailMessages             CrmEmailMessage[]
   crmEmailMailboxMessages      CrmEmailMailboxMessage[]
   crmEmailLinks                CrmEmailLink[]
+  crmEmailOutbound             CrmEmailOutbound[]
   crmMeetings                  CrmMeeting[]
   crmMeetingPeople             CrmMeetingPerson[]
   // CRM R2 (ADR-032 D17): the site's connected calendars and the meetings mapped to them.
@@ -2686,6 +2689,7 @@ model CrmCompany {
   activitiesFrom CrmActivity[] @relation("CrmActivityFromCompany")
   activitiesTo   CrmActivity[] @relation("CrmActivityToCompany")
   emailLinks     CrmEmailLink[]
+  emailOutbound  CrmEmailOutbound[]
   meetings       CrmMeeting[]
 
   @@unique([id, siteId])
@@ -2735,6 +2739,7 @@ model CrmPerson {
   activitiesFrom CrmActivity[]   @relation("CrmActivityFromPerson")
   activitiesTo   CrmActivity[]   @relation("CrmActivityToPerson")
   emailLinks     CrmEmailLink[]
+  emailOutbound  CrmEmailOutbound[]
   meetings       CrmMeetingPerson[]
 
   @@unique([id, siteId])
@@ -2904,6 +2909,9 @@ model CrmMailbox {
   /// The staff member who connected it; only they see its unlinked messages.
   ownerUserId       String             @db.Uuid
   status            CrmMailboxStatus   @default(CONNECTED)
+  /// CRM R3: the last consent granted sending (gmail.send / Mail.Send); false for read-only
+  /// consents (CRM-6), which need approving again before mail is sent.
+  sendScope         Boolean            @default(false)
   /// Encrypted OAuth tokens (secret-box, DP_EMAIL_ENC_KEYS); no SELECT for dp_app. Null once
   /// disconnected.
   tokenCiphertext   String?
@@ -2930,6 +2938,7 @@ model CrmMailbox {
   owner          User                     @relation("CrmMailboxOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
   disconnectedBy User?                    @relation("CrmMailboxDisconnectedBy", fields: [disconnectedById], references: [id], onDelete: Restrict)
   messages       CrmEmailMailboxMessage[]
+  outbound       CrmEmailOutbound[]
 
   @@unique([id, siteId])
   @@index([siteId, provider, address])
@@ -2981,12 +2990,16 @@ model CrmEmailMessage {
   attachments           Json
   /// A possible repeat of an e-mail logged by hand (CRM-4 CONTACT/EMAIL); both are kept.
   duplicateOfActivityId String?            @db.Uuid
+  /// CRM R3: written and sent from the CRM (not only found by the sync).
+  sentFromCrm           Boolean            @default(false)
   createdAt             DateTime           @default(now()) @db.Timestamptz(3)
 
   site        Site                     @relation(fields: [siteId], references: [id], onDelete: Restrict)
   duplicateOf CrmActivity?             @relation(fields: [duplicateOfActivityId], references: [id], onDelete: Restrict)
   mailboxes   CrmEmailMailboxMessage[]
   links       CrmEmailLink[]
+  sentFrom    CrmEmailOutbound[]       @relation("CrmEmailOutboundMessage")
+  repliedBy   CrmEmailOutbound[]       @relation("CrmEmailOutboundReplyTo")
 
   @@unique([id, siteId])
   @@unique([siteId, internetMessageId])
@@ -3014,6 +3027,67 @@ model CrmEmailMailboxMessage {
   @@unique([mailboxId, messageId])
   @@index([messageId, siteId])
   @@index([siteId])
+}
+
+/// CRM R3 (DP-353, ADR-032 D18): what a send from the CRM is.
+enum CrmEmailOutboundStatus {
+  /// Handed to the provider; no answer yet.
+  SENDING
+  /// The provider accepted it (its message id is known); the copy is stored as a CRM e-mail.
+  SENT
+  /// The provider refused it or did not answer; the reason code says whether a retry is safe.
+  FAILED
+}
+
+/// CRM R3 (DP-353, ADR-032 D18): one e-mail written in the CRM and sent from the author's own
+/// connected mailbox. Never marked SENT before the provider's answer; the sent copy becomes a
+/// "CrmEmailMessage" (OUTBOUND) found in that mailbox, so the sync does not import it twice.
+model CrmEmailOutbound {
+  id                String                 @id @db.Uuid
+  siteId            String                 @db.Uuid
+  mailboxId         String                 @db.Uuid
+  ownerUserId       String                 @db.Uuid
+  /// The author's own key of this send (the compose form's id): a repeated submit is one send.
+  clientKey         String                 @db.Uuid
+  status            CrmEmailOutboundStatus @default(SENDING)
+  toAddresses       String[]
+  ccAddresses       String[]
+  subject           String                 @db.VarChar(998)
+  bodyText          String
+  /// The e-mail answered (a message of the same mailbox); null for a new e-mail.
+  replyToMessageId  String?                @db.Uuid
+  /// The CRM record the e-mail was written from (linked once sent).
+  personId          String?                @db.Uuid
+  companyId         String?                @db.Uuid
+  /// The RFC 5322 Message-ID (lower case, without brackets) once the provider has given one.
+  internetMessageId String?                @db.VarChar(998)
+  providerMessageId String?                @db.VarChar(400)
+  /// The stored copy (SENT).
+  messageId         String?                @db.Uuid
+  attempts          Int                    @default(0)
+  /// A reason code (never a provider message).
+  lastErrorCode     String?                @db.VarChar(64)
+  lastAttemptAt     DateTime?              @db.Timestamptz(3)
+  sentAt            DateTime?              @db.Timestamptz(3)
+  createdAt         DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime               @default(now()) @db.Timestamptz(3)
+
+  site    Site             @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  owner   User             @relation("CrmEmailOutboundOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  mailbox CrmMailbox       @relation(fields: [mailboxId, siteId], references: [id, siteId], onDelete: Restrict)
+  message CrmEmailMessage? @relation("CrmEmailOutboundMessage", fields: [messageId, siteId], references: [id, siteId], onDelete: Restrict)
+  replyTo CrmEmailMessage? @relation("CrmEmailOutboundReplyTo", fields: [replyToMessageId, siteId], references: [id, siteId], onDelete: Restrict)
+  person  CrmPerson?       @relation(fields: [personId, siteId], references: [id, siteId], onDelete: Restrict)
+  company CrmCompany?      @relation(fields: [companyId, siteId], references: [id, siteId], onDelete: Restrict)
+
+  @@unique([ownerUserId, clientKey])
+  @@index([mailboxId, siteId])
+  @@index([siteId, status])
+  @@index([ownerUserId, createdAt])
+  @@index([messageId, siteId])
+  @@index([replyToMessageId, siteId])
+  @@index([personId, siteId])
+  @@index([companyId, siteId])
 }
 
 /// CRM-6: an e-mail linked to (confirmed) or suggested for a person or a company of its site.

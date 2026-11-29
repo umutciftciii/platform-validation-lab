@@ -297,7 +297,7 @@ const gmailFull = (id: string, labels: string[] = ["INBOX"]) => ({
 describe("CRM-6 Gmail adapter", () => {
   const client = { clientId: "gid-12345678", clientSecret: FAKE_SECRET };
 
-  it("builds the consent URL with PKCE, offline access and the read-only scope only", () => {
+  it("builds the consent URL with PKCE, offline access, the read scope and (CRM R3) send", () => {
     const url = new URL(
       new GmailAdapter(client).authorizeUrl({
         state: "st",
@@ -313,7 +313,8 @@ describe("CRM-6 Gmail adapter", () => {
       code_challenge_method: "S256",
       access_type: "offline",
       prompt: "consent",
-      scope: "https://www.googleapis.com/auth/gmail.readonly",
+      scope:
+        "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send",
       response_type: "code",
     });
   });
@@ -475,7 +476,7 @@ describe("CRM-6 Microsoft Graph adapter", () => {
     tenant: "organizations",
   };
 
-  it("builds the consent URL with PKCE and read-only scopes", () => {
+  it("builds the consent URL with PKCE, Mail.Read and (CRM R3) Mail.Send", () => {
     const url = new URL(
       new MicrosoftAdapter(client).authorizeUrl({
         state: "st",
@@ -487,7 +488,7 @@ describe("CRM-6 Microsoft Graph adapter", () => {
       "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize",
     );
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
-      scope: "offline_access User.Read Mail.Read",
+      scope: "offline_access User.Read Mail.Read Mail.Send",
       code_challenge_method: "S256",
       response_mode: "query",
     });

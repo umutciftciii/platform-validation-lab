@@ -1525,7 +1525,8 @@ describe("CRM-1 static rules", () => {
     // actions, profile meetings and the meetings client (+9).
     // CRM R2: the calendar callback page, the connections, callback and meeting calendar
     // components, and the calendar-sync client (+5).
-    expect(files.length).toBe(46);
+    // CRM R3: the compose page and the compose and outbox components (+3).
+    expect(files.length).toBe(49);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });

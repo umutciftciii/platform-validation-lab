@@ -1,7 +1,13 @@
 /**
- * CRM-6 (ADR-032 D15): Gmail / Google Workspace through the Gmail API, read-only
- * (`gmail.readonly`). Consent at accounts.google.com with PKCE, `access_type=offline` and
- * `prompt=consent` (a refresh token every time).
+ * CRM-6 (ADR-032 D15): Gmail / Google Workspace through the Gmail API. Consent at
+ * accounts.google.com with PKCE, `access_type=offline` and `prompt=consent` (a refresh token every
+ * time). Scopes: `gmail.readonly` (required: synchronisation) and, since CRM R3 (ADR-032 D18),
+ * `gmail.send` (sending only; Google may let the user leave it out: the mailbox then reads but
+ * does not send, and the owner approves again to send).
+ *
+ * Sending (CRM R3): `users.messages.send` with the RFC 5322 text (mime.ts) and, for a reply, the
+ * answered message's thread id plus In-Reply-To / References; the accepted message's id and
+ * thread id come back, its Message-ID is read afterwards (format=metadata, best effort).
  *
  * Sync position (opaque cursor, JSON): the first sync lists the messages of the last N days
  * (`newer_than:Nd`, not chats, drafts, spam or trash) page by page, remembering the mailbox's
@@ -14,14 +20,19 @@ import {
   type CallOptions,
   type ChangePage,
   type FetchLike,
+  type GrantedAccess,
   type MailProviderAdapter,
+  type OutgoingMail,
   type ProviderMessage,
+  type SentMail,
   type TokenSet,
 } from "./types.js";
-import { getJson, postForm, tokenSet } from "./http.js";
+import { getJson, postForm, sendJson, sendRefusal, tokenSet } from "./http.js";
+import { buildMime } from "../mime.js";
 import type { OAuthClient } from "../config.js";
 
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 const AUTH = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN = "https://oauth2.googleapis.com/token";
 const REVOKE = "https://oauth2.googleapis.com/revoke";
@@ -187,8 +198,8 @@ export class GmailAdapter implements MailProviderAdapter {
       client_id: this.client.clientId,
       redirect_uri: input.redirectUri,
       response_type: "code",
-      // Read-only mail and nothing else (the address comes from the Gmail profile).
-      scope: GMAIL_SCOPE,
+      // Reading (sync) and sending (CRM R3); the address comes from the Gmail profile.
+      scope: `${GMAIL_SCOPE} ${GMAIL_SEND_SCOPE}`,
       state: input.state,
       code_challenge: input.codeChallenge,
       code_challenge_method: "S256",
@@ -202,7 +213,7 @@ export class GmailAdapter implements MailProviderAdapter {
   async exchangeCode(
     input: { code: string; codeVerifier: string; redirectUri: string },
     opts: CallOptions,
-  ): Promise<TokenSet> {
+  ): Promise<TokenSet & GrantedAccess> {
     const { body } = await postForm(
       this.fetchImpl,
       TOKEN,
@@ -216,9 +227,9 @@ export class GmailAdapter implements MailProviderAdapter {
       },
       opts.signal,
     );
-    const scope = String((body as Record<string, unknown> | null)?.["scope"] ?? "");
-    if (!scope.split(/\s+/).includes(GMAIL_SCOPE)) throw new MailProviderError("permission_denied");
-    return tokenSet(body, null);
+    const scopes = String((body as Record<string, unknown> | null)?.["scope"] ?? "").split(/\s+/);
+    if (!scopes.includes(GMAIL_SCOPE)) throw new MailProviderError("permission_denied");
+    return { ...tokenSet(body, null), canSend: scopes.includes(GMAIL_SEND_SCOPE) };
   }
 
   async refresh(refreshToken: string, opts: CallOptions): Promise<TokenSet> {
@@ -341,6 +352,43 @@ export class GmailAdapter implements MailProviderAdapter {
       ? { v: 1, phase: "history", h: cursor.h, p: hist.nextPageToken }
       : { v: 1, phase: "history", h: /^\d{1,30}$/.test(latest) ? latest : cursor.h };
     return { messages, cursor: JSON.stringify(next), more: !!hist?.nextPageToken };
+  }
+
+  async send(accessToken: string, mail: OutgoingMail, opts: CallOptions): Promise<SentMail> {
+    const raw = Buffer.from(buildMime(mail), "utf8").toString("base64url");
+    let res: { id?: string; threadId?: string } | null;
+    try {
+      res = (await sendJson(
+        this.fetchImpl,
+        "POST",
+        `${API}/messages/send`,
+        accessToken,
+        { raw, ...(mail.reply?.providerThreadId ? { threadId: mail.reply.providerThreadId } : {}) },
+        opts.signal,
+      )) as typeof res;
+    } catch (error) {
+      throw sendRefusal(error);
+    }
+    if (!res?.id) throw new MailProviderError("bad_response");
+    // The Message-ID Gmail kept or gave (best effort: the send already succeeded).
+    let internetMessageId: string | null = null;
+    try {
+      const meta = (await getJson(
+        this.fetchImpl,
+        `${API}/messages/${encodeURIComponent(res.id)}?format=metadata&metadataHeaders=Message-ID`,
+        accessToken,
+        opts.signal,
+      )) as { payload?: Part };
+      internetMessageId =
+        header(meta?.payload?.headers, "message-id")?.trim().replace(/^<|>$/g, "") || null;
+    } catch {
+      internetMessageId = null;
+    }
+    return {
+      providerMessageId: res.id,
+      providerThreadId: res.threadId ?? mail.reply?.providerThreadId ?? null,
+      internetMessageId,
+    };
   }
 
   async revoke(token: string, opts: CallOptions): Promise<boolean> {

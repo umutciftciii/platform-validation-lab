@@ -12,7 +12,7 @@ import {
 } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../../../components/catalog/parts";
 import { CompanyHistory } from "../../../../../components/crm/company-history";
-import { EmailThreads } from "../../../../../components/crm/email-parts";
+import { EmailThreads, SendEmailLink } from "../../../../../components/crm/email-parts";
 import { LeadRecords } from "../../../../../components/crm/lead-records";
 import { PersonCompany } from "../../../../../components/crm/person-company";
 import { PersonDetails } from "../../../../../components/crm/person-details";
@@ -199,7 +199,20 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
         }
         actions={
           p.canManage ? (
-            <PlanMeetingLink key="plan" href={`/crm/calendar/new?personId=${p.person.id}`} t={t} />
+            <span key="actions" className="flex flex-wrap gap-2">
+              <PlanMeetingLink
+                key="plan"
+                href={`/crm/calendar/new?personId=${p.person.id}`}
+                t={t}
+              />
+              {emailOn ? (
+                <SendEmailLink
+                  key="email"
+                  href={`/crm/email/compose?personId=${p.person.id}`}
+                  t={t}
+                />
+              ) : null}
+            </span>
           ) : undefined
         }
       />

@@ -8,14 +8,16 @@
  */
 import Link from "next/link";
 import type {
+  CrmEmailFolderResponse,
   CrmEmailLink,
   CrmEmailMessageSummary,
+  CrmEmailOverviewResponse,
   CrmEmailReviewResponse,
   CrmEmailThreadsResponse,
 } from "@dream/contracts";
 import type { Translate } from "../../lib/i18n/types";
 import { frameDocument } from "../../lib/crm-email-frame";
-import { cx, StatusPill } from "../ui";
+import { buttonStyles, cx, StatusPill } from "../ui";
 
 export function messageHref(id: string): string {
   return `/crm/email/messages/${encodeURIComponent(id)}`;
@@ -218,5 +220,130 @@ export function MessageBody({
     <p className="whitespace-pre-line break-words rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink">
       {text}
     </p>
+  );
+}
+
+/**
+ * CRM R3: the deployment's set-up next to the module switch — ready or not, each problem by
+ * variable name (never a value), the providers' missing variables, the redirect URI to register.
+ */
+export function SetupPanel({ overview, t }: { overview: CrmEmailOverviewResponse; t: Translate }) {
+  const { setup } = overview;
+  return (
+    <div className="space-y-3 text-sm">
+      <p className={setup.ready ? "text-success" : "font-medium text-danger"}>
+        {setup.ready ? t("crmEmail.setup.ready") : t("crmEmail.setup.notReady")}
+      </p>
+      <p className="text-ink-3">{t("crmEmail.setup.godMode")}</p>
+      {setup.problems.length ? (
+        <div key="problems">
+          <p className="font-medium text-ink">{t("crmEmail.setup.problems")}</p>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-ink-2">
+            {setup.problems.map((p) => (
+              <li key={`${p.code}-${p.variable}`}>
+                {t(`crmEmail.setup.problem.${p.code}`, { variable: p.variable })}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {overview.providers.some((p) => p.missing.length) ? (
+        <ul key="missing" className="space-y-1 text-ink-2">
+          {overview.providers
+            .filter((p) => p.missing.length)
+            .map((p) => (
+              <li key={p.provider}>
+                <span className="font-medium">{t(`crmEmail.providers.${p.provider}`)}</span>
+                <span>{": "}</span>
+                <code className="break-all text-xs">
+                  {t("crmEmail.setup.missingVars", { variables: p.missing.join(", ") })}
+                </code>
+              </li>
+            ))}
+        </ul>
+      ) : null}
+      <div>
+        <p className="font-medium text-ink">{t("crmEmail.setup.redirect")}</p>
+        <code className="mt-1 block break-all rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink">
+          {setup.redirectUri}
+        </code>
+        <p className="mt-1 text-xs text-ink-3">{t("crmEmail.setup.redirectHint")}</p>
+      </div>
+      {setup.sendRestricted ? (
+        <p key="restricted" className="text-xs text-ink-3">
+          {t("crmEmail.setup.restricted")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** CRM R3: the inbox or sent list of the caller's mailboxes. */
+export function FolderList({
+  data,
+  t,
+  date,
+  olderHref,
+}: {
+  data: CrmEmailFolderResponse;
+  t: Translate;
+  date: Intl.DateTimeFormat;
+  olderHref: string | null;
+}) {
+  if (data.items.length === 0) {
+    return (
+      <div className="rounded-xl border border-dashed border-line-strong p-4">
+        <p className="text-sm font-medium text-ink">{t("crmEmail.folders.empty")}</p>
+        <p className="mt-1 text-sm text-ink-3">{t("crmEmail.folders.emptyText")}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <ul className="space-y-2">
+        {data.items.map(({ message, linked, suggestions, sentFromCrm }) => (
+          <li key={message.id} className="rounded-xl border border-line p-1">
+            <ol>
+              <MessageRow m={message} t={t} date={date} />
+            </ol>
+            <p className="flex flex-wrap items-center gap-2 px-3 pb-2">
+              <StatusPill tone={linked ? "success" : "neutral"}>
+                {linked ? t("crmEmail.folders.linked") : t("crmEmail.folders.notLinked")}
+              </StatusPill>
+              {suggestions > 0 ? (
+                <StatusPill key="sugg" tone="amber">
+                  {t("crmEmail.folders.suggestions", { count: suggestions })}
+                </StatusPill>
+              ) : null}
+              {sentFromCrm ? (
+                <StatusPill key="crm" tone="petrol">
+                  {t("crmEmail.folders.sentFromCrm")}
+                </StatusPill>
+              ) : null}
+            </p>
+          </li>
+        ))}
+      </ul>
+      {olderHref ? (
+        <Link
+          href={olderHref}
+          className="text-sm text-petrol-strong underline-offset-2 hover:underline"
+        >
+          {t("crmEmail.folders.older")}
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * CRM R3: "Send e-mail" on a company or person profile (the compose form, recipient filled in).
+ * A real send through the owner's mailbox — logging an e-mail by hand stays in the quick add.
+ */
+export function SendEmailLink({ href, t }: { href: string; t: Translate }) {
+  return (
+    <Link href={href} className={buttonStyles.secondary}>
+      <span>{t("crmEmail.profile.send")}</span>
+    </Link>
   );
 }

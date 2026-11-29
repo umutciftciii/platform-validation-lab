@@ -8,6 +8,10 @@
  * CRM-6 (ADR-032 D15): e-mails synchronised from connected mailboxes (source `mail`) are EMAIL
  * entries marked "Synchronised", with a link to the message page; a possible repeat of an e-mail
  * logged by hand is marked too (both are kept).
+ *
+ * CRM R3 (ADR-032 D18): an e-mail written and sent from the CRM is marked "Sent from CRM" instead
+ * of "Synchronised", and an e-mail logged by hand is marked "Logged by hand" (it sent nothing), so
+ * the three never look alike.
  */
 import Link from "next/link";
 import {
@@ -151,8 +155,14 @@ export function TimelineEntry({
           </span>
         ) : null}
         {e.mail ? (
-          <StatusPill key="synced" tone="neutral">
-            {t("crmEmail.timeline.synced")}
+          <StatusPill key="synced" tone={e.mail.sentFromCrm ? "petrol" : "neutral"}>
+            {e.mail.sentFromCrm
+              ? t("crmEmail.timeline.sentFromCrm")
+              : t("crmEmail.timeline.synced")}
+          </StatusPill>
+        ) : e.type === "EMAIL" ? (
+          <StatusPill key="manual" tone="neutral">
+            {t("crmEmail.timeline.loggedByHand")}
           </StatusPill>
         ) : null}
         {e.mail?.possibleDuplicateOf ? (
