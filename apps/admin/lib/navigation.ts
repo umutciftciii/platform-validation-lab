@@ -204,12 +204,13 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         label: en.nav.items.settings.label,
         icon: "settings",
         summary: en.nav.items.settings.summary,
-        ready: false,
+        // A1 (DP-117, ADR-033): Settings → Account (the user menu's "Account settings" too).
+        ready: true,
       },
     ],
   },
   {
-    // DP-110 (ADR-018): God Mode of the system owner.
+    // DP-110 (ADR-018): the system owner's system administration.
     id: "owner",
     label: en.nav.groups.owner,
     items: [

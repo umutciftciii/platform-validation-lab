@@ -254,6 +254,9 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     // the existing texts it changes are item 7A's (CRMR4_CHANGED).
     const crmR4 = (k: string) => k.startsWith("crmTasks.");
     expect(Object.keys(before).filter(crmR4)).toEqual([]);
+    // A1 (DP-117, ADR-033) adds Settings → Account (one module, account.*); no existing text changes.
+    const a1 = (k: string) => k.startsWith("account.");
+    expect(Object.keys(before).filter(a1)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -267,7 +270,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !crm6(k) &&
           !crmR1(k) &&
           !crmR2(k) &&
-          !crmR4(k),
+          !crmR4(k) &&
+          !a1(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",
