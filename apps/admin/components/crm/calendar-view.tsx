@@ -5,8 +5,8 @@
  * that day for staff who may plan.
  */
 import Link from "next/link";
-import type { CrmMeeting } from "@dream/contracts";
-import { meetingDays, type CalendarView, type DayKey } from "../../lib/crm-calendar";
+import type { CrmMeeting, CrmTask } from "@dream/contracts";
+import { dayKey, meetingDays, type CalendarView, type DayKey } from "../../lib/crm-calendar";
 import type { Translate } from "../../lib/i18n/types";
 import { Icon } from "../icons";
 import { cx, StatusPill, type PillTone } from "../ui";
@@ -69,11 +69,57 @@ function Chip({
   );
 }
 
+/**
+ * CRM R4 (ADR-032 D19): a task on its due day — told apart from meetings by its shape (dashed
+ * outline, list icon), its label ("Task") and its time ("due …"); overdue tasks in the warning
+ * colour with the word, done tasks crossed out.
+ */
+function TaskChip({
+  task,
+  f,
+  t,
+  wide = false,
+}: {
+  task: CrmTask;
+  f: CalendarFormats;
+  t: Translate;
+  wide?: boolean;
+}) {
+  const done = task.status === "DONE";
+  const time = f.time.format(new Date(task.dueAt));
+  return (
+    <Link
+      href={`/crm/tasks/${task.id}`}
+      title={`${t("crmTasks.calendar.taskDue", { time })} · ${task.title}`}
+      className={cx(
+        "flex min-w-0 gap-1 rounded-md border border-dashed bg-surface px-1.5 py-0.5 text-xs leading-snug transition-colors hover:bg-surface-2",
+        wide ? "flex-wrap items-start px-2.5 py-2 text-sm" : "items-center",
+        task.overdue ? "border-amber text-amber-ink" : "border-line-strong text-ink-2",
+        done && "text-ink-3 line-through",
+      )}
+    >
+      <Icon name={done ? "check" : "list"} size={wide ? 14 : 12} className="shrink-0" />
+      <span className="sr-only">{t("crmTasks.calendar.task")}: </span>
+      <span className="shrink-0 tabular-nums font-medium">{time}</span>
+      <span className={wide ? "min-w-0 basis-full break-words font-medium text-ink" : "truncate"}>
+        {task.title}
+      </span>
+      {task.overdue ? (
+        <span key="overdue" className="sr-only">
+          {" "}
+          · {t("crmTasks.detail.overdue")}
+        </span>
+      ) : null}
+    </Link>
+  );
+}
+
 export function CalendarGrid({
   view,
   days,
   focus,
   meetings,
+  tasks = [],
   conflicts,
   f,
   t,
@@ -85,6 +131,8 @@ export function CalendarGrid({
   /** The day the view is about (its month is the month of a month view). */
   focus: DayKey;
   meetings: readonly CrmMeeting[];
+  /** CRM R4: tasks due in the range, shown on their due day. */
+  tasks?: readonly CrmTask[];
   conflicts: ReadonlySet<string>;
   f: CalendarFormats;
   t: Translate;
@@ -96,6 +144,11 @@ export function CalendarGrid({
   const byDay = new Map<DayKey, CrmMeeting[]>();
   for (const m of meetings) {
     for (const d of meetingDays(m, days)) byDay.set(d, [...(byDay.get(d) ?? []), m]);
+  }
+  const tasksByDay = new Map<DayKey, CrmTask[]>();
+  for (const task of tasks) {
+    const d = dayKey(new Date(task.dueAt));
+    tasksByDay.set(d, [...(tasksByDay.get(d) ?? []), task]);
   }
   const header = days.slice(0, 7);
 
@@ -113,6 +166,9 @@ export function CalendarGrid({
         <ol className="grid grid-cols-7">
           {days.map((d) => {
             const list = byDay.get(d) ?? [];
+            const dayTasks = tasksByDay.get(d) ?? [];
+            const shownTasks = dayTasks.slice(0, Math.max(0, 3 - Math.min(list.length, 3)) || 1);
+            const hidden = Math.max(0, list.length - 3) + (dayTasks.length - shownTasks.length);
             const outside = d.slice(0, 7) !== month;
             return (
               <li
@@ -155,13 +211,18 @@ export function CalendarGrid({
                       <Chip m={m} f={f} conflict={conflicts.has(m.id)} t={t} />
                     </li>
                   ))}
-                  {list.length > 3 ? (
+                  {shownTasks.map((task) => (
+                    <li key={`task-${task.id}`}>
+                      <TaskChip task={task} f={f} t={t} />
+                    </li>
+                  ))}
+                  {hidden > 0 ? (
                     <li key="more">
                       <Link
                         href={`/crm/calendar?view=day&date=${d}`}
                         className="block px-1.5 text-xs text-ink-3 hover:text-ink"
                       >
-                        {t("crmMeetings.calendar.more", { n: list.length - 3 })}
+                        {t("crmMeetings.calendar.more", { n: hidden })}
                       </Link>
                     </li>
                   ) : null}
@@ -186,6 +247,9 @@ export function CalendarGrid({
         {days.map((d) => {
           const list = (byDay.get(d) ?? []).sort(
             (a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt),
+          );
+          const dayTasks = (tasksByDay.get(d) ?? []).sort(
+            (a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt),
           );
           return (
             <li
@@ -260,10 +324,19 @@ export function CalendarGrid({
                     </li>
                   ))}
                 </ul>
-              ) : view === "day" ? (
+              ) : view === "day" && dayTasks.length === 0 ? (
                 <p key="none" className="p-4 text-sm text-ink-3">
                   {t("crmMeetings.calendar.noMeetingsDay")}
                 </p>
+              ) : null}
+              {dayTasks.length ? (
+                <ul key="tasks" className="space-y-2 px-2 pb-2">
+                  {dayTasks.map((task) => (
+                    <li key={task.id}>
+                      <TaskChip task={task} f={f} t={t} wide />
+                    </li>
+                  ))}
+                </ul>
               ) : null}
             </li>
           );

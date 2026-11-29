@@ -254,7 +254,8 @@ describe("CRM R3 the e-mail page", () => {
     expect(out).toContain("configured wrongly");
     expect(out).toContain("Not ready yet");
     expect(out).toContain("DP_EMAIL_ENC_KEYS is not set.");
-    expect(out).toContain("God Mode");
+    expect(out).toContain("(System Administration)");
+    expect(out).not.toContain("God Mode");
     expect(out).toContain("https://localhost:3114/crm/email/callback");
     expect(out).toContain("allow-list");
   });

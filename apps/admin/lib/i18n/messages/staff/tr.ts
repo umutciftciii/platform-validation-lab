@@ -41,7 +41,7 @@ export const staff: Messages["staff"] = {
     system_owner: {
       name: "Sistem sahibi",
       description:
-        "Sistem sahibinin tam yetki modu (God Mode): tüm modüller, tüm siteler, tüm veriler ve yönetim, modül anahtarları ve korumalı denetim kaydı. Hiçbir zaman atanmaz; atanmış tek sistem sahibinde bulunur (DP-108).",
+        "Sistem sahibinin tam yetkisi (Sistem Yönetimi): tüm modüller, tüm siteler, tüm veriler ve yönetim, modül anahtarları ve korumalı denetim kaydı. Hiçbir zaman atanmaz; atanmış tek sistem sahibinde bulunur (DP-108).",
     },
     platform_super_admin: {
       name: "Platform süper yöneticisi",

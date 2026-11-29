@@ -45,7 +45,7 @@ export const staff = {
     system_owner: {
       name: "System Owner",
       description:
-        "God Mode of the system owner: every module, every site, all data and administration, module switches and the protected audit stream. Never assigned; held by the one designated owner (DP-108).",
+        "Full authority of the system owner (system administration): every module, every site, all data and administration, module switches and the protected audit stream. Never assigned; held by the one designated owner (DP-108).",
     },
     platform_super_admin: {
       name: "Platform Super Admin",

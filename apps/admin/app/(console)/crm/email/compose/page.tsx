@@ -41,13 +41,23 @@ export default async function ComposePage({ searchParams }: PageProps<"/crm/emai
     : t("crmEmail.compose.title");
   if (!res.ok) {
     if (res.status === 404 && params.size === 0) notFound();
+    // CRM R4 (item 7B): name what was not found — the e-mail being answered, the person or the
+    // company the e-mail is written to (a reply is checked first: it is what the page is about).
+    const missing = params.has("replyTo")
+      ? {
+          title: t("crmEmail.compose.messageNotFound"),
+          text: t("crmEmail.compose.messageNotFoundText"),
+        }
+      : params.has("personId")
+        ? { title: t("crm.person.notFound"), text: t("crm.person.notFoundTextManual") }
+        : { title: t("crm.detail.notFound"), text: t("crm.detail.notFoundText") };
     return (
       <div className="space-y-8">
         <PageHeader icon="mail" title={title} back={back} />
         <div className="rounded-2xl border border-dashed border-line-strong bg-surface">
           {res.status === 404 || res.status === 403 ? (
-            <EmptyState icon="mail" title={t("crm.detail.notFound")}>
-              {t("crm.detail.notFoundText")}
+            <EmptyState icon="mail" title={missing.title}>
+              {missing.text}
             </EmptyState>
           ) : (
             <ErrorState title={t("crmEmail.page.loadFailed")}>

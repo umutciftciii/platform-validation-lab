@@ -25,6 +25,12 @@ import { CrmManualService } from "./crm-manual.service.js";
 import { AdminCrmMeetingsController } from "./crm-meetings.controller.js";
 import { CrmMeetingsService } from "./crm-meetings.service.js";
 import { CrmPeopleService } from "./crm-people.service.js";
+import {
+  AdminCrmAgendaController,
+  AdminCrmNotificationsController,
+  AdminCrmTasksController,
+} from "./crm-tasks.controller.js";
+import { CrmTasksService } from "./crm-tasks.service.js";
 import { CrmTimelineService } from "./crm-timeline.service.js";
 
 // CRM 360° (CRM-1, ADR-032): companies and account owners on top of the lead core. Core module
@@ -40,6 +46,8 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
 // CRM R1 (DP-351, ADR-032 D16): CrmMeetingsService plans meetings and reads the CRM calendar.
 // CRM R2 (DP-352, ADR-032 D17): the optional calendar integration (module "calendar_sync", OFF by
 // default): Google / Microsoft calendar connections and the worker writing meetings there.
+// CRM R4 (DP-354, ADR-032 D19): CrmTasksService — follow-up tasks, in-app reminders (meetings'
+// and tasks') and the agenda of the overview; core CRM (no module switch, no worker).
 // EMAIL_CONFIG and CALENDAR_CONFIG are validated at start-up: with DP_EMAIL_TRANSPORT=off and
 // DP_CALENDAR_TRANSPORT=off (the defaults) nothing is needed.
 @Module({
@@ -47,6 +55,9 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
   controllers: [
     AdminCrmController,
     AdminCrmMeetingsController,
+    AdminCrmTasksController,
+    AdminCrmNotificationsController,
+    AdminCrmAgendaController,
     AdminCrmEmailController,
     AdminCrmCalendarController,
   ],
@@ -57,6 +68,7 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     CrmTimelineService,
     CrmManualService,
     CrmMeetingsService,
+    CrmTasksService,
     {
       provide: EMAIL_CONFIG,
       inject: [API_CONFIG],
