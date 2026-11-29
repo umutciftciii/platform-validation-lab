@@ -185,7 +185,19 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
         </div>
         <div className="min-w-0 space-y-6">
           <Panel id="links" title={t("crmEmail.links.title")}>
-            <EmailLinks messageId={m.id} siteId={siteId} links={links} canLink={canLink} />
+            <EmailLinks
+              messageId={m.id}
+              siteId={siteId}
+              links={links}
+              canLink={canLink}
+              newPerson={
+                m.direction === "INBOUND"
+                  ? { address: m.from.address, name: m.from.name }
+                  : m.to[0] && !inMyMailboxes.some((b) => b.address === m.to[0])
+                    ? { address: m.to[0], name: null }
+                    : null
+              }
+            />
           </Panel>
           <Panel id="thread" title={t("crmEmail.message.thread")}>
             {thread.length ? (

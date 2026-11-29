@@ -52,6 +52,7 @@ import {
   type StoreResult,
 } from "./email-sql.js";
 import { toStoreMessage } from "./normalize.js";
+import { EmailProviderClients } from "./provider-settings.js";
 import { EMAIL_CONFIG, MAIL_ADAPTERS, type MailAdapters } from "./providers/registry.js";
 import { MailProviderError, needsReauth } from "./providers/types.js";
 import { retrySecondsFor } from "./sync-retry.js";
@@ -81,6 +82,7 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
     @Inject(PlatformModuleService) private readonly modules: PlatformModuleService,
     @Inject(EMAIL_CONFIG) private readonly config: EmailConfig,
     @Inject(MAIL_ADAPTERS) private readonly adapters: MailAdapters,
+    @Inject(EmailProviderClients) private readonly clients: EmailProviderClients,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -120,6 +122,8 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
   private async run(): Promise<SyncRunSummary> {
     const summary: SyncRunSummary = { pages: 0, stored: 0, failed: 0, reauth: 0 };
     if (this.config.transport === "off") return summary;
+    // EMAIL-SETUP E1: the platform's OAuth clients as the system owner set them (or .env).
+    await this.clients.ready();
     for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
       const claimed = await this.prisma.$transaction((tx) => sqlSyncClaim(tx, LEASE_SECONDS), {
         timeout: 10_000,
@@ -216,6 +220,7 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
           skipped: r.skipped ?? 0,
           linked: r.linked ?? 0,
           suggested: r.suggested ?? 0,
+          unlinked: r.unlinked ?? 0,
         });
       }
       return "ok";

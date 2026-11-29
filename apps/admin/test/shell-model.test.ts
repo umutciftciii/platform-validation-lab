@@ -48,7 +48,17 @@ describe("navigation", () => {
       "/ai",
       "/settings",
       "/owner",
+      // EMAIL-SETUP E1 (ADR-032 D20): System administration → E-mail integrations.
+      "/owner/email-integrations",
     ]);
+  });
+
+  it("shows E-mail integrations to the system owner only (EMAIL-SETUP E1)", () => {
+    const hrefs = (owner: boolean) =>
+      navGroupsFor(owner, false).flatMap((g) => g.items.map((i) => i.href));
+    expect(hrefs(true)).toContain("/owner/email-integrations");
+    expect(hrefs(false)).not.toContain("/owner/email-integrations");
+    expect(hrefs(false)).not.toContain("/owner");
   });
 
   it("hides the AI Center unless the session's aiCenter feature is on (DP-287)", () => {

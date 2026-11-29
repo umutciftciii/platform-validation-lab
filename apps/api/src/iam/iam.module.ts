@@ -54,6 +54,8 @@ import { PlatformModuleService } from "./platform-modules.js";
     PublicSiteService,
     PublicRateLimitService,
     PlatformModuleService,
+    // EMAIL-SETUP E1: the owner gate of System administration → E-mail integrations (CrmModule).
+    OwnerService,
   ],
 })
 export class IamModule {}

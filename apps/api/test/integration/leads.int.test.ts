@@ -53,6 +53,10 @@ import {
   CrmEmailFolderResponseSchema,
   CrmEmailOutboxResponseSchema,
   CrmEmailSendResponseSchema,
+  CrmEmailPersonCreatedResponseSchema,
+  EmailIntegrationChangeResponseSchema,
+  EmailIntegrationDiagnosisSchema,
+  EmailIntegrationsResponseSchema,
   CrmMailboxResponseSchema,
   CrmCalendarCallbackResponseSchema,
   CrmCalendarConnectResponseSchema,
@@ -8161,7 +8165,8 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     });
 
     const r1 = await sync.runOnce();
-    expect(r1).toMatchObject({ failed: 0, stored: 5 });
+    // EMAIL-SETUP E1: g5 (matches no record) is kept too, unlinked.
+    expect(r1).toMatchObject({ failed: 0, stored: 6 });
     const rows = await owner.crmEmailMessage.findMany({
       include: { links: true, mailboxes: true },
     });
@@ -8175,8 +8180,10 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     ] as const) {
       msgId[key] = bySubject.get(subject)!.id;
     }
-    // Not concerning the CRM: not stored at all.
-    expect(bySubject.has("Private")).toBe(false);
+    // EMAIL-SETUP E1: a received e-mail that concerns no record is kept, without any link (the
+    // owner's Inbox); before E1 it was not stored at all.
+    expect(bySubject.get("Private")?.links).toEqual([]);
+    msgId["g5"] = bySubject.get("Private")!.id;
     const links = (k: string) =>
       bySubject.get(rows.find((m) => m.id === msgId[k])!.subject)!.links.map((l) => ({
         person: l.personId,
@@ -8207,7 +8214,7 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     const box = await owner.crmMailbox.findUniqueOrThrow({ where: { id: mailbox } });
     expect(box).toMatchObject({
       status: "CONNECTED",
-      messagesStored: 5,
+      messagesStored: 6,
       failures: 0,
       lastErrorCode: null,
     });
@@ -8242,7 +8249,7 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
       }),
     );
     expect((await sync.runOnce()).stored).toBe(0);
-    expect(await owner.crmEmailMessage.count({ where: { siteId: BV } })).toBe(5);
+    expect(await owner.crmEmailMessage.count({ where: { siteId: BV } })).toBe(6);
     expect(await owner.crmEmailMailboxMessage.count({ where: { messageId: msgId["g1"] } })).toBe(2);
     // The audit of a run: counts only.
     const stored = await lastAudit("email.sync_stored");
@@ -8294,7 +8301,12 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     const review = CrmEmailReviewResponseSchema.parse(
       (await crm(mgr, "GET", "/email/review")).body,
     );
-    expect(review.items.map((i) => i.message.id).sort()).toEqual([msgId["g3"], msgId["g4"]].sort());
+    // EMAIL-SETUP E1: g5 (no record matched) waits for a link too.
+    expect(review.items.map((i) => i.message.id).sort()).toEqual(
+      [msgId["g3"], msgId["g4"], msgId["g5"]].sort(),
+    );
+    expect(review.items.find((i) => i.message.id === msgId["g5"])?.suggestions).toEqual([]);
+    expect((await crm(mgr2, "GET", `/email/messages/${msgId["g5"]}`)).status).toBe(404);
     const g3 = review.items.find((i) => i.message.id === msgId["g3"])!;
     expect(g3.suggestions.map((s) => s.person?.id).sort()).toEqual(
       [person["shared1"], person["shared2"]].sort(),
@@ -8314,7 +8326,8 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
       msgId["g4"],
     );
     const overview = CrmEmailOverviewResponseSchema.parse((await crm(mgr, "GET", "/email")).body);
-    expect(overview.reviewCount).toBe(2);
+    // EMAIL-SETUP E1: + g5.
+    expect(overview.reviewCount).toBe(3);
   });
 
   it("staff link, confirm and remove; an e-mail logged by hand is kept and flagged as a possible duplicate", async () => {
@@ -8929,10 +8942,12 @@ describe("CRM R3 e-mail sending: consent, compose, send, reply, failures, sync d
   it("asks for sending at consent; a read-only consent reads but cannot send until approved again", async () => {
     await switchModule(true);
     const overview = CrmEmailOverviewResponseSchema.parse((await crm(mgr, "GET", "/email")).body);
+    // EMAIL-SETUP E1: the redirect URI and set-up problems are the system owner's (staff: null).
     expect(overview.setup).toMatchObject({
       ready: true,
       problems: [],
-      redirectUri: `${ADMIN_ORIGIN}/crm/email/callback`,
+      redirectUri: null,
+      canManageSetup: false,
       sendRestricted: false,
     });
     expect(overview.providers.every((p) => p.missing.length === 0)).toBe(true);
@@ -9294,6 +9309,536 @@ describe("CRM R3 e-mail sending: consent, compose, send, reply, failures, sync d
     expect(await owner.crmEmailMessage.count()).toBe(messages);
     await switchModule(true);
     expect((await crm(mgr, "GET", "/email/outbox")).status).toBe(200);
+  });
+});
+
+describe("EMAIL-SETUP E1 central e-mail set-up, the real Inbox, isolation, reply recipients (ADR-032 D20, DP-368)", () => {
+  interface FakeServer {
+    nextAccount(provider: "GMAIL" | "MICROSOFT", address: string, grant?: { send?: boolean }): void;
+    deliver(address: string, message: Record<string, unknown>): string;
+    copyMode: "same" | "new_id" | "none";
+  }
+  interface SyncService {
+    runOnce(): Promise<{ pages: number; stored: number; failed: number; reauth: number }>;
+  }
+  let fake: FakeServer;
+  let sync: SyncService;
+  let god: Staff; // the designated system owner, fresh step-up
+  let staleGod: Staff; // the same owner, MFA verified two hours ago
+  let a: Staff; // sales_crm_user @ BV: mailbox A
+  let b: Staff; // sales_crm_user @ BV: mailbox B
+  let siteAdmin: Staff; // site_admin @ BV: mailbox status only
+  let comMgr: Staff; // sales_crm_user @ CORPORATE
+  let known: string;
+  let boxA: string;
+  const A = "e1.a@dream.test";
+  const B = "e1.b@dream.test";
+  const SECRET = ["e1", "secret", "value"].join("-") + "-9QzK";
+  const msg: Record<string, string> = {};
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const integrations = (who: Staff, method: "GET" | "POST", p = "", body?: unknown) =>
+    who.admin(method, `/owner/email-integrations${p}`, body);
+  const rule = (body: unknown) =>
+    (ErrorBodySchema.parse(body).error.details[0] as { rule?: string } | undefined)?.rule;
+  const switchModule = async (enabled: boolean) => {
+    await owner.$executeRaw`UPDATE "PlatformModuleState"
+      SET "enabled" = ${enabled}, "version" = "version" + 1, "reason" = 'EMAIL-SETUP E1 integration test'
+      WHERE "moduleKey" = 'email_tracking'`;
+  };
+  const due = async () => {
+    await owner.crmMailbox.updateMany({ data: { nextSyncAt: new Date(Date.now() - 1000) } });
+  };
+  const message = (over: Record<string, unknown>) => ({
+    providerThreadId: null,
+    internetMessageId: null,
+    subject: "Hello",
+    from: { address: "someone@nowhere.example", name: null },
+    to: [A],
+    cc: [],
+    sentAt: new Date("2026-11-30T10:00:00Z"),
+    sent: null,
+    bodyText: "Text",
+    bodyHtml: null,
+    attachments: [],
+    ...over,
+  });
+  const connect = async (who: Staff, address: string) => {
+    fake.nextAccount("GMAIL", address, { send: true });
+    const start = await crm(who, "POST", "/email/connect", { siteId: BV, provider: "GMAIL" });
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    const url = new URL(CrmEmailConnectResponseSchema.parse(start.body).authorizeUrl);
+    const back = await crm(who, "POST", "/email/callback", {
+      state: url.searchParams.get("state"),
+      code: url.searchParams.get("code"),
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    return CrmEmailCallbackResponseSchema.parse(back.body).mailbox.id;
+  };
+  const inbox = async (who: Staff) =>
+    CrmEmailFolderResponseSchema.parse((await crm(who, "GET", "/email/folders/inbox")).body);
+
+  beforeAll(async () => {
+    const adapters = app.get("DP_MAIL_ADAPTERS") as { fake: FakeServer | null };
+    fake = adapters.fake as FakeServer;
+    const mod = (await import(
+      pathToFileURL(path.join(API_DIR, "dist/crm/email/email-sync.service.js")).href
+    )) as { EmailSyncService: unknown };
+    sync = (app as unknown as { get(t: unknown): SyncService }).get(mod.EmailSyncService);
+    const designated = await owner.systemOwner.findFirstOrThrow({ select: { userId: true } });
+    god = await staff("e1-god", [], root.userId, designated.userId);
+    staleGod = await staff("e1-god-stale", [], root.userId, designated.userId, {
+      mfaVerifiedAt: new Date(Date.now() - 2 * 3_600_000),
+    });
+    a = await staff("e1-a", [], root.userId, undefined, { memberships: [BV] });
+    b = await staff("e1-b", [], root.userId, undefined, { memberships: [BV] });
+    comMgr = await staff("e1-com", [], root.userId, undefined, { memberships: [COM] });
+    siteAdmin = await staff("e1-siteadmin", [{ role: "site_admin", site: BV }], root.userId);
+    await assignRole(a, "sales_crm_user", BV);
+    await assignRole(b, "sales_crm_user", BV);
+    await assignRole(comMgr, "sales_crm_user", COM);
+    const p = await crm(a, "POST", "/people", {
+      siteId: BV,
+      firstName: "Known E1",
+      email: "known.e1@client-e1.example",
+      confirmDistinct: true,
+    });
+    expect(p.status, JSON.stringify(p.body)).toBe(201);
+    known = CrmPersonCreatedResponseSchema.parse(p.body).person.id;
+    for (const first of ["Twin One", "Twin Two"]) {
+      const r = await crm(a, "POST", "/people", {
+        siteId: BV,
+        firstName: first,
+        email: "twins@client-e1.example",
+        confirmDistinct: true,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    }
+  });
+
+  afterAll(async () => {
+    await switchModule(false);
+  });
+
+  it("System administration → E-mail integrations exists for the system owner only (404, audited)", async () => {
+    for (const who of [a, siteAdmin, root]) {
+      const r = await integrations(who, "GET");
+      expect(r.status, who.name).toBe(404);
+    }
+    expect(await lastAudit("owner.access_denied")).toMatchObject({
+      outcome: "DENIED",
+      reason: "not_system_owner",
+      resourceId: "email_integrations",
+    });
+    // Saving is refused to staff the same way (and never reaches the database function).
+    const save = await integrations(a, "POST", "/gmail", {
+      clientId: "staff-try-123456",
+      clientSecret: "staff-try-secret",
+      version: null,
+      reason: "not allowed",
+    });
+    expect(save.status).toBe(404);
+    // The module switch does not hide it from the owner: the set-up is prepared first.
+    const r = await integrations(god, "GET");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const view = EmailIntegrationsResponseSchema.parse(r.body);
+    expect(view).toMatchObject({ transport: "fake", keyringReady: true, setupProblems: [] });
+    expect(view.redirectUri).toBe(`${ADMIN_ORIGIN}/crm/email/callback`);
+    expect(view.providers.map((p) => [p.provider, p.source, p.stored])).toEqual([
+      ["GMAIL", "none", null],
+      ["MICROSOFT", "none", null],
+    ]);
+    // The database refuses the table itself and the owner functions outside the owner context.
+    await rejectsDb(
+      appIn({ staff: a.token }, (tx) => tx.$queryRaw`SELECT * FROM "EmailProviderSetting"`),
+      /permission denied/,
+    );
+    const refused = await appIn(
+      { staff: a.token },
+      (tx) =>
+        tx.$queryRaw<{ r: { outcome: string } }[]>`SELECT email_provider_save('GMAIL',
+          'staff-db-123456', NULL, NULL, NULL, NULL) AS "r"`,
+    );
+    expect(refused[0]?.r.outcome).toBe("refused");
+    expect(
+      await appIn(
+        { staff: a.token },
+        (tx) => tx.$queryRaw`SELECT * FROM email_provider_settings()`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("saves a client with a fresh step-up: secret encrypted, never shown again, protected audit", async () => {
+    const body = {
+      clientId: "e1-google-client.apps",
+      clientSecret: SECRET,
+      version: null,
+      reason: "First set-up for the e-mail integration",
+    };
+    const stale = await integrations(staleGod, "POST", "/gmail", body);
+    expect(stale.status).toBe(403);
+    expect(ErrorBodySchema.parse(stale.body).error.code).toBe("AUTH_STEP_UP_REQUIRED");
+    expect(await owner.emailProviderSetting.count()).toBe(0);
+
+    const saved = await integrations(god, "POST", "/gmail", body);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(JSON.stringify(saved.body)).not.toContain(SECRET);
+    const state = EmailIntegrationChangeResponseSchema.parse(saved.body).provider;
+    expect(state).toMatchObject({
+      provider: "GMAIL",
+      source: "database",
+      problems: [],
+      stored: { clientId: "e1-google-client.apps", secretHint: "…9QzK", tenant: null, version: 1 },
+    });
+    const row = await owner.emailProviderSetting.findUniqueOrThrow({
+      where: { provider: "GMAIL" },
+    });
+    expect(row.secretCiphertext).toMatch(/^v1:/);
+    expect(row.secretCiphertext).not.toContain(SECRET);
+    expect(row.updatedById).toBe(god.userId);
+    // Re-reading the page shows the hint only.
+    const page = await integrations(god, "GET");
+    expect(JSON.stringify(page.body)).not.toContain(SECRET);
+    // The protected stream has it, without any value.
+    const audit = await lastAudit("owner.email_provider_saved");
+    expect(audit).toMatchObject({
+      outcome: "SUCCESS",
+      actorUserId: god.userId,
+      scopeType: "PLATFORM",
+    });
+    expect(audit?.stream).toBe("PROTECTED");
+    const auditText = JSON.stringify(audit, (_k, v: unknown) =>
+      typeof v === "bigint" ? v.toString() : v,
+    );
+    expect(auditText).not.toContain(SECRET);
+    expect(auditText).not.toContain("e1-google-client");
+
+    // Changing only the client id keeps the stored secret; a stale version is refused.
+    const renamed = await integrations(god, "POST", "/gmail", {
+      clientId: "e1-google-client-2.apps",
+      version: 1,
+      reason: "Second OAuth client",
+    });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    const after = await owner.emailProviderSetting.findUniqueOrThrow({
+      where: { provider: "GMAIL" },
+    });
+    expect(after.secretCiphertext).toBe(row.secretCiphertext);
+    expect(after.version).toBe(2);
+    const stale2 = await integrations(god, "POST", "/gmail", {
+      clientId: "e1-google-client-3.apps",
+      version: 1,
+      reason: "Late edit",
+    });
+    expect(stale2.status).toBe(409);
+    expect(rule(stale2.body)).toBe("stale_version");
+    // Microsoft: the first save needs a secret; a tenant is Microsoft's only.
+    const noSecret = await integrations(god, "POST", "/microsoft", {
+      clientId: "e1-ms-app-0001",
+      version: null,
+      reason: "Microsoft without secret",
+    });
+    expect(noSecret.status).toBe(409);
+    expect(rule(noSecret.body)).toBe("secret_required");
+    const tenantOnGoogle = await integrations(god, "POST", "/gmail", {
+      clientId: "e1-google-client-2.apps",
+      tenant: "contoso.example",
+      version: 2,
+      reason: "Wrong field",
+    });
+    expect(tenantOnGoogle.status).toBe(400);
+    // The diagnosis says test mode (no real provider is contacted from tests).
+    const d = await integrations(god, "POST", "/gmail/diagnose");
+    expect(d.status, JSON.stringify(d.body)).toBe(200);
+    const diag = EmailIntegrationDiagnosisSchema.parse(d.body);
+    expect(diag.checks.find((c) => c.check === "transport")).toMatchObject({
+      outcome: "warn",
+      code: "fake",
+    });
+    expect(diag.checks.find((c) => c.check === "provider")?.outcome).toBe("skipped");
+    // Removing empties the row (no environment client here → none again).
+    const removed = await integrations(god, "POST", "/gmail/remove", {
+      version: 2,
+      reason: "Back to the environment",
+    });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(EmailIntegrationChangeResponseSchema.parse(removed.body).provider).toMatchObject({
+      source: "none",
+      stored: null,
+    });
+    const emptied = await owner.emailProviderSetting.findUniqueOrThrow({
+      where: { provider: "GMAIL" },
+    });
+    expect(emptied).toMatchObject({
+      clientId: null,
+      secretCiphertext: null,
+      secretHint: null,
+      version: 3,
+    });
+    const again = await integrations(god, "POST", "/gmail/remove", { version: 3, reason: "Twice" });
+    expect(again.status).toBe(409);
+    expect(rule(again.body)).toBe("nothing_stored");
+    // The second attempt is recorded as a failure (nothing stored), the first as a success.
+    expect(await lastAudit("owner.email_provider_removed")).toMatchObject({
+      outcome: "FAILURE",
+      reason: "none",
+    });
+    expect(
+      await owner.auditEvent.count({
+        where: { action: "owner.email_provider_removed", outcome: "SUCCESS", stream: "PROTECTED" },
+      }),
+    ).toBe(1);
+  });
+
+  it("staff connect with one button and never see the platform's OAuth set-up", async () => {
+    await switchModule(true);
+    const staffView = CrmEmailOverviewResponseSchema.parse((await crm(a, "GET", "/email")).body);
+    expect(staffView.setup).toMatchObject({
+      problems: [],
+      redirectUri: null,
+      canManageSetup: false,
+    });
+    expect(staffView.providers.every((p) => p.missing.length === 0)).toBe(true);
+    expect(staffView.providers.map((p) => p.reason)).toEqual([null, null]);
+    expect(JSON.stringify(staffView)).not.toMatch(/DP_EMAIL_|callback/);
+    const ownerView = CrmEmailOverviewResponseSchema.parse((await crm(god, "GET", "/email")).body);
+    expect(ownerView.setup).toMatchObject({
+      canManageSetup: true,
+      redirectUri: `${ADMIN_ORIGIN}/crm/email/callback`,
+    });
+    boxA = await connect(a, A);
+    await connect(b, B);
+    // A's mailbox: B does not see it; the site admin sees its status only.
+    const bView = CrmEmailOverviewResponseSchema.parse((await crm(b, "GET", "/email")).body);
+    expect(bView.mailboxes.map((m) => m.address)).toEqual([B]);
+    const adminView = CrmEmailOverviewResponseSchema.parse(
+      (await crm(siteAdmin, "GET", "/email")).body,
+    );
+    expect(adminView.mailboxes.map((m) => m.address)).toEqual(expect.arrayContaining([A, B]));
+  });
+
+  it("the Inbox shows received e-mail that matches no record, unlinked; matches and ambiguity as before", async () => {
+    fake.deliver(
+      A,
+      message({
+        providerMessageId: "e1-u1",
+        from: { address: "stranger@else-e1.example", name: "Sam Stranger" },
+        subject: "E1 unmatched",
+        internetMessageId: "e1-u1@else-e1.example",
+      }),
+    );
+    fake.deliver(
+      A,
+      message({
+        providerMessageId: "e1-k1",
+        from: { address: "known.e1@client-e1.example", name: null },
+        subject: "E1 known",
+        internetMessageId: "e1-k1@client-e1.example",
+      }),
+    );
+    fake.deliver(
+      A,
+      message({
+        providerMessageId: "e1-t1",
+        from: { address: "twins@client-e1.example", name: null },
+        subject: "E1 twins",
+        internetMessageId: "e1-t1@client-e1.example",
+      }),
+    );
+    fake.deliver(
+      A,
+      message({
+        providerMessageId: "e1-p1",
+        from: { address: "deals@shop-e1.example", name: null },
+        subject: "E1 promotion",
+        bulk: true,
+      }),
+    );
+    fake.deliver(
+      A,
+      message({
+        providerMessageId: "e1-o1",
+        from: { address: A, name: null },
+        to: ["nobody@else-e1.example"],
+        subject: "E1 sent elsewhere",
+        sent: true,
+      }),
+    );
+    fake.deliver(
+      A,
+      message({
+        providerMessageId: "e1-x1",
+        from: { address: "x.private@else-e1.example", name: null },
+        subject: "E1 private",
+        internetMessageId: "e1-x1@else-e1.example",
+      }),
+    );
+    fake.deliver(
+      A,
+      message({
+        providerMessageId: "e1-n1",
+        from: { address: "nora.newbie@else-e1.example", name: "Nora Newbie" },
+        subject: "E1 newbie",
+        internetMessageId: "e1-n1@else-e1.example",
+      }),
+    );
+    await due();
+    const r = await sync.runOnce();
+    expect(r.failed).toBe(0);
+    const items = (await inbox(a)).items;
+    const bySubject = new Map(items.map((i) => [i.message.subject, i]));
+    for (const [k, s] of [
+      ["u1", "E1 unmatched"],
+      ["k1", "E1 known"],
+      ["t1", "E1 twins"],
+      ["n1", "E1 newbie"],
+      ["x1", "E1 private"],
+    ] as const) {
+      expect(bySubject.has(s), s).toBe(true);
+      msg[k] = bySubject.get(s)!.message.id;
+    }
+    expect(bySubject.get("E1 unmatched")).toMatchObject({ linked: false, suggestions: 0 });
+    expect(bySubject.get("E1 known")).toMatchObject({ linked: true });
+    // Ambiguous: two people share the address → suggestions, never linked automatically.
+    expect(bySubject.get("E1 twins")).toMatchObject({ linked: false, suggestions: 2 });
+    // Bulk mail and sent mail that concerns no record are not kept.
+    expect(bySubject.has("E1 promotion")).toBe(false);
+    expect(
+      await owner.crmEmailMessage.count({
+        where: { subject: { in: ["E1 promotion", "E1 sent elsewhere"] } },
+      }),
+    ).toBe(0);
+    // The unmatched e-mail is in the review list too, and counted.
+    const review = CrmEmailReviewResponseSchema.parse((await crm(a, "GET", "/email/review")).body);
+    expect(review.items.map((i) => i.message.id)).toEqual(
+      expect.arrayContaining([msg["u1"], msg["t1"]]),
+    );
+    const stored = await lastAudit("email.sync_stored");
+    expect(stored?.metadata).toMatchObject({ unlinked: 3 });
+    expect(JSON.stringify(stored)).not.toMatch(/stranger|Stranger|E1 unmatched/);
+  });
+
+  it("an unlinked e-mail stays private: other staff, the site admin and another site see nothing", async () => {
+    for (const who of [b, siteAdmin, comMgr]) {
+      expect((await crm(who, "GET", `/email/messages/${msg["u1"]}`)).status, who.name).toBe(404);
+      const items = (await crm(who, "GET", "/email/folders/inbox")).body as {
+        items?: { message: { id: string } }[];
+      };
+      expect((items.items ?? []).map((i) => i.message.id)).not.toContain(msg["u1"]);
+    }
+    // Row-level security, not only the API: B's session reads no row of A's unlinked e-mail.
+    const rows = await appIn({ staff: b.token }, (tx) =>
+      tx.crmEmailMessage.findMany({ where: { id: msg["u1"] }, select: { id: true } }),
+    );
+    expect(rows).toEqual([]);
+    // B cannot link it either.
+    expect(
+      (await crm(b, "POST", `/email/messages/${msg["u1"]}/links`, { personId: known })).status,
+    ).toBe(404);
+  });
+
+  it("links an e-mail to an existing person by hand, or creates the person from it", async () => {
+    const linked = await crm(a, "POST", `/email/messages/${msg["u1"]}/links`, { personId: known });
+    expect(linked.status, JSON.stringify(linked.body)).toBe(200);
+    expect(CrmEmailLinksResponseSchema.parse(linked.body).links).toEqual([
+      expect.objectContaining({
+        person: expect.objectContaining({ id: known }),
+        confirmed: true,
+        reason: "STAFF",
+      }),
+    ]);
+    // Linked now: the person's profile shows it to staff who read the CRM's e-mail.
+    const threads = CrmEmailThreadsResponseSchema.parse(
+      (await crm(b, "GET", `/people/${known}/emails`)).body,
+    );
+    expect(threads.threads.flatMap((t) => t.messages.map((m) => m.id))).toContain(msg["u1"]);
+
+    const created = await crm(a, "POST", `/email/messages/${msg["n1"]}/person`, {
+      firstName: "Nora",
+      lastName: "Newbie",
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const res = CrmEmailPersonCreatedResponseSchema.parse(created.body);
+    const person = await owner.crmPerson.findUniqueOrThrow({ where: { id: res.person.id } });
+    expect(person).toMatchObject({
+      siteId: BV,
+      email: "nora.newbie@else-e1.example",
+      firstName: "Nora",
+    });
+    expect(res.links.some((l) => l.person?.id === res.person.id && l.confirmed)).toBe(true);
+    expect(await lastAudit("crm.person_created")).toMatchObject({ actorUserId: a.userId });
+    // A second e-mail from the same address: a possible duplicate first, then on confirmation.
+    fake.deliver(
+      A,
+      message({
+        providerMessageId: "e1-n2",
+        from: { address: "nora.newbie@else-e1.example", name: null },
+        subject: "E1 newbie again",
+        internetMessageId: "e1-n2@else-e1.example",
+      }),
+    );
+    await due();
+    await sync.runOnce();
+    const again = (await inbox(a)).items.find((i) => i.message.subject === "E1 newbie again");
+    // Matches the new person now: linked automatically.
+    expect(again).toMatchObject({ linked: true });
+    const dup = await crm(a, "POST", `/email/messages/${msg["t1"]}/person`, {
+      firstName: "Twin One",
+    });
+    expect(dup.status).toBe(409);
+    expect(rule(dup.body)).toBe("possible_duplicate");
+    const forced = await crm(a, "POST", `/email/messages/${msg["t1"]}/person`, {
+      firstName: "Twin Three",
+      confirmDistinct: true,
+    });
+    expect(forced.status, JSON.stringify(forced.body)).toBe(200);
+    // An unlinked e-mail of A's mailbox: B (same site) and staff of another site cannot create
+    // from it (they cannot see it); a linked one B may work with (CRM-6: email:link, crm:manage).
+    expect(
+      (await crm(b, "POST", `/email/messages/${msg["x1"]}/person`, { firstName: "X" })).status,
+    ).toBe(404);
+    expect(
+      (await crm(comMgr, "POST", `/email/messages/${msg["x1"]}/person`, { firstName: "X" })).status,
+    ).toBe(404);
+    expect(
+      (await crm(comMgr, "POST", `/email/messages/${msg["k1"]}/person`, { firstName: "X" })).status,
+    ).toBe(404);
+    expect(await owner.crmPerson.count({ where: { firstName: "X" } })).toBe(0);
+  });
+
+  it("a sent e-mail is listed once, never in the Inbox; its reply proposes the original recipient", async () => {
+    fake.copyMode = "same";
+    const send = await crm(a, "POST", "/email/send", {
+      clientKey: randomUUID(),
+      mailboxId: boxA,
+      to: [A],
+      subject: "E1 note to self",
+      bodyText: "Remember the samples.",
+    });
+    expect(send.status, JSON.stringify(send.body)).toBe(200);
+    const id = CrmEmailSendResponseSchema.parse(send.body).outbound.messageId as string;
+    // The provider's copy (SENT and INBOX, same Message-ID) comes with the next sync.
+    await due();
+    await sync.runOnce();
+    expect(await owner.crmEmailMessage.count({ where: { subject: "E1 note to self" } })).toBe(1);
+    expect((await inbox(a)).items.map((i) => i.message.subject)).not.toContain("E1 note to self");
+    const sentList = CrmEmailFolderResponseSchema.parse(
+      (await crm(a, "GET", "/email/folders/sent")).body,
+    );
+    expect(sentList.items.filter((i) => i.message.subject === "E1 note to self")).toHaveLength(1);
+    // Replying to it: "To" is not empty (the original recipient, here the mailbox itself).
+    const compose = CrmEmailComposeResponseSchema.parse(
+      (await crm(a, "GET", `/email/compose?replyTo=${id}`)).body,
+    );
+    expect(compose.to).toEqual([A]);
+    expect(compose.subject).toBe("Re: E1 note to self");
+    expect(compose.quote).toContain("Remember the samples.");
+    // A received e-mail: its sender.
+    const fromStranger = CrmEmailComposeResponseSchema.parse(
+      (await crm(a, "GET", `/email/compose?replyTo=${msg["u1"]}`)).body,
+    );
+    expect(fromStranger.to).toEqual(["stranger@else-e1.example"]);
   });
 });
 

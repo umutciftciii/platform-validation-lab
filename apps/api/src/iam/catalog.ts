@@ -267,11 +267,29 @@ export const PERMISSIONS: readonly PermissionDef[] = [
     scopeType: P,
   }),
   // DP-108 (owner decision K1): module switches are the system owner's only (God Mode).
-  perm("module", "manage", "platform", "Enable or disable optional modules per site (God Mode)", {
-    scopeType: P,
-    sensitive: true,
-    ownerOnly: true,
-  }),
+  // A2 note (owner decision 2026-11-29, done in EMAIL-SETUP E1): no internal nickname in the
+  // description staff read.
+  perm(
+    "module",
+    "manage",
+    "platform",
+    "Enable or disable optional modules (system administration, system owner only)",
+    {
+      scopeType: P,
+      sensitive: true,
+      ownerOnly: true,
+    },
+  ),
+  // EMAIL-SETUP E1 (DP-368, ADR-032 D20): the platform's OAuth applications of the e-mail
+  // integration (System administration → E-mail integrations). Not customer data: it reads no
+  // mailbox; connecting one's own mailbox stays mailbox:connect.
+  perm(
+    "email_integration",
+    "manage",
+    "platform",
+    "Set up the platform's Google and Microsoft OAuth applications for e-mail (system owner only)",
+    { scopeType: P, sensitive: true, ownerOnly: true },
+  ),
   perm("role", "read", "rbac", "View role definitions and the permission matrix", { scopeType: P }),
   perm(
     "customer_data_access",

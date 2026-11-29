@@ -13,6 +13,8 @@ import {
   type CrmEmailConnectResponse,
   type CrmEmailLinkInput,
   type CrmEmailLinksResponse,
+  type CrmEmailPersonCreateInput,
+  type CrmEmailPersonCreatedResponse,
   type CrmEmailSendInput,
   type CrmEmailSendResponse,
   type CrmMailboxProvider,
@@ -42,6 +44,9 @@ const RULES = [
   "recipient_not_allowed",
   "not_retryable",
   "send_refused",
+  // EMAIL-SETUP E1 (a new person from an e-mail)
+  "possible_duplicate",
+  "no_counterpart",
 ] as const;
 type EmailRule = (typeof RULES)[number];
 const isRule = (r: string): r is EmailRule => (RULES as readonly string[]).includes(r);
@@ -120,6 +125,14 @@ export const removeEmailLink = (messageId: string, linkId: string) =>
   call<CrmEmailLinksResponse>(
     "DELETE",
     `${ADMIN_CRM_EMAIL_API}/messages/${enc(messageId)}/links/${enc(linkId)}`,
+  );
+
+/** EMAIL-SETUP E1: a new person with the e-mail's counterpart address, the e-mail linked to them. */
+export const createPersonFromEmail = (messageId: string, body: CrmEmailPersonCreateInput) =>
+  call<CrmEmailPersonCreatedResponse>(
+    "POST",
+    `${ADMIN_CRM_EMAIL_API}/messages/${enc(messageId)}/person`,
+    body,
   );
 
 /** People and companies of one site to link an e-mail to (the CRM lists' own search). */

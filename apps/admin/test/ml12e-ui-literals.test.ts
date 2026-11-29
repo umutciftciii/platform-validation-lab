@@ -80,7 +80,8 @@ describe("Leads, Staff, Owner, Overview: no hard-coded UI text (ML-12e)", () => 
       // DP-298: + components/leads/lead-consents.tsx.
       leads: 10,
       staff: 3,
-      owner: 5,
+      // EMAIL-SETUP E1: + app/(console)/owner/email-integrations, components/owner/email-integrations.tsx.
+      owner: 7,
       dashboard: 11,
     });
   });

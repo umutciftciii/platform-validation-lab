@@ -139,6 +139,10 @@ export const en = {
         label: "Owner console",
         summary: "Module switches and the protected audit trail (system owner only).",
       },
+      emailIntegrations: {
+        label: "E-mail integrations",
+        summary: "The platform's Google and Microsoft OAuth applications (system owner only).",
+      },
     },
   },
   userMenu: {

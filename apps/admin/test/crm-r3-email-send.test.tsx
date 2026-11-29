@@ -86,8 +86,8 @@ const mailbox = (over: Partial<CrmEmailOverviewResponse["mailboxes"][number]> = 
 const OVERVIEW: CrmEmailOverviewResponse = {
   transport: "live",
   providers: [
-    { provider: "GMAIL", configured: true, missing: [] },
-    { provider: "MICROSOFT", configured: true, missing: [] },
+    { provider: "GMAIL", configured: true, missing: [], reason: null },
+    { provider: "MICROSOFT", configured: true, missing: [], reason: null },
   ],
   sites: [{ id: BV, key: "BV", canConnect: true, canManage: false }],
   mailboxes: [mailbox(), mailbox({ id: BOX2, address: "old@dream.test", sendScope: false })],
@@ -97,6 +97,7 @@ const OVERVIEW: CrmEmailOverviewResponse = {
     ready: true,
     problems: [],
     redirectUri: "https://localhost:3114/crm/email/callback",
+    canManageSetup: true,
     sendRestricted: false,
   },
   failedSends: 1,
@@ -241,20 +242,22 @@ describe("CRM R3 the e-mail page", () => {
     const out = await page("inbox", {
       ...OVERVIEW,
       providers: [
-        { provider: "GMAIL", configured: false, missing: [] },
-        { provider: "MICROSOFT", configured: false, missing: [] },
+        { provider: "GMAIL", configured: false, missing: [], reason: "setup_problem" },
+        { provider: "MICROSOFT", configured: false, missing: [], reason: "setup_problem" },
       ],
       setup: {
         ready: false,
         problems: [{ code: "missing", variable: "DP_EMAIL_ENC_KEYS" }],
         redirectUri: "https://localhost:3114/crm/email/callback",
+        canManageSetup: true,
         sendRestricted: true,
       },
     });
     expect(out).toContain("configured wrongly");
     expect(out).toContain("Not ready yet");
     expect(out).toContain("DP_EMAIL_ENC_KEYS is not set.");
-    expect(out).toContain("(System Administration)");
+    expect(out).toContain("System administration → E-mail integrations");
+    expect(out).toContain('href="/owner/email-integrations"');
     expect(out).not.toContain("God Mode");
     expect(out).toContain("https://localhost:3114/crm/email/callback");
     expect(out).toContain("allow-list");

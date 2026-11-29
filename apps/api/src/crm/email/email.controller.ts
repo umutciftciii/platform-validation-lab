@@ -10,6 +10,7 @@
  *   GET    /api/v1/admin/crm/email/messages/:id                 one message, links, conversation
  *   POST   /api/v1/admin/crm/email/messages/:id/links           { personId } | { companyId }
  *   DELETE /api/v1/admin/crm/email/messages/:id/links/:linkId
+ *   POST   /api/v1/admin/crm/email/messages/:id/person          EMAIL-SETUP E1: a new person from it
  *   GET    /api/v1/admin/crm/companies/:id/emails               a company's conversations
  *   GET    /api/v1/admin/crm/people/:id/emails                  a person's conversations
  *   CRM R3 (ADR-032 D18):
@@ -42,6 +43,7 @@ import {
   type CrmEmailLinksResponse,
   type CrmEmailMessageResponse,
   type CrmEmailOverviewResponse,
+  type CrmEmailPersonCreatedResponse,
   type CrmEmailReviewResponse,
   type CrmEmailThreadsResponse,
   type CrmMailboxResponse,
@@ -152,6 +154,16 @@ export class AdminCrmEmailController {
     @Body() body: unknown,
   ): Promise<CrmEmailLinksResponse> {
     return this.email.addLink(ctx, id, body);
+  }
+
+  @Post("email/messages/:id/person")
+  @HttpCode(200)
+  createPerson(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<CrmEmailPersonCreatedResponse> {
+    return this.email.createPerson(ctx, id, body);
   }
 
   @Delete("email/messages/:id/links/:linkId")

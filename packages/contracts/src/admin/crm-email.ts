@@ -115,8 +115,18 @@ export const CrmEmailProviderStateSchema = z.strictObject({
   provider: CrmMailboxProviderSchema,
   /** The OAuth application (client id and secret) is configured for this deployment. */
   configured: z.boolean(),
-  /** CRM R3: the variables a live deployment still needs for it (names, never values). */
+  /**
+   * CRM R3: the variables a live deployment still needs for it (names, never values).
+   * EMAIL-SETUP E1: filled only for the system owner (the platform's OAuth set-up is never shown
+   * to ordinary staff); everyone else gets [] and `reason`.
+   */
   missing: z.array(z.string()),
+  /**
+   * EMAIL-SETUP E1: why it cannot be chosen, as a code the console words for staff (no variable
+   * names): `not_configured` (no OAuth client), `setup_problem` (the deployment's set-up is
+   * wrong), `off` (synchronisation not set up in this deployment); null when configured.
+   */
+  reason: z.enum(["not_configured", "setup_problem", "off"]).nullable(),
 });
 
 /** CRM R3: a configuration problem of the deployment (the variable's name, never its value). */
@@ -151,9 +161,18 @@ export const CrmEmailOverviewResponseSchema = z.strictObject({
   setup: z.strictObject({
     /** Transport not off, no problem, at least one provider configured. */
     ready: z.boolean(),
+    /** EMAIL-SETUP E1: the system owner only ([] for everyone else). */
     problems: z.array(CrmEmailSetupProblemSchema),
-    /** The redirect URI to register with both OAuth applications. */
-    redirectUri: z.string(),
+    /**
+     * The redirect URI to register with both OAuth applications. EMAIL-SETUP E1: the system
+     * owner only (null for everyone else; the owner sees it under System administration).
+     */
+    redirectUri: z.string().nullable(),
+    /**
+     * EMAIL-SETUP E1: the caller manages the platform's OAuth set-up (the system owner: System
+     * administration → E-mail integrations), so the page may link there.
+     */
+    canManageSetup: z.boolean(),
     /** Sending is limited to an allow-list of addresses / domains (DP_EMAIL_SEND_ALLOWLIST). */
     sendRestricted: z.boolean(),
   }),
@@ -419,3 +438,40 @@ export const CrmEmailSendResponseSchema = z.strictObject({
   outbound: CrmEmailOutboundSchema,
 });
 export type CrmEmailSendResponse = z.infer<typeof CrmEmailSendResponseSchema>;
+
+// --- EMAIL-SETUP E1 (DP-368, ADR-032 D20): a new person from an e-mail --------------------------
+
+/**
+ * `POST /api/v1/admin/crm/email/messages/:id/person`: creates a person on the e-mail's site with
+ * its counterpart's address (the sender of a received e-mail, the first recipient of a sent one)
+ * and links the e-mail to them (STAFF). A possible duplicate answers 409 `possible_duplicate`
+ * until `confirmDistinct` (as creating a person by hand, CRM-5).
+ */
+export const CrmEmailPersonCreateInputSchema = z
+  .strictObject({
+    firstName: z
+      .string()
+      .trim()
+      .max(100)
+      .regex(/^[^\r\n]*$/)
+      .optional(),
+    lastName: z
+      .string()
+      .trim()
+      .max(100)
+      .regex(/^[^\r\n]*$/)
+      .optional(),
+    companyId: UuidSchema.optional(),
+    confirmDistinct: z.boolean().optional(),
+  })
+  .refine((v) => Boolean(v.firstName || v.lastName), {
+    path: ["firstName"],
+    message: "a first or last name is required",
+  });
+export type CrmEmailPersonCreateInput = z.input<typeof CrmEmailPersonCreateInputSchema>;
+
+export const CrmEmailPersonCreatedResponseSchema = z.strictObject({
+  person: z.strictObject({ id: UuidSchema, displayName: z.string().nullable() }),
+  links: z.array(CrmEmailLinkSchema),
+});
+export type CrmEmailPersonCreatedResponse = z.infer<typeof CrmEmailPersonCreatedResponseSchema>;

@@ -57,6 +57,7 @@ import {
 import { MAILBOX_CONNECT } from "./email.service.js";
 import { newMessageId, oneLine, replySubject } from "./mime.js";
 import { cleanAddress } from "./normalize.js";
+import { EmailProviderClients } from "./provider-settings.js";
 import { EMAIL_CONFIG, MAIL_ADAPTERS, type MailAdapters } from "./providers/registry.js";
 import { MailProviderError, needsReauth, type OutgoingMail } from "./providers/types.js";
 import { openTokens, sealTokens } from "./tokens.js";
@@ -139,6 +140,38 @@ const MAILBOX_SELECT = {
   sendScope: true,
 } as const;
 
+/**
+ * EMAIL-SETUP E1: who a reply goes to. A received e-mail: its sender. A sent one: its recipients
+ * (To, else Cc). Never the caller's own mailboxes — unless nobody else took part (an e-mail sent
+ * to oneself), when the original recipients are proposed rather than leaving "To" empty.
+ * "Reply all" adds the other participants as Cc.
+ */
+export function replyRecipients(
+  m: { fromAddress: string; toAddresses: readonly string[]; ccAddresses: readonly string[] },
+  outbound: boolean,
+  own: ReadonlySet<string>,
+  all: boolean,
+): { to: string[]; cc: string[] } {
+  const uniq = (list: readonly string[]) => [...new Set(list.filter(Boolean))];
+  const others = (list: readonly string[]) => uniq(list).filter((a) => !own.has(a));
+  let to = outbound
+    ? others(m.toAddresses).length
+      ? others(m.toAddresses)
+      : others(m.ccAddresses)
+    : others([m.fromAddress]);
+  if (to.length === 0) {
+    // Nobody but the caller: the received e-mail's other recipients, else the original ones.
+    to = outbound
+      ? uniq(m.toAddresses.length ? m.toAddresses : m.ccAddresses)
+      : others([...m.toAddresses, ...m.ccAddresses]);
+    if (to.length === 0) to = uniq(outbound ? [] : [m.fromAddress]);
+  }
+  const cc = all
+    ? others([m.fromAddress, ...m.toAddresses, ...m.ccAddresses]).filter((a) => !to.includes(a))
+    : [];
+  return { to, cc };
+}
+
 function quoteOf(m: { fromAddress: string; sentAt: Date; bodyText: string }): string {
   const text = m.bodyText.length > QUOTE_MAX ? `${m.bodyText.slice(0, QUOTE_MAX)}…` : m.bodyText;
   const quoted = text
@@ -156,6 +189,7 @@ export class CrmEmailSendService {
     @Inject(CrmPeopleService) private readonly people: CrmPeopleService,
     @Inject(EMAIL_CONFIG) private readonly config: EmailConfig,
     @Inject(MAIL_ADAPTERS) private readonly adapters: MailAdapters,
+    @Inject(EmailProviderClients) private readonly clients: EmailProviderClients,
   ) {}
 
   // --- helpers ---------------------------------------------------------------------------------
@@ -362,13 +396,9 @@ export class CrmEmailSendService {
         const inMine = m.mailboxes.filter((x) => own.some((b) => b.id === x.mailboxId));
         replyMailboxes = new Set(inMine.map((x) => x.mailboxId));
         const outbound = inMine.some((x) => x.direction === "OUTBOUND");
-        to = outbound ? m.toAddresses : [m.fromAddress];
-        if (query.all === "1") {
-          cc = [...m.toAddresses, ...m.ccAddresses].filter(
-            (a) => !ownAddresses.has(a) && !to.includes(a),
-          );
-        }
-        to = to.filter((a) => !ownAddresses.has(a));
+        const r = replyRecipients(m, outbound, ownAddresses, query.all === "1");
+        to = r.to;
+        cc = r.cc;
         subject = replySubject(m.subject);
         quote = quoteOf(m);
         const first = inMine[0];
@@ -442,6 +472,7 @@ export class CrmEmailSendService {
 
   async send(ctx: RequestContext, body: unknown): Promise<CrmEmailSendResponse> {
     const access = await this.access.begin(ctx);
+    await this.clients.ready();
     const input = parseBody(CrmEmailSendInputSchema, body);
     const sites = await this.sendSites(access);
     const clean = (list: readonly string[], path: string) =>
@@ -516,6 +547,7 @@ export class CrmEmailSendService {
 
   async retry(ctx: RequestContext, rawId: string): Promise<CrmEmailSendResponse> {
     const access = await this.access.begin(ctx);
+    await this.clients.ready();
     const sites = await this.sendSites(access);
     const id = this.people.id(rawId);
     const row = (await access.crmData({ siteIds: sites, includePlatform: false }, (tx) =>

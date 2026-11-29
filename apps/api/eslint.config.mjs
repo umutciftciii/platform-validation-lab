@@ -34,6 +34,9 @@ const INFRASTRUCTURE = [
   // through SECURITY DEFINER functions; system audit events), and the calls of those functions.
   "src/crm/email/email-sync.service.ts",
   "src/crm/email/email-sql.ts",
+  // EMAIL-SETUP E1 (ADR-032 D20): the platform OAuth clients are read outside any request too (the
+  // worker), through the SECURITY DEFINER email_provider_credentials (email-sql.ts).
+  "src/crm/email/provider-settings.ts",
   // CRM R2 (ADR-032 D17): the calendar sync worker, the same way (claim, tokens, done, fail).
   "src/crm/calendar/calendar-sync.service.ts",
   "src/crm/calendar/calendar-sql.ts",

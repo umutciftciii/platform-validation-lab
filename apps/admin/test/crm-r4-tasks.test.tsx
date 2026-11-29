@@ -580,7 +580,13 @@ describe("CRM R4 item 7B: the reply screen names the missing e-mail", () => {
 describe("CRM R4 item 7C: the *.localhost redirect URI", () => {
   const overview = (redirectUri: string) =>
     ({
-      setup: { ready: true, problems: [], redirectUri, sendRestricted: false },
+      setup: {
+        ready: true,
+        problems: [],
+        redirectUri,
+        canManageSetup: true,
+        sendRestricted: false,
+      },
       providers: [],
     }) as unknown as CrmEmailOverviewResponse;
 
