@@ -94,11 +94,12 @@ const mailbox = (over: Partial<CrmEmailOverviewResponse["mailboxes"][number]> = 
 const OVERVIEW: CrmEmailOverviewResponse = {
   transport: "live",
   providers: [
-    { provider: "GMAIL", configured: true, missing: [] },
+    { provider: "GMAIL", configured: true, missing: [], reason: null },
     {
       provider: "MICROSOFT",
       configured: false,
       missing: ["DP_EMAIL_MICROSOFT_CLIENT_ID", "DP_EMAIL_MICROSOFT_CLIENT_SECRET"],
+      reason: "not_configured",
     },
   ],
   sites: [{ id: BV, key: "BV", canConnect: true, canManage: true }],
@@ -122,6 +123,7 @@ const OVERVIEW: CrmEmailOverviewResponse = {
     ready: true,
     problems: [],
     redirectUri: "https://admin.dream.test/crm/email/callback",
+    canManageSetup: true,
     sendRestricted: false,
   },
   failedSends: 0,
@@ -247,10 +249,17 @@ describe("CRM-6 the e-mail integration page", () => {
     const out = await page();
     expect(out).toContain("E-mail integration");
     expect(out).toContain("Gmail / Google Workspace");
-    expect(out).toContain("Not configured");
-    expect(out).toContain("A platform administrator needs to register it first.");
+    expect(out).toContain("Not available yet: your administrator has not set up this provider.");
+    expect(out).toContain("Connect with Gmail");
+    expect(out).toContain("Connect with Microsoft 365");
+    expect(out).toContain("My accounts");
     // The unconfigured provider cannot be chosen.
-    expect(/<input[^>]*value="MICROSOFT"[^>]*>/.exec(out)?.[0]).toContain('disabled=""');
+    // EMAIL-SETUP E1: one button per provider; the unconfigured one is disabled.
+    const buttons = [...out.matchAll(/<button type="submit"[^>]*>[\s\S]*?<\/button>/g)].map(
+      (m) => m[0],
+    );
+    expect(buttons.find((b) => b.includes("Connect with Microsoft 365"))).toContain('disabled=""');
+    expect(buttons.find((b) => b.includes("Connect with Gmail"))).not.toContain('disabled=""');
     expect(out).toContain("Dream Petroleum never asks for your mailbox password.");
     expect(out).not.toMatch(/type="password"/);
     expect(out).toContain("sales@dream.test");
@@ -270,8 +279,10 @@ describe("CRM-6 the e-mail integration page", () => {
   it("is translated into Turkish", async () => {
     const out = await page("tr");
     expect(out).toContain("E-posta entegrasyonu");
-    expect(out).toContain("Yapılandırılmadı");
-    expect(out).toContain("Posta kutusunu bağla");
+    expect(out).toContain("Henüz kullanılamıyor");
+    expect(out).toContain("Gmail ile bağlan");
+    expect(out).toContain("Hesaplarım");
+    expect(out).toContain("Microsoft 365 ile bağlan");
     expect(out).toContain("Yeniden onayınız gerekiyor");
     expect(out).toContain("İlişkilendirme bekleyenler");
   });

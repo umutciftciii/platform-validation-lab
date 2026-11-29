@@ -71,7 +71,9 @@ describe("DP-366 mailbox synchronisation state", () => {
     expect(out).toContain("Last successful sync: 29 Nov, 20:58");
     expect(out).toContain("Last failed attempt: 29 Nov, 21:30");
     expect(out).toContain("Next check: 29 Nov, 22:00");
-    expect(out).toContain("The provider asked to slow down; retrying later.");
+    expect(out).toContain(
+      "Google or Microsoft is limiting how fast the mailbox may be read (rate limit).",
+    );
     expect(out).toContain("It will be tried again later; no new approval is needed.");
     expect(out).not.toContain("Approve");
     // The error line no longer carries the time in brackets.

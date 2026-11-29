@@ -180,6 +180,7 @@ export function gmailMessage(raw: unknown): ProviderMessage | null {
     cc: parseAddressList(header(h, "cc")).map((a) => a.address),
     sentAt,
     sent: labels.includes("SENT"),
+    bulk: labels.includes("CATEGORY_PROMOTIONS") || labels.includes("CATEGORY_SOCIAL"),
     bodyText: parts.text,
     bodyHtml: parts.html,
     attachments: parts.attachments,

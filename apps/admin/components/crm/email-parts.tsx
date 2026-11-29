@@ -245,16 +245,45 @@ export function localhostRedirect(uri: string): { host: string; suggested: strin
 /**
  * CRM R3: the deployment's set-up next to the module switch — ready or not, each problem by
  * variable name (never a value), the providers' missing variables, the redirect URI to register.
+ * EMAIL-SETUP E1: only for the system owner (with a link to System administration → E-mail
+ * integrations); staff read that a platform administrator sets it up.
  */
 export function SetupPanel({ overview, t }: { overview: CrmEmailOverviewResponse; t: Translate }) {
   const { setup } = overview;
-  const local = localhostRedirect(setup.redirectUri);
+  // EMAIL-SETUP E1: staff are told in plain words that a platform administrator sets this up;
+  // the variable names, the redirect URI and the link to the settings are the system owner's.
+  if (!setup.canManageSetup) {
+    return (
+      <div className="space-y-2 text-sm">
+        <p className={setup.ready ? "text-success" : "font-medium text-ink"}>
+          {setup.ready ? t("crmEmail.setup.ready") : t("crmEmail.setup.staffNotReady")}
+        </p>
+        {!setup.ready ? (
+          <p key="who" className="text-ink-3">
+            {t("crmEmail.setup.staffNotReadyText")}
+          </p>
+        ) : null}
+        {setup.sendRestricted ? (
+          <p key="restricted" className="text-xs text-ink-3">
+            {t("crmEmail.setup.restrictedStaff")}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+  const redirectUri = setup.redirectUri ?? "";
+  const local = localhostRedirect(redirectUri);
   return (
     <div className="space-y-3 text-sm">
       <p className={setup.ready ? "text-success" : "font-medium text-danger"}>
         {setup.ready ? t("crmEmail.setup.ready") : t("crmEmail.setup.notReady")}
       </p>
-      <p className="text-ink-3">{t("crmEmail.setup.godMode")}</p>
+      <p className="text-ink-3">{t("crmEmail.setup.ownerManages")}</p>
+      <p>
+        <Link href="/owner/email-integrations" className={buttonStyles.secondary}>
+          {t("crmEmail.setup.openSettings")}
+        </Link>
+      </p>
       {setup.problems.length ? (
         <div key="problems">
           <p className="font-medium text-ink">{t("crmEmail.setup.problems")}</p>
@@ -287,7 +316,7 @@ export function SetupPanel({ overview, t }: { overview: CrmEmailOverviewResponse
           <div>
             <p className="font-medium text-ink">{t("crmEmail.setup.redirectConfigured")}</p>
             <code className="mt-1 block break-all rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink">
-              {setup.redirectUri}
+              {redirectUri}
             </code>
           </div>
           <p
@@ -304,15 +333,15 @@ export function SetupPanel({ overview, t }: { overview: CrmEmailOverviewResponse
             <p className="mt-1 text-xs text-ink-3">{t("crmEmail.setup.localhostSuggestedHint")}</p>
           </div>
         </div>
-      ) : (
+      ) : redirectUri ? (
         <div key="redirect">
           <p className="font-medium text-ink">{t("crmEmail.setup.redirect")}</p>
           <code className="mt-1 block break-all rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink">
-            {setup.redirectUri}
+            {redirectUri}
           </code>
           <p className="mt-1 text-xs text-ink-3">{t("crmEmail.setup.redirectHint")}</p>
         </div>
-      )}
+      ) : null}
       {setup.sendRestricted ? (
         <p key="restricted" className="text-xs text-ink-3">
           {t("crmEmail.setup.restricted")}
@@ -351,7 +380,7 @@ export function FolderList({
               <MessageRow m={message} t={t} date={date} />
             </ol>
             <p className="flex flex-wrap items-center gap-2 px-3 pb-2">
-              <StatusPill tone={linked ? "success" : "neutral"}>
+              <StatusPill tone={linked ? "success" : "amber"}>
                 {linked ? t("crmEmail.folders.linked") : t("crmEmail.folders.notLinked")}
               </StatusPill>
               {suggestions > 0 ? (

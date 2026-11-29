@@ -4,6 +4,9 @@
  * linking it to another person or company of its site (email:link and crm:manage). The sync links
  * only unambiguous matches; everything else waits here for staff. Removing a link never deletes
  * the e-mail.
+ *
+ * EMAIL-SETUP E1: an e-mail that matches nobody can create the person: first and last name
+ * (proposed from the sender's name), the counterpart's address; a possible duplicate asks first.
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,6 +14,7 @@ import { useId, useState, type FormEvent } from "react";
 import type { CrmEmailLink } from "@dream/contracts";
 import {
   addEmailLink,
+  createPersonFromEmail,
   removeEmailLink,
   searchCompanies,
   searchPeople,
@@ -32,11 +36,14 @@ export function EmailLinks({
   siteId,
   links,
   canLink,
+  newPerson = null,
 }: {
   messageId: string;
   siteId: string;
   links: readonly CrmEmailLink[];
   canLink: boolean;
+  /** EMAIL-SETUP E1: the counterpart a new person would get (address, name from the e-mail). */
+  newPerson?: { address: string; name: string | null } | null;
 }) {
   const t = useT();
   const router = useRouter();
@@ -294,6 +301,9 @@ export function EmailLinks({
           ) : null}
         </form>
       ) : null}
+      {canLink && newPerson && !confirmed.some((l) => l.person) ? (
+        <NewPersonFromEmail key="new-person" messageId={messageId} counterpart={newPerson} />
+      ) : null}
       {remove ? (
         <ConfirmDialog
           title={t("crmEmail.links.remove")}
@@ -305,6 +315,141 @@ export function EmailLinks({
           onConfirm={() => void unlink()}
           onCancel={() => setRemove(null)}
         />
+      ) : null}
+    </div>
+  );
+}
+
+/** Splits a display name into a proposed first and last name ("Ada Lovelace" → Ada, Lovelace). */
+export function splitName(name: string | null): { first: string; last: string } {
+  const parts = (name ?? "").replace(/["']/g, "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { first: "", last: "" };
+  if (parts.length === 1) return { first: parts[0] as string, last: "" };
+  return { first: parts.slice(0, -1).join(" "), last: parts[parts.length - 1] as string };
+}
+
+function NewPersonFromEmail({
+  messageId,
+  counterpart,
+}: {
+  messageId: string;
+  counterpart: { address: string; name: string | null };
+}) {
+  const t = useT();
+  const router = useRouter();
+  const id = useId();
+  const proposed = splitName(counterpart.name);
+  const [open, setOpen] = useState(false);
+  const [first, setFirst] = useState(proposed.first);
+  const [last, setLast] = useState(proposed.last);
+  const [busy, setBusy] = useState(false);
+  const [duplicate, setDuplicate] = useState(false);
+  const [message, setMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
+
+  async function submit(e: FormEvent, confirmDistinct = false) {
+    e.preventDefault();
+    if (!first.trim() && !last.trim()) {
+      setMessage({ kind: "error", text: t("crmEmail.newPerson.nameRequired") });
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    const res = await createPersonFromEmail(messageId, {
+      ...(first.trim() ? { firstName: first.trim() } : {}),
+      ...(last.trim() ? { lastName: last.trim() } : {}),
+      ...(confirmDistinct ? { confirmDistinct: true } : {}),
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setDuplicate(res.rule === "possible_duplicate");
+      setMessage({ kind: "error", text: res.message || t("crmEmail.newPerson.failed") });
+      return;
+    }
+    setDuplicate(false);
+    setOpen(false);
+    setMessage({ kind: "success", text: t("crmEmail.newPerson.created") });
+    router.refresh();
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-line bg-surface-2/60 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-sm font-medium text-ink">{t("crmEmail.newPerson.title")}</h3>
+          <p className="mt-0.5 break-all text-xs text-ink-3">
+            {t("crmEmail.newPerson.address", { address: counterpart.address })}
+          </p>
+        </div>
+        {!open ? (
+          <button
+            key="open"
+            type="button"
+            onClick={() => setOpen(true)}
+            className={buttonStyles.secondary}
+          >
+            {t("crmEmail.newPerson.open")}
+          </button>
+        ) : null}
+      </div>
+      {message ? (
+        <FormMessage key="msg" kind={message.kind}>
+          <span>{message.text}</span>
+        </FormMessage>
+      ) : null}
+      {open ? (
+        <form key="form" onSubmit={(e) => void submit(e)} className="space-y-3" noValidate>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label={t("crmEmail.newPerson.firstName")} htmlFor={`${id}-first`}>
+              <input
+                id={`${id}-first`}
+                value={first}
+                maxLength={100}
+                onChange={(e) => setFirst(e.target.value)}
+                className={FIELD}
+                disabled={busy}
+              />
+            </Field>
+            <Field label={t("crmEmail.newPerson.lastName")} htmlFor={`${id}-last`}>
+              <input
+                id={`${id}-last`}
+                value={last}
+                maxLength={100}
+                onChange={(e) => setLast(e.target.value)}
+                className={FIELD}
+                disabled={busy}
+              />
+            </Field>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" disabled={busy} className={buttonStyles.primary}>
+              {busy ? <Spinner size={14} /> : null}
+              <span>{t("crmEmail.newPerson.submit")}</span>
+            </button>
+            {duplicate ? (
+              <button
+                key="anyway"
+                type="button"
+                disabled={busy}
+                onClick={(e) => void submit(e, true)}
+                className={buttonStyles.secondary}
+              >
+                {t("crmEmail.newPerson.createAnyway")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setOpen(false);
+                setMessage(null);
+                setDuplicate(false);
+              }}
+              className={buttonStyles.ghost}
+            >
+              {t("crmEmail.common.cancel")}
+            </button>
+          </div>
+        </form>
       ) : null}
     </div>
   );

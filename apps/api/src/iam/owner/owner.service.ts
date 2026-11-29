@@ -44,7 +44,9 @@ import { Clock } from "../http/clock.js";
 import type { RequestContext } from "../http/request-context.js";
 import { moduleChangeProblem } from "../modules.js";
 import { PlatformModuleService, lockPlatformModuleSwitch } from "../platform-modules.js";
+import type { Db } from "../db.js";
 import { inStaffContext } from "../iam-context.js";
+import { staffNames } from "../lead-assignees.js";
 import { loadAuthorizationSnapshot } from "../repository.js";
 import { writeAudit } from "../staff/audit-writer.js";
 import { StaffSessionService, isStepUpFresh, type ActiveSession } from "../staff/sessions.js";
@@ -60,7 +62,7 @@ const MAX_PAGE = 100;
  */
 const PLATFORM_SWITCH_TIMEOUT_MS = 20_000;
 
-interface OwnerContext {
+export interface OwnerContext {
   session: ActiveSession;
   snapshot: AuthorizationSnapshot;
   now: Date;
@@ -135,6 +137,37 @@ export class OwnerService {
       requestId: ctx.requestId,
     });
     throw new ApiError(decision.reason === "mfa_required" ? "AUTH_STEP_UP_REQUIRED" : "FORBIDDEN");
+  }
+
+  /**
+   * EMAIL-SETUP E1 (ADR-032 D20): the same owner gate for routes of other modules (System
+   * administration → E-mail integrations): the owner's context, or 404 (audited) for anyone else.
+   */
+  ownerContext(ctx: RequestContext, area: string): Promise<OwnerContext> {
+    return this.owner(ctx, area);
+  }
+
+  /** EMAIL-SETUP E1: `decide` for an owner-only platform permission (step-up distinguishable). */
+  requireOwnerPermission(
+    ctx: RequestContext,
+    owner: OwnerContext,
+    permission: string,
+  ): Promise<void> {
+    return this.require(ctx, owner, permission);
+  }
+
+  /**
+   * EMAIL-SETUP E1: runs `fn` in one transaction in the owner's database context (the owner's
+   * SECURITY DEFINER calls and protected `owner.*` audit events, which only that context may
+   * write).
+   */
+  inOwnerContext<T>(owner: OwnerContext, fn: (tx: Db) => Promise<T>): Promise<T> {
+    return inStaffContext(this.prisma, owner.token, (tx) => fn(tx as unknown as Db));
+  }
+
+  /** EMAIL-SETUP E1: display names of staff users (who changed a setting). */
+  staffNames(ids: readonly string[]): Promise<Map<string, string>> {
+    return staffNames(this.prisma, ids);
   }
 
   // --- overview -----------------------------------------------------------------------------

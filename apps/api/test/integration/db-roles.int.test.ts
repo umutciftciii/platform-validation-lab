@@ -582,6 +582,13 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "email_outbound_retry", owner: "dp_owner", lead: false },
       { f: "email_outbound_sent", owner: "dp_owner", lead: false },
       { f: "email_outbound_tokens", owner: "dp_owner", lead: false },
+      // EMAIL-SETUP E1 (ADR-032 D20): the platform OAuth clients (owner-only writes; the API's
+      // read hands out the still-encrypted secret, as email_sync_claim the mailbox tokens).
+      { f: "email_provider_credentials", owner: "dp_owner", lead: false },
+      { f: "email_provider_owner", owner: "dp_owner", lead: false },
+      { f: "email_provider_remove", owner: "dp_owner", lead: false },
+      { f: "email_provider_save", owner: "dp_owner", lead: false },
+      { f: "email_provider_settings", owner: "dp_owner", lead: false },
       { f: "email_rls_has_confirmed_link", owner: "dp_owner", lead: false },
       { f: "email_rls_in_own_mailbox", owner: "dp_owner", lead: false },
       { f: "email_rls_mailbox_is_mine", owner: "dp_owner", lead: false },
@@ -944,7 +951,8 @@ describe("DP-103: what can step around row-level security", () => {
     );
     // email_rls_user_sites (any user's sites) and, CRM R3, email_outbound_link (the links of a
     // sent copy) are internal: dp_app reaches them only through the functions that hold the checks.
-    const INTERNAL = ["email_outbound_link", "email_rls_user_sites"];
+    // EMAIL-SETUP E1: email_provider_owner (is the session's user the system owner) likewise.
+    const INTERNAL = ["email_outbound_link", "email_provider_owner", "email_rls_user_sites"];
     for (const f of INTERNAL) expect(exec.find((e) => e.f === f)?.who ?? null, f).toBeNull();
     expect(exec.filter((e) => !INTERNAL.includes(e.f)).every((e) => e.who === "dp_app")).toBe(true);
     // Without a session context dp_app sees nothing (fail closed) and cannot read a token.
