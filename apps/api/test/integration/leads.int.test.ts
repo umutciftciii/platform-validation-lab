@@ -7887,7 +7887,11 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
   interface FakeServer {
     nextAccount(provider: "GMAIL" | "MICROSOFT", address: string): void;
     deliver(address: string, message: Record<string, unknown>): string;
-    failNext(address: string, code: string): void;
+    failNext(
+      address: string,
+      code: string,
+      detail?: { status?: number; reason?: string; retryAfterSeconds?: number },
+    ): void;
     revoked: string[];
     calls: { address: string; cursor: string | null }[];
   }
@@ -8437,7 +8441,9 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     await sync.runOnce();
     box = await owner.crmMailbox.findUniqueOrThrow({ where: { id: mailbox } });
     expect(box).toMatchObject({ status: "CONNECTED", failures: 0, lastErrorCode: null });
-    // A revoked grant: REAUTH_REQUIRED, not retried.
+    // A revoked grant: REAUTH_REQUIRED, not retried. DP-366: one refused access token is
+    // refreshed and asked again first; refused again after the refresh → a new consent.
+    fake.failNext(MAILBOX, "token_revoked");
     fake.failNext(MAILBOX, "token_revoked");
     await owner.crmMailbox.update({ where: { id: mailbox }, data: { nextSyncAt: new Date() } });
     const r = await sync.runOnce();
@@ -8607,6 +8613,167 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     expect(JSON.stringify(denied)).not.toContain(a.code);
     // Leaves nothing running for the next blocks.
     const off = await crm(owner365, "POST", `/email/mailboxes/${connected.id}/disconnect`);
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+  });
+
+  it("DP-366 provider errors: transient ones retried without a new consent, resume without duplicates; only a refused grant or a missing permission needs one", async () => {
+    await switchModule(true);
+    const u = await staff("dp366-mail", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(u, "sales_crm_user", BV);
+    const ADDR = "dp366.mail@dream.test";
+    const first = await connect(u, "GMAIL", ADDR);
+    expect(first.back.status, JSON.stringify(first.back.body)).toBe(200);
+    const id = CrmEmailCallbackResponseSchema.parse(first.back.body).mailbox.id;
+    const row = () => owner.crmMailbox.findUniqueOrThrow({ where: { id } });
+    const due = () =>
+      owner.crmMailbox.update({ where: { id }, data: { nextSyncAt: new Date(Date.now() - 1000) } });
+    const view = async () => {
+      const o = CrmEmailOverviewResponseSchema.parse((await crm(u, "GET", "/email")).body);
+      return o.mailboxes.find((m) => m.id === id)!;
+    };
+    const kept = () => owner.crmEmailMailboxMessage.count({ where: { mailboxId: id } });
+    const lastFailure = async (reason: string) =>
+      owner.auditEvent.findFirstOrThrow({
+        where: { action: "email.sync_failed", resourceId: id, reason },
+        orderBy: { occurredAt: "desc" },
+      });
+    const callsOf = () => fake.calls.filter((c) => c.address === ADDR).length;
+    const deliver = (pid: string) =>
+      fake.deliver(
+        ADDR,
+        message({
+          providerMessageId: pid,
+          from: { address: "mira.six@acme-six.example", name: null },
+          to: [ADDR],
+          subject: `DP-366 ${pid}`,
+        }),
+      );
+    deliver("e1");
+    deliver("e2");
+
+    // 1. Google 403 userRateLimitExceeded with Retry-After: ERROR (no new consent), the next try
+    //    not before Retry-After, the provider's reason audited (no address, no text).
+    fake.failNext(ADDR, "rate_limited", {
+      status: 403,
+      reason: "userRateLimitExceeded",
+      retryAfterSeconds: 1800,
+    });
+    await due();
+    await sync.runOnce();
+    let r = await row();
+    expect(r).toMatchObject({ status: "ERROR", lastErrorCode: "rate_limited", failures: 1 });
+    expect(r.lastSuccessAt).toBeNull();
+    expect(r.lastErrorAt).not.toBeNull();
+    expect(r.nextSyncAt.getTime()).toBeGreaterThanOrEqual(Date.now() + 1790_000);
+    const a1 = await lastFailure("rate_limited");
+    expect(a1.reason).toBe("rate_limited");
+    expect(a1.metadata).toMatchObject({
+      reauth: false,
+      httpStatus: 403,
+      providerReason: "userRateLimitExceeded",
+      retryAfterSeconds: 1800,
+    });
+    expect(JSON.stringify(a1)).not.toContain(ADDR);
+    let v = await view();
+    expect(v).toMatchObject({
+      status: "ERROR",
+      lastErrorCode: "rate_limited",
+      lastSuccessAt: null,
+    });
+    expect(v.lastErrorAt).not.toBeNull();
+    // Not due yet: nothing is asked.
+    const before = callsOf();
+    await sync.runOnce();
+    expect(callsOf()).toBe(before);
+
+    // 2. Due again: the page comes through, the error is cleared, the success time is set.
+    await due();
+    await sync.runOnce();
+    r = await row();
+    expect(r).toMatchObject({ status: "CONNECTED", lastErrorCode: null, failures: 0 });
+    expect(r.lastSuccessAt).not.toBeNull();
+    expect(await kept()).toBe(2);
+    const success1 = r.lastSuccessAt!.getTime();
+
+    // 3. A 503 and a 429 (Google, Graph-like): ERROR; the success time is not touched; resumed at
+    //    the stored position: the two kept messages are not stored again, the new one once.
+    deliver("e3");
+    fake.failNext(ADDR, "provider_unavailable", { status: 503, reason: "backendError" });
+    await due();
+    await sync.runOnce();
+    r = await row();
+    expect(r).toMatchObject({ status: "ERROR", lastErrorCode: "provider_unavailable" });
+    expect(r.lastSuccessAt!.getTime()).toBe(success1);
+    expect(r.lastErrorAt!.getTime()).toBeGreaterThan(success1);
+    fake.failNext(ADDR, "rate_limited", { status: 429, reason: "TooManyRequests" });
+    await due();
+    await sync.runOnce();
+    expect((await row()).failures).toBe(2);
+    await due();
+    await sync.runOnce();
+    expect(await row()).toMatchObject({ status: "CONNECTED", failures: 0 });
+    expect(await kept()).toBe(3);
+    await due();
+    await sync.runOnce();
+    expect(await kept()).toBe(3);
+
+    // 4. Another 403 (e.g. the API not enabled for the OAuth project): retried, never a consent.
+    fake.failNext(ADDR, "provider_refused", { status: 403, reason: "accessNotConfigured" });
+    await due();
+    await sync.runOnce();
+    expect(await row()).toMatchObject({ status: "ERROR", lastErrorCode: "provider_refused" });
+    expect((await lastFailure("provider_refused")).metadata).toMatchObject({
+      reauth: false,
+      providerReason: "accessNotConfigured",
+    });
+
+    // 5. An access token refused (401) before its expiry: refreshed once, the page asked again.
+    deliver("e4");
+    fake.failNext(ADDR, "token_revoked", { status: 401, reason: "authError" });
+    await due();
+    const c5 = callsOf();
+    await sync.runOnce();
+    expect(callsOf()).toBe(c5 + 2);
+    expect(await row()).toMatchObject({ status: "CONNECTED", lastErrorCode: null });
+    expect(await kept()).toBe(4);
+
+    // 6. 403 insufficientPermissions: a new consent is needed; no retry loop (never claimed).
+    fake.failNext(ADDR, "permission_denied", { status: 403, reason: "insufficientPermissions" });
+    await due();
+    await sync.runOnce();
+    r = await row();
+    expect(r).toMatchObject({ status: "REAUTH_REQUIRED", lastErrorCode: "permission_denied" });
+    expect((await lastFailure("permission_denied")).metadata).toMatchObject({
+      reauth: true,
+      httpStatus: 403,
+      providerReason: "insufficientPermissions",
+    });
+    const c6 = callsOf();
+    await due();
+    await sync.runOnce();
+    await sync.runOnce();
+    expect(callsOf()).toBe(c6);
+    v = await view();
+    expect(v.status).toBe("REAUTH_REQUIRED");
+
+    // 7. Approved again: back to work, nothing kept is lost or doubled.
+    const again = await connect(u, "GMAIL", ADDR);
+    expect(CrmEmailCallbackResponseSchema.parse(again.back.body).outcome).toBe("reconnected");
+    await due();
+    await sync.runOnce();
+    expect(await row()).toMatchObject({ status: "CONNECTED" });
+    expect(await kept()).toBe(4);
+
+    // 8. A refresh token the provider no longer accepts: 401, then the refresh says invalid_grant.
+    fake.failNext(ADDR, "token_revoked", { status: 401 });
+    fake.revoked.push(`fake-refresh:${ADDR}`);
+    await due();
+    await sync.runOnce();
+    expect(await row()).toMatchObject({
+      status: "REAUTH_REQUIRED",
+      lastErrorCode: "invalid_grant",
+    });
+    const off = await crm(u, "POST", `/email/mailboxes/${id}/disconnect`);
     expect(off.status, JSON.stringify(off.body)).toBe(200);
   });
 });

@@ -65,6 +65,11 @@ export const crmEmail: Messages["crmEmail"] = {
     canSend: "Gönderebilir",
     readOnly: "Yalnız okuma",
     reapprove: "Gönderme için yeniden yetkilendir",
+    reapproveRead: "Okuma izni için yeniden yetkilendir",
+    reapproveConsent: "Posta kutusunu yeniden yetkilendir",
+    lastFailure: "Son başarısız deneme",
+    retryNote:
+      "Geçici bir sağlayıcı hatası. Bir süre sonra tekrar denenecek; yeniden onay gerekmez.",
     reapproveHint:
       "Bu posta kutusu yalnız okuma için onaylandı. CRM'den göndermek için yeniden yetkilendirin; e-postaları korunur.",
   },
@@ -77,7 +82,9 @@ export const crmEmail: Messages["crmEmail"] = {
   errorCodes: {
     token_revoked: "Sağlayıcı onayı artık kabul etmiyor. Posta kutusunu yeniden bağlayın.",
     invalid_grant: "Onayın süresi doldu veya geri çekildi. Posta kutusunu yeniden bağlayın.",
-    permission_denied: "Posta kutusuna okuma erişimi verilmedi.",
+    permission_denied:
+      "Sağlayıcı, onayda posta kutusunu okuma izni olmadığını bildirdi. Okuma izniyle yeniden yetkilendirin.",
+    provider_refused: "Sağlayıcı isteği reddetti; bir süre sonra tekrar denenecek.",
     rate_limited: "Sağlayıcı yavaşlamayı istedi; daha sonra yeniden denenecek.",
     provider_unavailable: "Sağlayıcı yanıt vermedi; daha sonra yeniden denenecek.",
     network_error: "Sağlayıcıya ulaşılamadı; daha sonra yeniden denenecek.",

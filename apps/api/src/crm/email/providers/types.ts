@@ -21,6 +21,11 @@ export type MailErrorCode =
   | "timeout"
   | "bad_response"
   | "cursor_expired"
+  /**
+   * DP-366: a 403 that is neither a missing permission nor a rate limit (e.g. the API is not
+   * enabled for the OAuth project, a policy refusal): retried with back-off, never a new consent.
+   */
+  | "provider_refused"
   // CRM R3 (sending):
   /** The provider refused the e-mail itself (400/413/422): sending it again does not help. */
   | "message_rejected"
@@ -29,19 +34,47 @@ export type MailErrorCode =
   /** The deployment does not send to this address (DP_EMAIL_SEND_ALLOWLIST). */
   | "recipient_not_allowed";
 
+/**
+ * DP-366: what the provider said, for diagnosis only: its own reason code (e.g. Google
+ * `rateLimitExceeded`, Graph `ErrorAccessDenied`), never its message, and `Retry-After`.
+ */
+export interface ProviderErrorDetail {
+  /** The provider's reason code, `[A-Za-z0-9_.-]{1,64}`, or null. */
+  reason?: string | null;
+  /** Seconds the provider asked to wait (Retry-After), at most a day, or null. */
+  retryAfterSeconds?: number | null;
+}
+
 export class MailProviderError extends Error {
   override name = "MailProviderError";
+  readonly reason: string | null;
+  readonly retryAfterSeconds: number | null;
   constructor(
     readonly code: MailErrorCode,
     readonly status: number | null = null,
+    detail: ProviderErrorDetail = {},
   ) {
     super(code);
+    this.reason = detail.reason ?? null;
+    this.retryAfterSeconds = detail.retryAfterSeconds ?? null;
   }
 }
 
-/** The grant needs the owner to connect again (no retry helps). */
+/**
+ * The grant needs the owner to connect again (no retry helps): a refused or withdrawn refresh
+ * token (`invalid_grant`), an access token still refused after a refresh (`token_revoked`), or a
+ * consent without the needed permission (`permission_denied`). DP-366: rate limits, provider
+ * outages and other 403 answers (`provider_refused`) are retried with back-off instead.
+ */
 export const needsReauth = (code: MailErrorCode): boolean =>
   code === "invalid_grant" || code === "token_revoked" || code === "permission_denied";
+
+/** DP-366: a failure that may pass by itself (retried in the call, then with back-off). */
+export const isTransient = (code: MailErrorCode): boolean =>
+  code === "rate_limited" ||
+  code === "provider_unavailable" ||
+  code === "network_error" ||
+  code === "timeout";
 
 export interface TokenSet {
   accessToken: string;
