@@ -10,13 +10,15 @@ export const crmEmail: Messages["crmEmail"] = {
   page: {
     title: "E-posta entegrasyonu",
     description:
-      "İş posta kutunuzu bağlayın; müşterilerle yazışmalarınız firma ve kişi profillerinde görünsün. Yalnız okuma: CRM'den e-posta gönderilmez. Müşteri verisi: her görüntüleme ve değişiklik denetim kaydına yazılır.",
+      "İş posta kutunuzu bağlayın; müşterilerle yazışmalarınız firma ve kişi profillerinde görünsün, CRM'den bu posta kutusu üzerinden e-posta yazıp gönderin. Müşteri verisi: her görüntüleme, gönderim ve değişiklik denetim kaydına yazılır.",
     loadFailed: "E-posta entegrasyonu yüklenemedi.",
   },
   transport: {
     off: "Bu kurulumda senkronizasyon yapılandırılmadı (DP_EMAIL_TRANSPORT=off). Henüz posta kutusu bağlanamaz.",
     fake: "Test modu: Gmail ve Microsoft 365 yerine yerleşik bir test sağlayıcısı kullanılıyor. Gerçek posta kutusu okunmaz.",
     live: "Gerçek sağlayıcılara bağlı.",
+    misconfigured:
+      "Sağlayıcılarla bağlantı hatalı yapılandırılmış; aşağıdaki yapılandırmaya bakın.",
     interval: "Posta kutuları yaklaşık {minutes} dakikada bir kontrol edilir.",
     noWorker: "Bu kurulumda senkronizasyon işlemcisi çalışmıyor.",
   },
@@ -34,7 +36,7 @@ export const crmEmail: Messages["crmEmail"] = {
     provider: "Sağlayıcı",
     submit: "Posta kutusunu bağla",
     busy: "Sağlayıcı açılıyor…",
-    hint: "Kendi posta kutunuza salt okunur erişimi onaylamanız için sağlayıcıya yönlendirileceksiniz. Dream Petroleum posta kutusu şifrenizi asla istemez.",
+    hint: "Kendi posta kutunuzu okuma ve ondan gönderme iznini onaylamanız için sağlayıcıya yönlendirileceksiniz. Dream Petroleum posta kutusu şifrenizi asla istemez.",
     noSites: "Hiçbir sitede posta kutusu bağlama yetkiniz yok.",
     failed: "Bağlantı başlatılamadı.",
   },
@@ -60,6 +62,11 @@ export const crmEmail: Messages["crmEmail"] = {
     disconnected: "Posta kutusunun bağlantısı kesildi.",
     disconnectFailed: "Posta kutusunun bağlantısı kesilemedi.",
     reconnectHint: "Devam etmek için aynı posta kutusunu yeniden bağlayın.",
+    canSend: "Gönderebilir",
+    readOnly: "Yalnız okuma",
+    reapprove: "Gönderme için yeniden yetkilendir",
+    reapproveHint:
+      "Bu posta kutusu yalnız okuma için onaylandı. CRM'den göndermek için yeniden yetkilendirin; e-postaları korunur.",
   },
   status: {
     CONNECTED: "Bağlı",
@@ -81,6 +88,10 @@ export const crmEmail: Messages["crmEmail"] = {
     owner_no_access: "Sahibinin bu sitede artık posta kutusu bağlama yetkisi yok.",
     token_unreadable: "Saklanan onay okunamadı. Posta kutusunu yeniden bağlayın.",
     sync_failed: "Senkronizasyon başarısız oldu; daha sonra yeniden denenecek.",
+    message_rejected: "Sağlayıcı e-postayı reddetti.",
+    scope_missing: "Bu posta kutusu için gönderme onaylanmadı.",
+    recipient_not_allowed: "Bu kurulum bu adrese gönderim yapmaz.",
+    send_failed: "Gönderim başarısız oldu.",
     other: "Senkronizasyon başarısız oldu ({code}).",
   },
   review: {
@@ -117,6 +128,14 @@ export const crmEmail: Messages["crmEmail"] = {
     db_guard: "Değişiklik reddedildi.",
     invalid_grant: "Sağlayıcı onayı reddetti. Yeniden deneyin.",
     permission_denied: "Posta kutusuna okuma erişimi verilmedi.",
+    send_scope_missing:
+      "Bu posta kutusu için gönderme onaylanmadı. E-posta entegrasyonu sayfasında yeniden yetkilendirin.",
+    mailbox_unavailable: "Göndermeden önce posta kutusunun yeniden bağlanması gerekiyor.",
+    reply_not_in_mailbox: "E-postanın geldiği posta kutusundan yanıtlayın.",
+    record_not_here: "Kişi veya firma, posta kutusunun sitesinde değil.",
+    recipient_not_allowed: "Bu kurulum bu adrese gönderim yapmaz.",
+    not_retryable: "Bu e-posta yeniden gönderilemez.",
+    send_refused: "Gönderim yapılamıyor (erişim veya modül değişti).",
     other: "Bir sorun oluştu. Lütfen yeniden deneyin.",
   },
   message: {
@@ -139,6 +158,8 @@ export const crmEmail: Messages["crmEmail"] = {
     possibleDuplicate:
       "Bu e-posta elle kaydedilmiş bir e-postayla aynı olabilir. İkisi de saklanır.",
     notLinked: "Henüz ilişkilendirilmedi: bu e-postayı yalnız posta kutusunun sahibi görür.",
+    reply: "Yanıtla",
+    replyAll: "Tümünü yanıtla",
   },
   links: {
     title: "İlişkili kayıtlar",
@@ -179,11 +200,136 @@ export const crmEmail: Messages["crmEmail"] = {
     truncated: "Yalnız en son konuşmalar gösteriliyor.",
     messages: { one: "{count} e-posta", other: "{count} e-posta" },
     open: "Aç",
+    send: "E-posta gönder",
   },
   timeline: {
     synced: "Senkronize",
     openMessage: "E-postayı aç",
     attachments: { one: "{count} ek", other: "{count} ek" },
     possibleDuplicate: "Elle de kaydedilmiş olabilir",
+    sentFromCrm: "CRM'den gönderildi",
+    loggedByHand: "Elle kaydedildi",
+  },
+  setup: {
+    title: "Bu kurulumun yapılandırması",
+    ready: "Hazır: posta kutuları bağlanabilir.",
+    notReady: "Henüz hazır değil: modül açık, ancak sağlayıcılarla bağlantı yapılandırılmadı.",
+    godMode:
+      "Modülü sistem sahibi açar veya kapatır (God Mode). Sağlayıcılara nasıl bağlanılacağını ise platform yöneticisi kurulumun ortam ayarlarında (.env) belirler; bu ekrandan değiştirilmez.",
+    problems: "Sorunlar",
+    problem: {
+      invalid: "{variable} geçersiz bir değer içeriyor.",
+      missing: "{variable} tanımlı değil.",
+      reused: "{variable} platformun başka bir anahtarını yeniden kullanamaz.",
+      incomplete: "{variable} eksik (istemci kimliği ve gizli anahtar birlikte tanımlanır).",
+      malformed: "{variable} bir OAuth istemci değerine benzemiyor.",
+    },
+    missingVars: "Gerekli: {variables}",
+    redirect: "Google ve Microsoft'a kaydedilecek yönlendirme URI'si",
+    redirectHint: "Posta kutusu bağlarken yönetim konsolunu bu adresten kullanın.",
+    restricted:
+      "Bu kurulumda gönderim yalnız izin verilen adreslere yapılır (DP_EMAIL_SEND_ALLOWLIST).",
+  },
+  folders: {
+    label: "Posta kutusu görünümleri",
+    inbox: "Gelen Kutusu",
+    sent: "Gönderilenler",
+    review: "İlişkilendirme bekleyenler",
+    outbox: "Gönderim durumu",
+    inboxText: "Posta kutularınıza gelen ve CRM'i ilgilendiren e-postalar (diğerleri saklanmaz).",
+    sentText:
+      "Posta kutularınızdan gönderilen e-postalar: CRM'den gönderilenler veya senkronizasyonun bulduğu.",
+    empty: "Burada henüz e-posta yok",
+    emptyText: "E-postalar posta kutularınızın bir sonraki senkronizasyonundan sonra görünür.",
+    linked: "İlişkilendirildi",
+    notLinked: "İlişkilendirilmedi",
+    suggestions: {
+      one: "{count} öneri",
+      other: "{count} öneri",
+    },
+    sentFromCrm: "CRM'den gönderildi",
+    older: "Daha eski",
+    newEmail: "Yeni e-posta",
+  },
+  compose: {
+    title: "Yeni e-posta",
+    replyTitle: "Yanıtla",
+    description:
+      "Burada yazılır ve sağlayıcı üzerinden kendi posta kutunuzdan gönderilir. Sağlayıcı kabul etmeden gönderildi olarak gösterilmez.",
+    from: "Gönderen",
+    to: "Alıcı",
+    cc: "Bilgi (Cc)",
+    recipientsHint: "Adresleri virgülle ayırın.",
+    subject: "Konu",
+    body: "Mesaj",
+    send: "Gönder",
+    sending: "Gönderiliyor…",
+    back: "Geri",
+    record: "Kaydedileceği yer",
+    replyTo: "Yanıtlanan",
+    noSender: "Gönderim yapabilecek posta kutusu yok",
+    noSenderText:
+      "E-posta entegrasyonu sayfasında posta kutunuzu bağlayın ve göndermeyi onaylayın.",
+    blocked: {
+      send_scope_missing: "Gönderme henüz onaylanmadı: posta kutusunu yeniden yetkilendirin",
+      mailbox_unavailable: "Yeniden bağlanması gerekiyor",
+    },
+    noAddress: "Bu kaydın e-posta adresi yok; alıcıyı yazın.",
+    restricted: "Bu kurulum yalnız izin verilen test adreslerine gönderir.",
+    manualNote:
+      "Başka yerden gönderdiğiniz bir e-postayı hiçbir şey göndermeden not etmek için profildeki “Geçmiş aktivite kaydet” → “E-posta” işlemini kullanın.",
+    invalidAddress: "Adresleri kontrol edin: {value}",
+    required: "Bir alıcı ve mesaj girin.",
+    sent: "Gönderildi. E-posta CRM geçmişinde.",
+    failed: "Gönderilemedi.",
+    existing: "Bu e-posta zaten gönderilmek üzere iletildi; güncel durumu gösteriliyor.",
+    openSent: "Gönderilen e-postayı aç",
+    toOutbox: "Gönderim durumuna git",
+  },
+  outbox: {
+    title: "Gönderim durumu",
+    description:
+      "CRM'den gönderdiğiniz e-postalar, en yenisi önce. Gönderilemeyen bir e-posta metnini korur ve yeniden gönderilebilir.",
+    empty: "CRM'den henüz e-posta gönderilmedi",
+    status: {
+      SENDING: "Gönderiliyor",
+      SENT: "Gönderildi",
+      FAILED: "Gönderilemedi",
+    },
+    attempts: {
+      one: "{count} deneme",
+      other: "{count} deneme",
+    },
+    uncertain:
+      "Sağlayıcıdan yanıt gelmedi: e-posta gitmiş olabilir. Yeniden göndermeden önce posta kutunuzun Gönderilmiş Öğeler klasörünü kontrol edin; senkronizasyon kopyayı bulduğunda gönderildi olarak işaretlenir.",
+    retry: "Yeniden gönder",
+    retrying: "Gönderiliyor…",
+    retried: "Yeniden gönderildi.",
+    retryFailed: "Hâlâ gönderilemedi.",
+    open: "Aç",
+    to: "Alıcı: {value}",
+    failedCount: {
+      one: "{count} e-posta gönderilemedi",
+      other: "{count} e-posta gönderilemedi",
+    },
+  },
+  sendErrors: {
+    message_rejected:
+      "Sağlayıcı bu e-postayı reddetti (örneğin geçersiz alıcı). Yeniden göndermek işe yaramaz.",
+    scope_missing:
+      "Posta kutusunun onayı göndermeyi kapsamıyor. Posta kutusunu yeniden yetkilendirin.",
+    recipient_not_allowed: "Bu kurulum bu adrese gönderim yapmaz.",
+    send_failed: "Gönderim başarısız oldu.",
+    timeout: "Sağlayıcı zamanında yanıt vermedi.",
+    network_error: "Sağlayıcıya ulaşılamadı.",
+    provider_unavailable: "Sağlayıcıda geçici bir sorun oluştu.",
+    rate_limited: "Sağlayıcı yavaşlamayı istedi. Birkaç dakika sonra yeniden deneyin.",
+    token_revoked:
+      "Sağlayıcı posta kutusunun onayını artık kabul etmiyor. Posta kutusunu yeniden bağlayın.",
+    invalid_grant:
+      "Posta kutusunun onayının süresi doldu veya geri alındı. Posta kutusunu yeniden bağlayın.",
+    token_unreadable: "Kayıtlı onay okunamadı. Posta kutusunu yeniden bağlayın.",
+    not_configured: "Sağlayıcı bu kurulumda yapılandırılmadı.",
+    bad_response: "Sağlayıcı beklenmeyen bir yanıt verdi; e-posta gönderilmedi.",
   },
 };

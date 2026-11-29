@@ -107,6 +107,9 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   CrmEmailMessage: { nullable: false },
   CrmEmailMailboxMessage: { nullable: false },
   CrmEmailLink: { nullable: false },
+  // CRM R3 (DP-353, ADR-032 D18): e-mails sent from the CRM (read by their author only; written
+  // by SECURITY DEFINER functions only).
+  CrmEmailOutbound: { nullable: false },
   // CRM R1 (DP-351, ADR-032 D16): a site's planned meetings and their people.
   CrmMeeting: { nullable: false },
   CrmMeetingPerson: { nullable: false },
@@ -192,6 +195,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmMailboxesDisconnected: { model: "CrmMailbox", list: true },
     crmMailboxOAuthStates: { model: "CrmMailboxOAuthState", list: true },
     crmEmailLinks: { model: "CrmEmailLink", list: true },
+    crmEmailOutbound: { model: "CrmEmailOutbound", list: true },
     // CRM R1: meetings the user is responsible for, created and last changed.
     crmMeetingsOwned: { model: "CrmMeeting", list: true },
     crmMeetingsCreated: { model: "CrmMeeting", list: true },
@@ -253,6 +257,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmEmailMessages: { model: "CrmEmailMessage", list: true },
     crmEmailMailboxMessages: { model: "CrmEmailMailboxMessage", list: true },
     crmEmailLinks: { model: "CrmEmailLink", list: true },
+    crmEmailOutbound: { model: "CrmEmailOutbound", list: true },
     crmMeetings: { model: "CrmMeeting", list: true },
     crmMeetingPeople: { model: "CrmMeetingPerson", list: true },
     crmCalendarConnections: { model: "CrmCalendarConnection", list: true },
@@ -630,6 +635,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     activitiesFrom: { model: "CrmActivity", list: true },
     activitiesTo: { model: "CrmActivity", list: true },
     emailLinks: { model: "CrmEmailLink", list: true },
+    emailOutbound: { model: "CrmEmailOutbound", list: true },
     meetings: { model: "CrmMeeting", list: true },
   },
   CrmPerson: {
@@ -643,6 +649,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     activitiesFrom: { model: "CrmActivity", list: true },
     activitiesTo: { model: "CrmActivity", list: true },
     emailLinks: { model: "CrmEmailLink", list: true },
+    emailOutbound: { model: "CrmEmailOutbound", list: true },
     meetings: { model: "CrmMeetingPerson", list: true },
   },
   CrmPersonLead: {
@@ -672,6 +679,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     owner: { model: "User", list: false },
     disconnectedBy: { model: "User", list: false },
     messages: { model: "CrmEmailMailboxMessage", list: true },
+    outbound: { model: "CrmEmailOutbound", list: true },
   },
   CrmMailboxOAuthState: {
     user: { model: "User", list: false },
@@ -681,6 +689,8 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     duplicateOf: { model: "CrmActivity", list: false },
     mailboxes: { model: "CrmEmailMailboxMessage", list: true },
     links: { model: "CrmEmailLink", list: true },
+    sentFrom: { model: "CrmEmailOutbound", list: true },
+    repliedBy: { model: "CrmEmailOutbound", list: true },
   },
   CrmEmailMailboxMessage: {
     site: { model: "Site", list: false },
@@ -693,6 +703,16 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     person: { model: "CrmPerson", list: false },
     company: { model: "CrmCompany", list: false },
     actor: { model: "User", list: false },
+  },
+  // CRM R3 (DP-353, ADR-032 D18).
+  CrmEmailOutbound: {
+    site: { model: "Site", list: false },
+    owner: { model: "User", list: false },
+    mailbox: { model: "CrmMailbox", list: false },
+    message: { model: "CrmEmailMessage", list: false },
+    replyTo: { model: "CrmEmailMessage", list: false },
+    person: { model: "CrmPerson", list: false },
+    company: { model: "CrmCompany", list: false },
   },
   // CRM R1 (DP-351, ADR-032 D16).
   CrmMeeting: {

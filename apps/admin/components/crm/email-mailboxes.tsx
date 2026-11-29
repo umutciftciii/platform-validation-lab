@@ -1,7 +1,9 @@
 "use client";
 /**
  * CRM-6 (ADR-032 D15): connecting a mailbox and the list of mailboxes. Connecting sends the
- * browser to the provider's consent page (read-only access; no password is ever asked for here);
+ * browser to the provider's consent page (reading and, since CRM R3, sending; no password is ever
+ * asked for here). A mailbox approved for reading only (CRM-6) shows "Reads only" and its owner
+ * approves it again for sending — the same consent flow, the mailbox and its e-mails stay;
  * the provider comes back to /crm/email/callback. Providers without an OAuth application in this
  * deployment show "Not configured" and cannot be chosen.
  */
@@ -122,6 +124,11 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
                       {t("crmEmail.providers.notConfiguredText")}
                     </span>
                   ) : null}
+                  {p.missing.length ? (
+                    <code key="vars" className="mt-1 block break-all text-xs text-ink-2">
+                      {t("crmEmail.setup.missingVars", { variables: p.missing.join(", ") })}
+                    </code>
+                  ) : null}
                 </span>
               </label>
             );
@@ -175,6 +182,7 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
     timeZone: ADMIN_TIME_ZONE,
   });
   const [confirm, setConfirm] = useState<CrmMailbox | null>(null);
+  const [approving, setApproving] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -195,6 +203,20 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
     router.refresh();
   }
 
+  /** CRM R3: the same consent again (send scope); the provider comes back to the callback page. */
+  async function reapprove(m: CrmMailbox) {
+    setApproving(m.id);
+    setError(null);
+    setDone(null);
+    const res = await startConnect(m.siteId, m.provider);
+    if (!res.ok) {
+      setApproving(null);
+      setError(res.message || t("crmEmail.connect.failed"));
+      return;
+    }
+    window.location.assign(res.data.authorizeUrl);
+  }
+
   if (mailboxes.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-line-strong p-4">
@@ -208,6 +230,11 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
       {done ? (
         <FormMessage key="done" kind="success">
           <span>{done}</span>
+        </FormMessage>
+      ) : null}
+      {error && !confirm ? (
+        <FormMessage key="error" kind="error">
+          <span>{error}</span>
         </FormMessage>
       ) : null}
       <ul className="space-y-3">
@@ -232,6 +259,13 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                 <StatusPill tone={STATUS_TONE[m.status]}>
                   {t(`crmEmail.status.${m.status}`)}
                 </StatusPill>
+                {m.status !== "DISCONNECTED" ? (
+                  <StatusPill key="send" tone={m.sendScope ? "petrol" : "neutral"}>
+                    {m.sendScope
+                      ? t("crmEmail.mailboxes.canSend")
+                      : t("crmEmail.mailboxes.readOnly")}
+                  </StatusPill>
+                ) : null}
                 {m.canDisconnect ? (
                   <button
                     key="disconnect"
@@ -272,6 +306,26 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                 </div>
               ) : null}
             </dl>
+            {m.mine &&
+            m.status !== "DISCONNECTED" &&
+            (!m.sendScope || m.status === "REAUTH_REQUIRED") ? (
+              <div key="reapprove" className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={approving !== null}
+                  onClick={() => void reapprove(m)}
+                  className={buttonStyles.secondary}
+                >
+                  {approving === m.id ? <Spinner size={14} /> : null}
+                  <span>{t("crmEmail.mailboxes.reapprove")}</span>
+                </button>
+                {!m.sendScope ? (
+                  <span key="why" className="text-xs text-ink-3">
+                    {t("crmEmail.mailboxes.reapproveHint")}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             {m.status === "DISCONNECTED" || m.status === "REAUTH_REQUIRED" ? (
               m.mine ? (
                 <p key="hint" className="mt-2 text-xs text-ink-3">

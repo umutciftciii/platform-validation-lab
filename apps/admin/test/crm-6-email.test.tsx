@@ -87,14 +87,19 @@ const mailbox = (over: Partial<CrmEmailOverviewResponse["mailboxes"][number]> = 
   connectedAt: AT,
   disconnectedAt: null,
   canDisconnect: true,
+  sendScope: true,
   ...over,
 });
 
 const OVERVIEW: CrmEmailOverviewResponse = {
   transport: "live",
   providers: [
-    { provider: "GMAIL", configured: true },
-    { provider: "MICROSOFT", configured: false },
+    { provider: "GMAIL", configured: true, missing: [] },
+    {
+      provider: "MICROSOFT",
+      configured: false,
+      missing: ["DP_EMAIL_MICROSOFT_CLIENT_ID", "DP_EMAIL_MICROSOFT_CLIENT_SECRET"],
+    },
   ],
   sites: [{ id: BV, key: "BV", canConnect: true, canManage: true }],
   mailboxes: [
@@ -113,6 +118,13 @@ const OVERVIEW: CrmEmailOverviewResponse = {
   ],
   syncIntervalSeconds: 300,
   reviewCount: 1,
+  setup: {
+    ready: true,
+    problems: [],
+    redirectUri: "https://admin.dream.test/crm/email/callback",
+    sendRestricted: false,
+  },
+  failedSends: 0,
 };
 
 const summary = (over: Record<string, unknown> = {}) => ({
@@ -223,7 +235,11 @@ const page = async (locale: AdminLocale = "en") => {
   ui.locale = locale;
   reads.set(ADMIN_CRM_EMAIL_API, OVERVIEW);
   reads.set(`${ADMIN_CRM_EMAIL_API}/review`, REVIEW);
-  return html(await EmailIntegrationPage({ searchParams: Promise.resolve({}) } as never), locale);
+  // CRM R3: the page opens on the inbox when the caller has a mailbox; the review list is a tab.
+  return html(
+    await EmailIntegrationPage({ searchParams: Promise.resolve({ view: "review" }) } as never),
+    locale,
+  );
 };
 
 describe("CRM-6 the e-mail integration page", () => {
@@ -273,7 +289,9 @@ describe("CRM-6 the e-mail integration page", () => {
   it("says when synchronisation is not configured in the deployment", async () => {
     reads.set(ADMIN_CRM_EMAIL_API, { ...OVERVIEW, transport: "off", syncIntervalSeconds: 0 });
     reads.set(`${ADMIN_CRM_EMAIL_API}/review`, { items: [], nextCursor: null });
-    const out = html(await EmailIntegrationPage({ searchParams: Promise.resolve({}) } as never));
+    const out = html(
+      await EmailIntegrationPage({ searchParams: Promise.resolve({ view: "review" }) } as never),
+    );
     expect(out).toContain("Synchronisation is not configured in this deployment");
   });
 });

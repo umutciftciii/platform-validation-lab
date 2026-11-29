@@ -20,7 +20,8 @@ export function createMailAdapters(
   config: EmailConfig,
   fetchImpl: FetchLike = fetch,
 ): MailAdapters {
-  if (config.transport === "off") return { get: () => null, fake: null };
+  if (config.transport === "off" || config.problems.length > 0)
+    return { get: () => null, fake: null };
   if (config.transport === "fake") {
     const server = new FakeMailServer();
     const gmail = new FakeMailAdapter("GMAIL", server);

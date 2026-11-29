@@ -17,6 +17,9 @@
  * provider forgot → started over; anything else → ERROR, retried with back-off. Reason codes only:
  * no token, address, subject or text ever reaches a log or an audit event.
  *
+ * CRM R3: after each stored page, sends of that mailbox whose provider answer was lost are marked
+ * SENT when the page brought their copy (same Message-ID).
+ *
  * Switching the module off aborts the provider calls in flight (listener) and every later claim
  * and store refuses (the database), so nothing new is stored after the switch-off COMMIT.
  */
@@ -35,6 +38,7 @@ import { writeAudit } from "../../iam/staff/audit-writer.js";
 import type { EmailConfig } from "./config.js";
 import { openTokens, sealTokens } from "./tokens.js";
 import {
+  sqlOutboundReconcile,
   sqlSyncClaim,
   sqlSyncFail,
   sqlSyncStore,
@@ -176,6 +180,13 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
       summary.pages++;
       summary.stored += r.stored ?? 0;
       if (r.outcome === "module_off") return "module_off";
+      // CRM R3: sends whose answer was lost but whose copy this page brought are SENT now.
+      const reconciled = await this.prisma
+        .$transaction((tx) => sqlOutboundReconcile(tx, m.mailboxId), { timeout: 10_000 })
+        .catch(() => 0);
+      if (reconciled > 0) {
+        await this.audit(m, "email.sends_reconciled", "SUCCESS", null, { reconciled });
+      }
       if ((r.stored ?? 0) > 0) {
         await this.audit(m, "email.sync_stored", "SUCCESS", null, {
           received: r.received ?? 0,

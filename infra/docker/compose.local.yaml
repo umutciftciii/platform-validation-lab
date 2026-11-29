@@ -71,6 +71,23 @@ services:
       # DP-119: the https origins of the admin-tls proxy next to the plain http ones.
       DP_ALLOWED_ORIGINS_ADMIN: http://localhost:3112,http://admin.localhost:3112,https://admin.localhost:3114,https://localhost:3114
       DP_ADMIN_BASE_URL: ${DEV_DP_ADMIN_BASE_URL:-http://admin.localhost:3112}
+      # Local mode runs on the DEV data: the DEV_ values of .env (compose.yaml reads the prod ones).
+      # CRM-6 / CRM R3 (DP-353, ADR-032 D15/D18): the e-mail integration's operator layer, passed
+      # through from .env (see .env.example). God Mode (the system owner's email_tracking switch)
+      # turns the module on or off; these only say how providers are reached. Unset: transport
+      # off, nothing connects; a wrong value never stops the API, the e-mail page names it.
+      DP_EMAIL_TRANSPORT: ${DEV_DP_EMAIL_TRANSPORT:-off}
+      DP_EMAIL_ENC_KEYS: ${DEV_DP_EMAIL_ENC_KEYS:-}
+      DP_EMAIL_GOOGLE_CLIENT_ID: ${DEV_DP_EMAIL_GOOGLE_CLIENT_ID:-}
+      DP_EMAIL_GOOGLE_CLIENT_SECRET: ${DEV_DP_EMAIL_GOOGLE_CLIENT_SECRET:-}
+      DP_EMAIL_MICROSOFT_CLIENT_ID: ${DEV_DP_EMAIL_MICROSOFT_CLIENT_ID:-}
+      DP_EMAIL_MICROSOFT_CLIENT_SECRET: ${DEV_DP_EMAIL_MICROSOFT_CLIENT_SECRET:-}
+      DP_EMAIL_MICROSOFT_TENANT: ${DEV_DP_EMAIL_MICROSOFT_TENANT:-}
+      DP_EMAIL_REDIRECT_BASE_URL: ${DEV_DP_EMAIL_REDIRECT_BASE_URL:-}
+      DP_EMAIL_SEND_ALLOWLIST: ${DEV_DP_EMAIL_SEND_ALLOWLIST:-}
+      DP_EMAIL_SYNC_INTERVAL_SECONDS: ${DEV_DP_EMAIL_SYNC_INTERVAL_SECONDS:-}
+      DP_EMAIL_INITIAL_DAYS: ${DEV_DP_EMAIL_INITIAL_DAYS:-}
+      DP_EMAIL_PAGE_SIZE: ${DEV_DP_EMAIL_PAGE_SIZE:-}
     volumes:
       # Replaces media-data (same container path): the DEV product images and documents.
       - dev-media:/data/media

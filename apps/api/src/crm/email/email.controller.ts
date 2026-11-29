@@ -12,6 +12,12 @@
  *   DELETE /api/v1/admin/crm/email/messages/:id/links/:linkId
  *   GET    /api/v1/admin/crm/companies/:id/emails               a company's conversations
  *   GET    /api/v1/admin/crm/people/:id/emails                  a person's conversations
+ *   CRM R3 (ADR-032 D18):
+ *   GET    /api/v1/admin/crm/email/folders/:folder?cursor=&mailboxId=   inbox | sent (own mailboxes)
+ *   GET    /api/v1/admin/crm/email/compose?personId=|companyId=|replyTo=[&all=1]|siteId=
+ *   POST   /api/v1/admin/crm/email/send                         { clientKey, mailboxId, to, … }
+ *   GET    /api/v1/admin/crm/email/outbox                       the caller's sends
+ *   POST   /api/v1/admin/crm/email/outbox/:id/retry             send a failed one again
  */
 import {
   Body,
@@ -25,18 +31,25 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import type {
-  CrmEmailCallbackResponse,
-  CrmEmailConnectResponse,
-  CrmEmailLinksResponse,
-  CrmEmailMessageResponse,
-  CrmEmailOverviewResponse,
-  CrmEmailReviewResponse,
-  CrmEmailThreadsResponse,
-  CrmMailboxResponse,
+import {
+  CrmEmailFolderSchema,
+  type CrmEmailCallbackResponse,
+  type CrmEmailComposeResponse,
+  type CrmEmailFolderResponse,
+  type CrmEmailOutboxResponse,
+  type CrmEmailSendResponse,
+  type CrmEmailConnectResponse,
+  type CrmEmailLinksResponse,
+  type CrmEmailMessageResponse,
+  type CrmEmailOverviewResponse,
+  type CrmEmailReviewResponse,
+  type CrmEmailThreadsResponse,
+  type CrmMailboxResponse,
 } from "@dream/contracts";
+import { ApiError } from "../../iam/http/api-error.js";
 import { Ctx, type RequestContext } from "../../iam/http/request-context.js";
 import { EmailGateGuard } from "./email-gate.guard.js";
+import { CrmEmailSendService } from "./email-send.service.js";
 import { CrmEmailService } from "./email.service.js";
 
 const single = (v: unknown): string | undefined =>
@@ -45,7 +58,10 @@ const single = (v: unknown): string | undefined =>
 @Controller("api/v1/admin/crm")
 @UseGuards(EmailGateGuard)
 export class AdminCrmEmailController {
-  constructor(@Inject(CrmEmailService) private readonly email: CrmEmailService) {}
+  constructor(
+    @Inject(CrmEmailService) private readonly email: CrmEmailService,
+    @Inject(CrmEmailSendService) private readonly sending: CrmEmailSendService,
+  ) {}
 
   @Get("email")
   overview(@Ctx() ctx: RequestContext): Promise<CrmEmailOverviewResponse> {
@@ -76,6 +92,51 @@ export class AdminCrmEmailController {
     @Query() query: Record<string, unknown>,
   ): Promise<CrmEmailReviewResponse> {
     return this.email.review(ctx, single(query["cursor"]));
+  }
+
+  @Get("email/folders/:folder")
+  folder(
+    @Ctx() ctx: RequestContext,
+    @Param("folder") folder: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<CrmEmailFolderResponse> {
+    const parsed = CrmEmailFolderSchema.safeParse(folder);
+    if (!parsed.success) throw new ApiError("NOT_FOUND");
+    return this.email.folder(ctx, parsed.data, {
+      cursor: single(query["cursor"]),
+      mailboxId: single(query["mailboxId"]),
+    });
+  }
+
+  @Get("email/compose")
+  compose(
+    @Ctx() ctx: RequestContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<CrmEmailComposeResponse> {
+    return this.sending.compose(ctx, {
+      personId: single(query["personId"]),
+      companyId: single(query["companyId"]),
+      replyTo: single(query["replyTo"]),
+      all: single(query["all"]),
+      siteId: single(query["siteId"]),
+    });
+  }
+
+  @Post("email/send")
+  @HttpCode(200)
+  send(@Ctx() ctx: RequestContext, @Body() body: unknown): Promise<CrmEmailSendResponse> {
+    return this.sending.send(ctx, body);
+  }
+
+  @Get("email/outbox")
+  outbox(@Ctx() ctx: RequestContext): Promise<CrmEmailOutboxResponse> {
+    return this.sending.outbox(ctx);
+  }
+
+  @Post("email/outbox/:id/retry")
+  @HttpCode(200)
+  retry(@Ctx() ctx: RequestContext, @Param("id") id: string): Promise<CrmEmailSendResponse> {
+    return this.sending.retry(ctx, id);
   }
 
   @Get("email/messages/:id")

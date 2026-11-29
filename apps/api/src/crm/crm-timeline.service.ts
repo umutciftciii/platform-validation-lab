@@ -507,6 +507,7 @@ export class CrmTimelineService {
                   attachments: true,
                   duplicateOfActivityId: true,
                   mailboxes: { select: { direction: true }, take: 1 },
+                  sentFromCrm: true,
                   links: {
                     where: { confirmed: true, personId: { not: null } },
                     select: { personId: true },
@@ -978,6 +979,7 @@ export class CrmTimelineService {
           threadKey: m.threadKey,
           attachmentCount: attachments,
           possibleDuplicateOf: m.duplicateOfActivityId,
+          sentFromCrm: m.sentFromCrm,
         },
       });
     }

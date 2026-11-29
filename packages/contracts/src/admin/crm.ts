@@ -759,6 +759,8 @@ export const CrmTimelineItemSchema = z.strictObject({
       attachmentCount: z.number().int().nonnegative(),
       /** A possible repeat of an e-mail logged by hand (both are kept). */
       possibleDuplicateOf: UuidSchema.nullable(),
+      /** CRM R3: written and sent from the CRM (not only found by the sync, not logged by hand). */
+      sentFromCrm: z.boolean().optional(),
     })
     .nullable()
     .optional(),

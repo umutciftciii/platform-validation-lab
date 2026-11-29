@@ -19,12 +19,18 @@
  * - Links: staff with email:link and crm:manage link a message to a person (and their company) or
  *   a company of its site, confirm a suggestion, or remove a link.
  *
+ * - CRM R3 (ADR-032 D18): the overview tells the deployment's set-up apart from the module switch
+ *   (problems by variable name, the redirect URI to register, providers' missing variables); the
+ *   callback records whether the consent granted sending; the owner's inbox and sent folders list
+ *   their mailboxes' e-mails (linked or not). Writing and sending: CrmEmailSendService.
+ *
  * Audit events carry ids, counts, providers, outcomes and reason codes — never an address, a
  * subject, a text or a token.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  CRM_EMAIL_FOLDER_PAGE_SIZE,
   CRM_EMAIL_REVIEW_PAGE_SIZE,
   CRM_EMAIL_SNIPPET_MAX,
   CRM_EMAIL_THREADS_PAGE_SIZE,
@@ -35,6 +41,8 @@ import {
   UuidSchema,
   type CrmEmailCallbackResponse,
   type CrmEmailConnectResponse,
+  type CrmEmailFolder,
+  type CrmEmailFolderResponse,
   type CrmEmailLink,
   type CrmEmailLinksResponse,
   type CrmEmailMessageResponse,
@@ -54,9 +62,15 @@ import type { SiteScopedClient } from "../../iam/site-scope.js";
 import { StaffAccessService, type StaffAccess } from "../../iam/staff/access.js";
 import { CRM_MANAGE, CRM_READ } from "../crm-companies.service.js";
 import { CrmPeopleService, PERSON_SELECT, type PersonRow } from "../crm-people.service.js";
-import { oauthVerifierAad, providerConfigured, type EmailConfig } from "./config.js";
+import {
+  oauthVerifierAad,
+  providerConfigured,
+  providerMissing,
+  type EmailConfig,
+} from "./config.js";
 import {
   sqlMailboxConnect,
+  sqlMailboxGrant,
   sqlMailboxDisconnect,
   sqlOauthStart,
   sqlOauthTake,
@@ -97,6 +111,7 @@ const MAILBOX_SELECT = {
   messagesStored: true,
   connectedAt: true,
   disconnectedAt: true,
+  sendScope: true,
 } as const;
 
 const SUMMARY_SELECT = {
@@ -271,6 +286,7 @@ export class CrmEmailService {
         disconnectedAt: r.disconnectedAt?.toISOString() ?? null,
         canDisconnect:
           r.status !== "DISCONNECTED" && ((mine && connect.has(r.siteId)) || manage.has(r.siteId)),
+        sendScope: r.sendScope,
       } satisfies CrmMailbox;
     });
   }
@@ -396,20 +412,40 @@ export class CrmEmailService {
           .then((r) => r.length),
       );
     }
+    let failedSends = 0;
+    if (connect.size) {
+      failedSends = await access.crmData({ siteIds: [...connect], includePlatform: false }, (tx) =>
+        tx.crmEmailOutbound
+          .findMany({
+            where: { siteId: { in: [...connect] }, ownerUserId: access.userId, status: "FAILED" },
+            select: { id: true },
+            take: 100,
+          })
+          .then((r) => r.length),
+      );
+    }
     await access.audit(access.db({ siteIds: [], includePlatform: true }), {
       action: "email.overview_viewed",
       resourceType: "crm_email",
       resourceId: null,
       siteId: null,
       permission: MAILBOX_CONNECT,
-      metadata: { mailboxes: mailboxes.length, mine: mine.length, reviewCount },
+      metadata: {
+        mailboxes: mailboxes.length,
+        mine: mine.length,
+        reviewCount,
+        failedSends,
+        setupProblems: this.config.problems.length,
+      },
     });
+    const providers = CRM_MAILBOX_PROVIDERS.map((provider) => ({
+      provider,
+      configured: providerConfigured(this.config, provider),
+      missing: providerMissing(this.config, provider),
+    }));
     return {
       transport: this.config.transport,
-      providers: CRM_MAILBOX_PROVIDERS.map((provider) => ({
-        provider,
-        configured: providerConfigured(this.config, provider),
-      })),
+      providers,
       sites: access.sites
         .filter((s) => connect.has(s.id) || manage.has(s.id))
         .map((s) => ({
@@ -421,6 +457,16 @@ export class CrmEmailService {
       mailboxes: [...mine, ...mailboxes.filter((m) => !m.mine)],
       syncIntervalSeconds: this.config.transport === "off" ? 0 : this.config.syncIntervalSeconds,
       reviewCount,
+      setup: {
+        ready:
+          this.config.transport !== "off" &&
+          this.config.problems.length === 0 &&
+          providers.some((p) => p.configured),
+        problems: this.config.problems.map((p) => ({ ...p })),
+        redirectUri: this.config.redirectUri,
+        sendRestricted: this.config.sendAllowlist !== null,
+      },
+      failedSends,
     };
   }
 
@@ -514,11 +560,13 @@ export class CrmEmailService {
     const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
     let address: string;
     let sealed: string;
+    let canSend = false;
     try {
-      const tokens = await adapter.exchangeCode(
+      const { canSend: granted, ...tokens } = await adapter.exchangeCode(
         { code: input.code, codeVerifier: verifier, redirectUri: this.config.redirectUri },
         { signal },
       );
+      canSend = granted;
       address = (await adapter.account(tokens.accessToken, { signal })).toLowerCase();
       sealed = sealTokens(
         this.config,
@@ -529,9 +577,19 @@ export class CrmEmailService {
       return fail(error instanceof MailProviderError ? error.code : "oauth_failed");
     }
     const newId = randomUUID();
-    const result = await access.staffData((tx) =>
-      sqlMailboxConnect(tx, { stateId: taken.stateId, newId, address, ciphertext: sealed }),
-    );
+    // CRM R3: the mailbox and whether this consent granted sending, in one transaction.
+    const result = await access.staffData(async (tx) => {
+      const r = await sqlMailboxConnect(tx, {
+        stateId: taken.stateId,
+        newId,
+        address,
+        ciphertext: sealed,
+      });
+      if (r.mailboxId && (r.outcome === "connected" || r.outcome === "reconnected")) {
+        await sqlMailboxGrant(tx, { stateId: taken.stateId, mailboxId: r.mailboxId, canSend });
+      }
+      return r;
+    });
     if (result.outcome === "taken") return fail("mailbox_taken");
     if (result.outcome === "refused" || !result.mailboxId) return fail("connect_refused");
     const mailboxId = result.mailboxId;
@@ -541,7 +599,7 @@ export class CrmEmailService {
       resourceId: mailboxId,
       siteId: taken.siteId,
       permission: MAILBOX_CONNECT,
-      metadata: { provider: taken.provider, outcome: result.outcome },
+      metadata: { provider: taken.provider, outcome: result.outcome, sendScope: canSend },
     });
     const [mailbox] = await this.mailboxes(access, { id: mailboxId });
     if (!mailbox) throw new ApiError("NOT_FOUND");
@@ -722,6 +780,82 @@ export class CrmEmailService {
       canLink: this.canLink(access, row.siteId),
       inMyMailboxes: found.own.map((m) => ({ id: m.id, address: m.address })),
     };
+  }
+
+  // --- CRM R3: the owner's folders ---------------------------------------------------------
+
+  /**
+   * The caller's received (`inbox`) or sent (`sent`) e-mails across their own mailboxes (one
+   * mailbox with `mailboxId`), linked or not, newest first. Only e-mails the sync kept (those
+   * that concern the CRM) or that were sent from the CRM are here: this is not a full mail client.
+   */
+  async folder(
+    ctx: RequestContext,
+    folder: CrmEmailFolder,
+    query: { cursor?: string | undefined; mailboxId?: string | undefined },
+  ): Promise<CrmEmailFolderResponse> {
+    const access = await this.access.begin(ctx);
+    const siteIds = access.sitesWith(MAILBOX_CONNECT);
+    if (siteIds.length === 0) {
+      await access.require(MAILBOX_CONNECT, { scope: "platform" }, { type: "crm_email", id: null });
+    }
+    const cursor = query.cursor ? decodeCursor(query.cursor) : null;
+    let mine = await this.myMailboxIds(access, siteIds);
+    if (query.mailboxId) {
+      const only = this.people.id(query.mailboxId);
+      mine = new Set([...mine].filter((m) => m === only));
+    }
+    const direction = folder === "inbox" ? "INBOUND" : "OUTBOUND";
+    const page = mine.size
+      ? await access.crmData({ siteIds, includePlatform: false }, async (tx) => {
+          const rows: (SummaryRow & {
+            links: { confirmed: boolean }[];
+            sentFromCrm: boolean;
+          })[] = await tx.crmEmailMessage.findMany({
+            where: {
+              siteId: { in: siteIds },
+              mailboxes: { some: { mailboxId: { in: [...mine] }, direction } },
+              ...(cursor
+                ? {
+                    OR: [
+                      { sentAt: { lt: cursor.at } },
+                      { sentAt: cursor.at, id: { lt: cursor.id } },
+                    ],
+                  }
+                : {}),
+            },
+            orderBy: [{ sentAt: "desc" }, { id: "desc" }],
+            take: CRM_EMAIL_FOLDER_PAGE_SIZE + 1,
+            select: {
+              ...SUMMARY_SELECT,
+              links: { select: { confirmed: true } },
+              sentFromCrm: true,
+            },
+          });
+          const last = rows[CRM_EMAIL_FOLDER_PAGE_SIZE - 1];
+          return {
+            items: rows.slice(0, CRM_EMAIL_FOLDER_PAGE_SIZE).map((r) => ({
+              message: this.summary(r, access, mine),
+              linked: r.links.some((l) => l.confirmed),
+              suggestions: r.links.filter((l) => !l.confirmed).length,
+              sentFromCrm: r.sentFromCrm,
+            })),
+            nextCursor:
+              rows.length > CRM_EMAIL_FOLDER_PAGE_SIZE && last
+                ? encodeCursor(last.sentAt, last.id)
+                : null,
+          };
+        })
+      : { items: [], nextCursor: null };
+    await access.audit(access.db({ siteIds: [], includePlatform: true }), {
+      action: "email.folder_listed",
+      resourceType: "crm_email",
+      resourceId: null,
+      siteId: null,
+      permission: MAILBOX_CONNECT,
+      metadata: { folder, count: page.items.length, paged: cursor !== null },
+    });
+    return page;
   }
 
   // --- links -----------------------------------------------------------------------------------

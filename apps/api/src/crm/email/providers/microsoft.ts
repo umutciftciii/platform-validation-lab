@@ -1,8 +1,15 @@
 /**
- * CRM-6 (ADR-032 D15): Microsoft 365 / Outlook through Microsoft Graph, read-only (`Mail.Read`,
- * `User.Read`, `offline_access`). Consent at login.microsoftonline.com (tenant from
- * DP_EMAIL_MICROSOFT_TENANT, default `organizations`) with PKCE; the refresh token rotates and
- * every new one is stored.
+ * CRM-6 (ADR-032 D15): Microsoft 365 / Outlook through Microsoft Graph (`Mail.Read`, `User.Read`,
+ * `offline_access`, and since CRM R3 `Mail.Send`). Consent at login.microsoftonline.com (tenant
+ * from DP_EMAIL_MICROSOFT_TENANT, default `organizations`) with PKCE; the refresh token rotates and
+ * every new one is stored. A consent without Mail.Send reads but does not send.
+ *
+ * Sending (CRM R3): a draft (`POST /me/messages`, or `createReply` on the answered message for a
+ * reply, then its recipients, subject and text) whose Message-ID Graph fixes at once, then
+ * `POST /me/messages/{id}/send` (202). Ids are immutable (`Prefer: IdType="ImmutableId"`), so the
+ * draft's id is the sent message's id; the sync later finds the copy in Sent Items by its
+ * Message-ID. A draft whose send was refused (4xx) is removed; after a lost answer it is kept
+ * (the e-mail may have left).
  *
  * Sync position (opaque cursor, JSON): one delta query per folder — Inbox (received) and Sent
  * Items (sent) — started with `receivedDateTime ge <N days ago>`; each run reads one page of each
@@ -15,15 +22,20 @@ import {
   type CallOptions,
   type ChangePage,
   type FetchLike,
+  type GrantedAccess,
   type MailProviderAdapter,
+  type OutgoingMail,
   type ProviderMessage,
+  type SentMail,
   type TokenSet,
 } from "./types.js";
-import { getJson, postForm, tokenSet } from "./http.js";
+import { getJson, postForm, sendJson, sendRefusal, tokenSet } from "./http.js";
+import { oneLine } from "../mime.js";
 import type { OAuthClient } from "../config.js";
 
 const GRAPH = "https://graph.microsoft.com/v1.0";
-const SCOPES = "offline_access User.Read Mail.Read";
+const SCOPES = "offline_access User.Read Mail.Read Mail.Send";
+const IMMUTABLE = { prefer: 'IdType="ImmutableId"' };
 const FOLDERS = ["inbox", "sentitems"] as const;
 type Folder = (typeof FOLDERS)[number];
 const SELECT =
@@ -149,7 +161,7 @@ export class MicrosoftAdapter implements MailProviderAdapter {
   async exchangeCode(
     input: { code: string; codeVerifier: string; redirectUri: string },
     opts: CallOptions,
-  ): Promise<TokenSet> {
+  ): Promise<TokenSet & GrantedAccess> {
     const { body } = await postForm(
       this.fetchImpl,
       `${this.authority}/token`,
@@ -164,11 +176,13 @@ export class MicrosoftAdapter implements MailProviderAdapter {
       },
       opts.signal,
     );
-    const scope = String((body as Record<string, unknown> | null)?.["scope"] ?? "").toLowerCase();
-    if (!scope.split(/\s+/).some((s) => s.endsWith("mail.read"))) {
+    const scopes = String((body as Record<string, unknown> | null)?.["scope"] ?? "")
+      .toLowerCase()
+      .split(/\s+/);
+    if (!scopes.some((s) => s.endsWith("mail.read"))) {
       throw new MailProviderError("permission_denied");
     }
-    return tokenSet(body, null);
+    return { ...tokenSet(body, null), canSend: scopes.some((s) => s.endsWith("mail.send")) };
   }
 
   async refresh(refreshToken: string, opts: CallOptions): Promise<TokenSet> {
@@ -265,6 +279,100 @@ export class MicrosoftAdapter implements MailProviderAdapter {
       }
     }
     return { messages, cursor: JSON.stringify({ v: 1, links }), more };
+  }
+
+  async send(
+    accessToken: string,
+    mail: OutgoingMail,
+    opts: CallOptions & { prepared?: (internetMessageId: string) => Promise<void> },
+  ): Promise<SentMail> {
+    const recipients = (list: string[]) => list.map((address) => ({ emailAddress: { address } }));
+    const content = {
+      subject: oneLine(mail.subject),
+      body: { contentType: "Text", content: mail.bodyText },
+      toRecipients: recipients(mail.to),
+      ccRecipients: recipients(mail.cc),
+    };
+    type Draft = { id?: string; conversationId?: string; internetMessageId?: string } | null;
+    let draft: Draft;
+    try {
+      if (mail.reply) {
+        draft = (await sendJson(
+          this.fetchImpl,
+          "POST",
+          `${GRAPH}/me/messages/${encodeURIComponent(mail.reply.providerMessageId)}/createReply`,
+          accessToken,
+          {},
+          opts.signal,
+          IMMUTABLE,
+        )) as Draft;
+        if (!draft?.id) throw new MailProviderError("bad_response");
+        await sendJson(
+          this.fetchImpl,
+          "PATCH",
+          `${GRAPH}/me/messages/${encodeURIComponent(draft.id)}`,
+          accessToken,
+          content,
+          opts.signal,
+          IMMUTABLE,
+        );
+      } else {
+        draft = (await sendJson(
+          this.fetchImpl,
+          "POST",
+          `${GRAPH}/me/messages`,
+          accessToken,
+          content,
+          opts.signal,
+          IMMUTABLE,
+        )) as Draft;
+      }
+    } catch (error) {
+      // Nothing was sent yet: every failure before the send call is a plain refusal.
+      const e = sendRefusal(error);
+      throw e instanceof MailProviderError &&
+        (e.code === "timeout" || e.code === "network_error" || e.code === "provider_unavailable")
+        ? new MailProviderError("bad_response", e.status)
+        : e;
+    }
+    if (!draft?.id) throw new MailProviderError("bad_response");
+    const id = draft.id;
+    const internetMessageId = draft.internetMessageId?.trim().replace(/^<|>$/g, "") || null;
+    if (internetMessageId && opts.prepared) await opts.prepared(internetMessageId);
+    try {
+      await sendJson(
+        this.fetchImpl,
+        "POST",
+        `${GRAPH}/me/messages/${encodeURIComponent(id)}/send`,
+        accessToken,
+        undefined,
+        opts.signal,
+        IMMUTABLE,
+      );
+    } catch (error) {
+      const e = sendRefusal(error);
+      if (
+        e instanceof MailProviderError &&
+        (e.code === "message_rejected" || e.code === "scope_missing")
+      ) {
+        // Refused: the draft is removed (best effort) so it does not linger in Drafts.
+        await sendJson(
+          this.fetchImpl,
+          "DELETE",
+          `${GRAPH}/me/messages/${encodeURIComponent(id)}`,
+          accessToken,
+          undefined,
+          AbortSignal.timeout(10_000),
+          IMMUTABLE,
+        ).catch(() => undefined);
+      }
+      throw e;
+    }
+    return {
+      providerMessageId: id,
+      providerThreadId: draft.conversationId ?? mail.reply?.providerThreadId ?? null,
+      internetMessageId,
+    };
   }
 
   /** Graph has no revocation of one refresh token for a confidential client: false. */
