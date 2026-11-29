@@ -356,7 +356,7 @@
   "app/(console)/owner/confirm/page.tsx": [
     "Confirm owner designation",
     "Confirm owner designation",
-    "You were named as the system owner. After confirmation your account holds God Mode, which cannot be transferred to anyone else.",
+    "You were named as the system owner. After confirmation your account holds system administration rights, which cannot be transferred to anyone else.",
     "Confirm with your password and authenticator"
   ],
   "app/(console)/owner/page.tsx": [
@@ -365,7 +365,7 @@
     "The owner console could not be loaded",
     "Try again in a moment.",
     "Owner console",
-    "God Mode of the system owner. Switch optional modules per site and review the protected audit trail. Only you see this page; it cannot be handed on.",
+    "System administration by the system owner. Switch optional modules per site and review the protected audit trail. Only you see this page; it cannot be handed on.",
     "Protected audit trail",
     "System owner",
     "Account",

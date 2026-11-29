@@ -1054,6 +1054,56 @@ describe("DP-103: what can step around row-level security", () => {
     }
   });
 
+  it("CRM R4: keeps tasks and reminders behind row-level security; no delete of tasks, reminders only one's own, no new SECURITY DEFINER function", async () => {
+    const TABLES = ["CrmNotification", "CrmTask"];
+    const list = TABLES.map((t) => `'${t}'`).join(", ");
+    const rls = await su.$queryRawUnsafe<{ t: string; rls: boolean; force: boolean }[]>(
+      `SELECT relname::text AS t, relrowsecurity AS rls, relforcerowsecurity AS force FROM pg_class
+       WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname IN (${list}) ORDER BY 1`,
+    );
+    expect(rls).toEqual(TABLES.map((t) => ({ t, rls: true, force: false })));
+    const privileges = await su.$queryRawUnsafe<{ t: string; who: string; p: string }[]>(
+      `SELECT table_name::text AS t, grantee::text AS who,
+              string_agg(privilege_type, ',' ORDER BY privilege_type) AS p
+       FROM information_schema.role_table_grants
+       WHERE table_name IN (${list})
+         AND grantee IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention',
+                         'dp_migrator')
+       GROUP BY table_name, grantee ORDER BY 1, 2`,
+    );
+    // Retention has nothing yet (DP-340 decides, as for meetings).
+    expect(privileges).toEqual([
+      { t: "CrmNotification", who: "dp_app", p: "DELETE,INSERT,SELECT,UPDATE" },
+      { t: "CrmTask", who: "dp_app", p: "INSERT,SELECT,UPDATE" },
+    ]);
+    const policies = await su.$queryRawUnsafe<{ t: string; name: string; cmd: string }[]>(
+      `SELECT tablename::text AS t, policyname::text AS name, cmd::text AS cmd FROM pg_policies
+       WHERE tablename IN (${list}) ORDER BY 1, 2`,
+    );
+    expect(policies).toEqual([
+      { t: "CrmNotification", name: "crm_notification_own", cmd: "ALL" },
+      { t: "CrmTask", name: "crm_task_staff_insert", cmd: "INSERT" },
+      { t: "CrmTask", name: "crm_task_staff_read", cmd: "SELECT" },
+      { t: "CrmTask", name: "crm_task_staff_update", cmd: "UPDATE" },
+    ]);
+    // The guards run as the caller (no SECURITY DEFINER), so row-level security applies to them.
+    const definer = await su.$queryRawUnsafe<{ f: string; d: boolean }[]>(
+      `SELECT proname::text AS f, prosecdef AS d FROM pg_proc
+       WHERE pronamespace = 'public'::regnamespace
+         AND proname IN ('crm_task_guard', 'crm_notification_guard') ORDER BY 1`,
+    );
+    expect(definer).toEqual([
+      { f: "crm_notification_guard", d: false },
+      { f: "crm_task_guard", d: false },
+    ]);
+    // Without a session context dp_app sees nothing (fail closed).
+    for (const t of TABLES) {
+      await expect(app.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${t}"`)).resolves.toEqual([
+        { n: 0 },
+      ]);
+    }
+  });
+
   it("CRM R2: keeps calendar connections, consents and meeting mappings behind row-level security; tokens and leases unselectable, writes only by functions", async () => {
     const TABLES = ["CrmCalendarConnection", "CrmCalendarEventLink", "CrmCalendarOAuthState"];
     const list = TABLES.map((t) => `'${t}'`).join(", ");

@@ -50,6 +50,10 @@ const SAME_IN_TR = new Set([
   "crmEmail.mailboxes.site",
   // CRM R1: "Site" (the same word in Turkish).
   "crmMeetings.fields.siteId",
+  // CRM R4: "Site" and "Normal" (the same words in Turkish).
+  "crmTasks.fields.siteId",
+  "crmTasks.list.site",
+  "crmTasks.priority.NORMAL",
   // CRM R2: provider names (brands) and "Site" (the same word in Turkish).
   "crmCalendarSync.providers.MICROSOFT",
   "crmCalendarSync.connect.site",

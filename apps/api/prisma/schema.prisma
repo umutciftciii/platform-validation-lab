@@ -190,6 +190,10 @@ model User {
   crmMeetingsOwned            CrmMeeting[]                  @relation("CrmMeetingOwner")
   crmMeetingsCreated          CrmMeeting[]                  @relation("CrmMeetingCreatedBy")
   crmMeetingsUpdated          CrmMeeting[]                  @relation("CrmMeetingUpdatedBy")
+  crmTasksOwned               CrmTask[]                     @relation("CrmTaskOwner")
+  crmTasksCreated             CrmTask[]                     @relation("CrmTaskCreatedBy")
+  crmTasksUpdated             CrmTask[]                     @relation("CrmTaskUpdatedBy")
+  crmNotifications            CrmNotification[]
   // CRM R2 (DP-352, ADR-032 D17): calendar accounts this staff user connected, disconnected.
   crmCalendarConnectionsOwned CrmCalendarConnection[]       @relation("CrmCalendarConnectionOwner")
   crmCalendarConnectionsEnded CrmCalendarConnection[]       @relation("CrmCalendarConnectionDisconnectedBy")
@@ -270,6 +274,8 @@ model Site {
   crmEmailOutbound             CrmEmailOutbound[]
   crmMeetings                  CrmMeeting[]
   crmMeetingPeople             CrmMeetingPerson[]
+  crmTasks                     CrmTask[]
+  crmNotifications             CrmNotification[]
   // CRM R2 (ADR-032 D17): the site's connected calendars and the meetings mapped to them.
   crmCalendarConnections       CrmCalendarConnection[]
   crmCalendarEventLinks        CrmCalendarEventLink[]
@@ -2691,6 +2697,7 @@ model CrmCompany {
   emailLinks     CrmEmailLink[]
   emailOutbound  CrmEmailOutbound[]
   meetings       CrmMeeting[]
+  tasks          CrmTask[]
 
   @@unique([id, siteId])
   @@unique([siteId, identityKey])
@@ -2741,6 +2748,7 @@ model CrmPerson {
   emailLinks     CrmEmailLink[]
   emailOutbound  CrmEmailOutbound[]
   meetings       CrmMeetingPerson[]
+  tasks          CrmTask[]
 
   @@unique([id, siteId])
   @@index([siteId, companyId])
@@ -3176,6 +3184,8 @@ model CrmMeeting {
   people    CrmMeetingPerson[]
   /// CRM R2: where the meeting is written in external calendars.
   calendarLinks CrmCalendarEventLink[]
+  /// CRM R4: in-app reminders of the meeting.
+  notifications CrmNotification[]
 
   @@unique([id, siteId])
   @@index([siteId, startsAt])
@@ -3340,4 +3350,103 @@ model CrmCalendarEventLink {
   @@index([siteId])
   @@index([nextAttemptAt])
   @@index([nextCheckAt])
+}
+
+// =============================================================================================
+// CRM R4 (DP-354, ADR-032 D19): follow-up tasks and in-app reminders. A task is follow-up work on
+// a company and/or a person of one site; it is not a contact and never joins the contact history.
+// Written only by staff with crm:manage on the site (row-level security, guard); never deleted.
+// =============================================================================================
+
+enum CrmTaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum CrmTaskPriority {
+  LOW
+  NORMAL
+  HIGH
+}
+
+model CrmTask {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  siteId      String          @db.Uuid
+  /// The company (same site), or null when the task is about a person only.
+  companyId   String?         @db.Uuid
+  /// The person (same site), or null when the task is about a company only (at least one).
+  personId    String?         @db.Uuid
+  title       String          @db.VarChar(200)
+  description String?         @db.VarChar(4000)
+  /// The responsible staff member: crm:manage on the site when set or changed (database).
+  ownerUserId String          @db.Uuid
+  /// The day work starts (optional).
+  startsOn    DateTime?       @db.Date
+  dueAt       DateTime        @db.Timestamptz(3)
+  priority    CrmTaskPriority @default(NORMAL)
+  /// When the responsible staff member is reminded (at or before the due time), or none.
+  remindAt    DateTime?       @db.Timestamptz(3)
+  status      CrmTaskStatus   @default(TODO)
+  completedAt DateTime?       @db.Timestamptz(3)
+  cancelledAt DateTime?       @db.Timestamptz(3)
+  /// Optimistic concurrency: +1 on every change (database).
+  version     Int             @default(0)
+  createdById String          @db.Uuid
+  updatedById String          @db.Uuid
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime        @default(now()) @db.Timestamptz(3)
+
+  site          Site              @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  company       CrmCompany?       @relation(fields: [companyId, siteId], references: [id, siteId], onDelete: Restrict)
+  person        CrmPerson?        @relation(fields: [personId, siteId], references: [id, siteId], onDelete: Restrict)
+  owner         User              @relation("CrmTaskOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  createdBy     User              @relation("CrmTaskCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy     User              @relation("CrmTaskUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  notifications CrmNotification[]
+
+  @@unique([id, siteId])
+  @@index([siteId, status, dueAt])
+  @@index([siteId, ownerUserId, status, dueAt])
+  @@index([companyId, siteId])
+  @@index([personId, siteId])
+  @@index([ownerUserId])
+  @@index([createdById])
+  @@index([updatedById])
+}
+
+/// CRM R4: what an in-app reminder is about.
+enum CrmNotificationKind {
+  MEETING_REMINDER
+  TASK_REMINDER
+  TASK_OVERDUE
+}
+
+/// CRM R4: an in-app reminder of one staff member (the responsible one), made when they read
+/// their notifications. Ids and times only (no text): the title is read from the task or meeting.
+/// One per (staff member, kind, subject, moment): a reminder is never shown twice.
+model CrmNotification {
+  id        String              @id @default(uuid(7)) @db.Uuid
+  siteId    String              @db.Uuid
+  userId    String              @db.Uuid
+  kind      CrmNotificationKind
+  meetingId String?             @db.Uuid
+  taskId    String?             @db.Uuid
+  /// The moment it is about: the meeting's reminder time, the task's reminder or due time.
+  dueAt     DateTime            @db.Timestamptz(3)
+  createdAt DateTime            @default(now()) @db.Timestamptz(3)
+  readAt    DateTime?           @db.Timestamptz(3)
+
+  site    Site        @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  meeting CrmMeeting? @relation(fields: [meetingId, siteId], references: [id, siteId], onDelete: Restrict)
+  task    CrmTask?    @relation(fields: [taskId, siteId], references: [id, siteId], onDelete: Restrict)
+
+  @@unique([userId, kind, meetingId, dueAt])
+  @@unique([userId, kind, taskId, dueAt])
+  @@index([userId, readAt, createdAt])
+  @@index([meetingId, siteId])
+  @@index([taskId, siteId])
+  @@index([siteId])
 }

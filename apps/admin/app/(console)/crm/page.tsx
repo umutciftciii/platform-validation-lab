@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
+  ADMIN_CRM_AGENDA_API,
   ADMIN_CRM_OVERVIEW_API,
+  CrmAgendaResponseSchema,
   CrmOverviewResponseSchema,
   LEAD_STATUS_OPEN,
 } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../components/catalog/parts";
+import { Agenda } from "../../../components/crm/agenda";
 import { TimelineEntry } from "../../../components/crm/timeline";
 import { Icon, type IconKey } from "../../../components/icons";
 import { EmptyState, ErrorState, Panel, StatusPill } from "../../../components/ui";
@@ -72,6 +75,9 @@ function Count({
  * CRM-5 (DP-337): the dashboard — also new and open leads, the latest activity of every company,
  * person and lead (the CRM-4 timeline entries) and customers per staff member, each count a link
  * to the filtered list. Real data only: no sample KPIs, charts or sales figures.
+ * CRM R4 (DP-354, ADR-032 D19): the agenda on top — today's and upcoming meetings, the caller's
+ * open tasks, overdue tasks, upcoming reminders and unread notifications, each count a link to
+ * the filtered list (needs lead:read like the activity; otherwise not shown).
  */
 export default async function CrmOverviewPage() {
   await requireStaffSession();
@@ -79,7 +85,10 @@ export default async function CrmOverviewPage() {
   const locale = await getAdminLocale();
   const DATE = dateTimeFormat(locale, DATE_OPTIONS);
   const TIME = dateTimeFormat(locale, TIME_OPTIONS);
-  const res = await serverRead(ADMIN_CRM_OVERVIEW_API, CrmOverviewResponseSchema);
+  const [res, agendaRes] = await Promise.all([
+    serverRead(ADMIN_CRM_OVERVIEW_API, CrmOverviewResponseSchema),
+    serverRead(ADMIN_CRM_AGENDA_API, CrmAgendaResponseSchema),
+  ]);
   if (!res.ok) {
     return (
       <div className="space-y-8">
@@ -106,6 +115,19 @@ export default async function CrmOverviewPage() {
         title={t("crm.overview.title")}
         description={t("crm.overview.dashboardDescription")}
       />
+      {agendaRes.ok ? (
+        <Agenda
+          key="agenda"
+          data={agendaRes.data}
+          locale={locale}
+          t={t}
+          now={new Date().getTime()}
+        />
+      ) : agendaRes.status !== 403 && agendaRes.status !== 404 ? (
+        <p key="agenda-failed" role="alert" className="text-sm text-danger">
+          {t("crmTasks.agenda.loadError")}
+        </p>
+      ) : null}
       <section aria-label={t("crm.overview.countsLabel")}>
         <ul className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 xl:grid-cols-4">
           <li key="companies">

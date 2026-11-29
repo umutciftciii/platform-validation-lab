@@ -9,7 +9,7 @@ export const owner: Messages["owner"] = {
   console: {
     title: "Sistem sahibi konsolu",
     description:
-      "Sistem sahibinin God Mode alanı. İsteğe bağlı modülleri site başına açıp kapatın ve korumalı denetim kaydını inceleyin. Bu sayfayı yalnız siz görürsünüz; başkasına devredilemez.",
+      "Sistem sahibinin Sistem Yönetimi alanı. İsteğe bağlı modülleri site başına açıp kapatın ve korumalı denetim kaydını inceleyin. Bu sayfayı yalnız siz görürsünüz; başkasına devredilemez.",
     auditLink: "Korumalı denetim kaydı",
     loadError: "Sistem sahibi konsolu yüklenemedi",
     loadErrorText: "Biraz sonra tekrar deneyin.",
@@ -45,7 +45,7 @@ export const owner: Messages["owner"] = {
     },
     platform: {
       name: "Platform yönetimi",
-      description: "Siteler ve God Mode modül kataloğu",
+      description: "Siteler ve Sistem Yönetimi modül kataloğu",
     },
     cms: { name: "İçerik yönetimi", description: "Sayfalar, bölümler, medya ve yayınlama" },
     catalog: { name: "Ürün kataloğu", description: "Ürünler, teknik veriler ve belgeler" },
@@ -142,7 +142,7 @@ export const owner: Messages["owner"] = {
   confirm: {
     title: "Sistem sahibi atamasını onaylayın",
     description:
-      "Sistem sahibi olarak belirlendiniz. Onaydan sonra hesabınız God Mode yetkisine sahip olur; bu yetki başka birine devredilemez.",
+      "Sistem sahibi olarak belirlendiniz. Onaydan sonra hesabınız Sistem Yönetimi yetkisine sahip olur; bu yetki başka birine devredilemez.",
     panel: "Parolanız ve doğrulayıcınızla onaylayın",
     noLink:
       "Bu sayfa operatörden gelen onay bağlantısını gerektirir. Bağlantının tamamını yeniden açın.",

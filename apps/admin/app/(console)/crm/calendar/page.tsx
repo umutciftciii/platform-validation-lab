@@ -4,8 +4,11 @@ import type { ReactNode } from "react";
 import {
   ADMIN_CRM_CALENDAR_SYNC_API,
   ADMIN_CRM_MEETINGS_API,
+  ADMIN_CRM_TASKS_API,
+  CRM_TASK_STATUSES,
   CrmCalendarOverviewResponseSchema,
   CrmMeetingListResponseSchema,
+  CrmTaskListResponseSchema,
   type CrmMeetingStatus,
 } from "@dream/contracts";
 import { FIELD, PageHeader } from "../../../../components/catalog/parts";
@@ -44,6 +47,9 @@ const STATUS_FILTERS = ["active", "all", "PLANNED", "COMPLETED", "CANCELLED"] as
 type StatusFilter = (typeof STATUS_FILTERS)[number];
 /** The default filter: what is planned and what took place (cancelled meetings hidden). */
 const ACTIVE_STATUSES: readonly CrmMeetingStatus[] = ["PLANNED", "COMPLETED"];
+/** CRM R4: what the calendar shows — meetings and tasks (default), or one of them. */
+const SHOW = ["all", "meetings", "tasks"] as const;
+type Show = (typeof SHOW)[number];
 
 function one(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -55,6 +61,11 @@ function one(value: string | string[] | undefined): string | undefined {
  * staff member; the upcoming meetings beside it; overlaps marked. Staff who may plan start a
  * meeting from here (a day's "+" or "Plan meeting"); the shown range downloads as an .ics file.
  * Times are Amsterdam time (the admin's zone).
+ *
+ * CRM R4 (DP-354, ADR-032 D19): tasks appear on their due day beside the meetings, told apart by
+ * shape, icon and label (open and done; cancelled ones only with "All, with cancelled"); a task
+ * links to its page and from there to its company and person. Tasks are never written to
+ * external calendars (CRM R2 stays meetings only) nor into the .ics export.
  *
  * CRM R2 (ADR-032 D17): with the calendar integration on, the "External calendars" panel below
  * connects one's own Google / Microsoft calendar, chooses the target calendar and shows each
@@ -74,6 +85,10 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
   const rawOwner = one(query["owner"]) ?? "";
   const owner =
     rawOwner === "me" ? session.user.id : /^[0-9a-f-]{36}$/i.test(rawOwner) ? rawOwner : "";
+  const rawShow = one(query["show"]);
+  const show: Show = (SHOW as readonly string[]).includes(rawShow ?? "")
+    ? (rawShow as Show)
+    : "all";
   const range = viewRange(view, day);
   const statusParam =
     status === "all" ? "" : status === "active" ? ACTIVE_STATUSES.join(",") : status;
@@ -83,7 +98,19 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
     ...(statusParam ? { status: statusParam } : {}),
     ...(owner ? { ownerUserId: owner } : {}),
   }).toString();
-  const [res, upcomingRes, syncRes] = await Promise.all([
+  const taskStatus =
+    status === "all"
+      ? ""
+      : status === "CANCELLED"
+        ? "CANCELLED"
+        : CRM_TASK_STATUSES.filter((x) => x !== "CANCELLED").join(",");
+  const taskQuery = new URLSearchParams({
+    from: range.from.toISOString(),
+    to: range.to.toISOString(),
+    ...(taskStatus ? { status: taskStatus } : {}),
+    ...(owner ? { ownerUserId: owner } : {}),
+  }).toString();
+  const [res, upcomingRes, syncRes, tasksRes] = await Promise.all([
     serverRead(`${ADMIN_CRM_MEETINGS_API}?${listQuery}`, CrmMeetingListResponseSchema),
     serverRead(
       `${ADMIN_CRM_MEETINGS_API}?${new URLSearchParams({ upcoming: "1", ...(owner ? { ownerUserId: owner } : {}) }).toString()}`,
@@ -93,6 +120,10 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
     // staff who connect or manage calendars (403 otherwise: the panel is not shown).
     session.features?.calendarSync === true
       ? serverRead(ADMIN_CRM_CALENDAR_SYNC_API, CrmCalendarOverviewResponseSchema)
+      : Promise.resolve(null),
+    // CRM R4: tasks due in the range (not while only meetings are shown, nor for held-only).
+    show !== "meetings" && status !== "COMPLETED" && status !== "PLANNED"
+      ? serverRead(`${ADMIN_CRM_TASKS_API}?${taskQuery}`, CrmTaskListResponseSchema)
       : Promise.resolve(null),
   ]);
 
@@ -174,7 +205,9 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
       </div>
     );
   }
-  const { meetings, truncated, sites } = res.data;
+  const { truncated, sites } = res.data;
+  const meetings = show === "tasks" ? [] : res.data.meetings;
+  const tasks = tasksRes?.ok ? tasksRes.data.tasks : [];
   const canPlan = sites.some((s) => s.canManage);
   const owners = [...new Map(sites.flatMap((s) => s.owners).map((o) => [o.id, o])).values()].sort(
     (a, b) => a.displayName.localeCompare(b.displayName),
@@ -226,6 +259,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
       date: day,
       ...(status !== "active" ? { status } : {}),
       ...(rawOwner ? { owner: rawOwner } : {}),
+      ...(show !== "all" ? { show } : {}),
       ...over,
     });
     return `/crm/calendar?${p.toString()}`;
@@ -296,6 +330,14 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
         <input type="hidden" name="view" value={view} />
         <input type="hidden" name="date" value={day} />
         <label className="block text-sm">
+          <span className="mb-1.5 block font-medium text-ink">{t("crmTasks.calendar.show")}</span>
+          <select name="show" defaultValue={show} className={cx(FIELD, "w-56")}>
+            <option value="all">{t("crmTasks.calendar.showAll")}</option>
+            <option value="meetings">{t("crmTasks.calendar.showMeetings")}</option>
+            <option value="tasks">{t("crmTasks.calendar.showTasks")}</option>
+          </select>
+        </label>
+        <label className="block text-sm">
           <span className="mb-1.5 block font-medium text-ink">
             {t("crmMeetings.calendar.status")}
           </span>
@@ -338,6 +380,35 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
           {t("crmMeetings.calendar.truncated")}
         </p>
       ) : null}
+      {tasksRes?.ok && tasksRes.data.truncated ? (
+        <p key="tasks-truncated" role="status" className="text-sm text-amber-ink">
+          {t("crmTasks.calendar.tasksTruncated")}
+        </p>
+      ) : null}
+      {tasksRes && !tasksRes.ok && tasksRes.status !== 403 && tasksRes.status !== 404 ? (
+        <p key="tasks-failed" role="alert" className="text-sm text-danger">
+          {t("crmTasks.calendar.tasksFailed")}
+        </p>
+      ) : null}
+      <p
+        aria-label={t("crmTasks.calendar.legend")}
+        className="flex flex-wrap items-center gap-4 text-xs text-ink-3"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className="inline-block h-3 w-5 rounded bg-petrol-soft ring-1 ring-inset ring-petrol/25"
+          />
+          <span>{t("crmTasks.calendar.legendMeeting")}</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className="inline-block h-3 w-5 rounded border border-dashed border-line-strong bg-surface"
+          />
+          <span>{t("crmTasks.calendar.legendTask")}</span>
+        </span>
+      </p>
       {conflicts.size ? (
         <p role="status" className="inline-flex items-center gap-2 text-sm text-amber-ink">
           <Icon name="alert" size={15} />
@@ -351,6 +422,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
           days={range.days}
           focus={day}
           meetings={meetings}
+          tasks={tasks}
           conflicts={conflicts}
           f={f}
           t={t}
@@ -374,7 +446,7 @@ export default async function CalendarPage({ searchParams }: PageProps<"/crm/cal
           )}
         </Panel>
       </div>
-      {meetings.length === 0 ? (
+      {meetings.length === 0 && tasks.length === 0 ? (
         <p className="text-sm text-ink-3">{t("crmMeetings.calendar.empty")}</p>
       ) : null}
       {external ? <div key="external">{external}</div> : null}

@@ -17,6 +17,7 @@ import type {
 } from "@dream/contracts";
 import type { Translate } from "../../lib/i18n/types";
 import { frameDocument } from "../../lib/crm-email-frame";
+import { Icon } from "../icons";
 import { buttonStyles, cx, StatusPill } from "../ui";
 
 export function messageHref(id: string): string {
@@ -224,11 +225,30 @@ export function MessageBody({
 }
 
 /**
+ * CRM R4 (item 7C): a redirect URI on a *.localhost host (e.g. admin.localhost) — Google refuses
+ * those — with the same address on the plain localhost origin (same scheme, port and path), the
+ * one DP_EMAIL_REDIRECT_BASE_URL should name there. Null for any other address.
+ */
+export function localhostRedirect(uri: string): { host: string; suggested: string } | null {
+  let url: URL;
+  try {
+    url = new URL(uri);
+  } catch {
+    return null;
+  }
+  if (!url.hostname.endsWith(".localhost")) return null;
+  const host = url.hostname;
+  url.hostname = "localhost";
+  return { host, suggested: url.toString() };
+}
+
+/**
  * CRM R3: the deployment's set-up next to the module switch — ready or not, each problem by
  * variable name (never a value), the providers' missing variables, the redirect URI to register.
  */
 export function SetupPanel({ overview, t }: { overview: CrmEmailOverviewResponse; t: Translate }) {
   const { setup } = overview;
+  const local = localhostRedirect(setup.redirectUri);
   return (
     <div className="space-y-3 text-sm">
       <p className={setup.ready ? "text-success" : "font-medium text-danger"}>
@@ -262,13 +282,37 @@ export function SetupPanel({ overview, t }: { overview: CrmEmailOverviewResponse
             ))}
         </ul>
       ) : null}
-      <div>
-        <p className="font-medium text-ink">{t("crmEmail.setup.redirect")}</p>
-        <code className="mt-1 block break-all rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink">
-          {setup.redirectUri}
-        </code>
-        <p className="mt-1 text-xs text-ink-3">{t("crmEmail.setup.redirectHint")}</p>
-      </div>
+      {local ? (
+        <div key="localhost" className="space-y-3">
+          <div>
+            <p className="font-medium text-ink">{t("crmEmail.setup.redirectConfigured")}</p>
+            <code className="mt-1 block break-all rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink">
+              {setup.redirectUri}
+            </code>
+          </div>
+          <p
+            role="alert"
+            className="rounded-lg border border-amber/40 bg-amber-soft px-3 py-2 text-sm text-ink"
+          >
+            {t("crmEmail.setup.localhostWarning", { host: local.host })}
+          </p>
+          <div>
+            <p className="font-medium text-ink">{t("crmEmail.setup.localhostSuggested")}</p>
+            <code className="mt-1 block break-all rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink">
+              {local.suggested}
+            </code>
+            <p className="mt-1 text-xs text-ink-3">{t("crmEmail.setup.localhostSuggestedHint")}</p>
+          </div>
+        </div>
+      ) : (
+        <div key="redirect">
+          <p className="font-medium text-ink">{t("crmEmail.setup.redirect")}</p>
+          <code className="mt-1 block break-all rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink">
+            {setup.redirectUri}
+          </code>
+          <p className="mt-1 text-xs text-ink-3">{t("crmEmail.setup.redirectHint")}</p>
+        </div>
+      )}
       {setup.sendRestricted ? (
         <p key="restricted" className="text-xs text-ink-3">
           {t("crmEmail.setup.restricted")}
@@ -343,6 +387,7 @@ export function FolderList({
 export function SendEmailLink({ href, t }: { href: string; t: Translate }) {
   return (
     <Link href={href} className={buttonStyles.secondary}>
+      <Icon name="mail" size={16} />
       <span>{t("crmEmail.profile.send")}</span>
     </Link>
   );

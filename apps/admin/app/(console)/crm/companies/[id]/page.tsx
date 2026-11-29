@@ -10,7 +10,9 @@ import {
   CrmTimelineResponseSchema,
   CrmEmailThreadsResponseSchema,
   ADMIN_CRM_MEETINGS_API,
+  ADMIN_CRM_TASKS_API,
   CrmMeetingListResponseSchema,
+  CrmTaskListResponseSchema,
   LEAD_STATUSES,
   type CrmCompany,
 } from "@dream/contracts";
@@ -22,6 +24,11 @@ import { CompanyPeople } from "../../../../../components/crm/company-people";
 import { EmailThreads, SendEmailLink } from "../../../../../components/crm/email-parts";
 import { QuickActivity } from "../../../../../components/crm/quick-activity";
 import { PlanMeetingLink, ProfileMeetings } from "../../../../../components/crm/profile-meetings";
+import {
+  NewTaskLink,
+  ProfileActions,
+  ProfileTasks,
+} from "../../../../../components/crm/profile-tasks";
 import { Icon } from "../../../../../components/icons";
 import { LeadRecords } from "../../../../../components/crm/lead-records";
 import {
@@ -97,6 +104,7 @@ function Row({
 
 // CRM-6: "emails" only while the e-mail integration is on for the user.
 // CRM R1: "meetings" — planned meetings ahead and the earlier ones.
+// CRM R4: "tasks" — open tasks and the completed and cancelled ones.
 const TABS = [
   "overview",
   "people",
@@ -104,6 +112,7 @@ const TABS = [
   "notes",
   "contacts",
   "meetings",
+  "tasks",
   "activity",
   "emails",
 ] as const;
@@ -164,31 +173,46 @@ export default async function CompanyPage({
   const empty = Promise.resolve(null);
   const meetingsQuery = (mode: "upcoming" | "past") =>
     `${ADMIN_CRM_MEETINGS_API}?${new URLSearchParams({ [mode]: "1", companyId: id }).toString()}`;
-  const [res, peopleRes, leadsRes, contactsRes, historyRes, emailsRes, upcomingRes, pastRes] =
-    await Promise.all([
-      serverRead(base, CrmCompanyDetailResponseSchema),
-      tab === "people" ? serverRead(`${base}/people`, CrmCompanyPeopleResponseSchema) : empty,
-      tab === "leads" ? serverRead(`${base}/leads`, CrmCompanyLeadsResponseSchema) : empty,
-      tab === "contacts"
+  const [
+    res,
+    peopleRes,
+    leadsRes,
+    contactsRes,
+    historyRes,
+    emailsRes,
+    upcomingRes,
+    pastRes,
+    tasksRes,
+  ] = await Promise.all([
+    serverRead(base, CrmCompanyDetailResponseSchema),
+    tab === "people" ? serverRead(`${base}/people`, CrmCompanyPeopleResponseSchema) : empty,
+    tab === "leads" ? serverRead(`${base}/leads`, CrmCompanyLeadsResponseSchema) : empty,
+    tab === "contacts"
+      ? serverRead(
+          `${base}/timeline${timelineQuery ? `?${timelineQuery}` : ""}`,
+          CrmTimelineResponseSchema,
+        )
+      : empty,
+    tab === "notes"
+      ? serverRead(`${base}/activities?kind=NOTE`, CrmActivityListResponseSchema)
+      : tab === "activity"
         ? serverRead(
-            `${base}/timeline${timelineQuery ? `?${timelineQuery}` : ""}`,
-            CrmTimelineResponseSchema,
+            `${base}/activities${historyCursor ? `?cursor=${encodeURIComponent(historyCursor)}` : ""}`,
+            CrmActivityListResponseSchema,
           )
         : empty,
-      tab === "notes"
-        ? serverRead(`${base}/activities?kind=NOTE`, CrmActivityListResponseSchema)
-        : tab === "activity"
-          ? serverRead(
-              `${base}/activities${historyCursor ? `?cursor=${encodeURIComponent(historyCursor)}` : ""}`,
-              CrmActivityListResponseSchema,
-            )
-          : empty,
-      tab === "emails" ? serverRead(`${base}/emails`, CrmEmailThreadsResponseSchema) : empty,
-      tab === "meetings"
-        ? serverRead(meetingsQuery("upcoming"), CrmMeetingListResponseSchema)
-        : empty,
-      tab === "meetings" ? serverRead(meetingsQuery("past"), CrmMeetingListResponseSchema) : empty,
-    ]);
+    tab === "emails" ? serverRead(`${base}/emails`, CrmEmailThreadsResponseSchema) : empty,
+    tab === "meetings"
+      ? serverRead(meetingsQuery("upcoming"), CrmMeetingListResponseSchema)
+      : empty,
+    tab === "meetings" ? serverRead(meetingsQuery("past"), CrmMeetingListResponseSchema) : empty,
+    tab === "tasks"
+      ? serverRead(
+          `${ADMIN_CRM_TASKS_API}?${new URLSearchParams({ view: "all", companyId: id }).toString()}`,
+          CrmTaskListResponseSchema,
+        )
+      : empty,
+  ]);
   const back = { href: "/crm/companies", label: t("crm.detail.back") };
   if (!res.ok) {
     return (
@@ -238,7 +262,8 @@ export default async function CompanyPage({
         }
         actions={
           canManage ? (
-            <span key="actions" className="flex flex-wrap gap-2">
+            <ProfileActions key="actions" t={t}>
+              <NewTaskLink key="task" href={`/crm/tasks/new?companyId=${company.id}`} t={t} />
               <PlanMeetingLink
                 key="plan"
                 href={`/crm/calendar/new?companyId=${company.id}`}
@@ -251,7 +276,7 @@ export default async function CompanyPage({
                   t={t}
                 />
               ) : null}
-            </span>
+            </ProfileActions>
           ) : undefined
         }
       />
@@ -269,7 +294,9 @@ export default async function CompanyPage({
               ? t("crmEmail.profile.tab")
               : key === "meetings"
                 ? t("crmMeetings.profile.tab")
-                : t(`crm.detail.tabs.${key}`),
+                : key === "tasks"
+                  ? t("crmTasks.profile.tab")
+                  : t(`crm.detail.tabs.${key}`),
         }))}
       />
       {tab === "overview" ? (
@@ -544,6 +571,17 @@ export default async function CompanyPage({
           locale={locale}
           t={t}
           now={new Date().getTime()}
+        />
+      ) : null}
+      {tab === "tasks" ? (
+        <ProfileTasks
+          key="tasks"
+          tasks={tasksRes?.ok ? tasksRes.data.tasks : []}
+          failed={!tasksRes?.ok}
+          newHref={canManage ? `/crm/tasks/new?companyId=${company.id}` : null}
+          listHref="/crm/tasks?view=all"
+          locale={locale}
+          t={t}
         />
       ) : null}
       {tab === "emails" ? (
