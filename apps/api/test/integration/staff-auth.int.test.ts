@@ -24,6 +24,7 @@ import {
   InviteUserResponseSchema,
   MfaResetResponseSchema,
   RecoveryCodesResponseSchema,
+  StaffAccountResponseSchema,
   StaffLoginResponseSchema,
   StaffSessionListResponseSchema,
   StaffSessionResponseSchema,
@@ -1543,6 +1544,55 @@ describe("sessions", () => {
     // Throttled before the code is looked at, so even a valid code would get 429.
     expectError(await b.post("/auth/staff/step-up", { code: "123456" }), 429, "RATE_LIMITED");
     await db.authThrottle.deleteMany({});
+  });
+});
+
+// ------------------------------------------------------------------------------------------
+// A1 (DP-117, ADR-033): the caller's own account for Settings → Account
+// ------------------------------------------------------------------------------------------
+
+describe("A1: own account summary", () => {
+  let user: Staff;
+  beforeAll(async () => {
+    user = await newStaff("account", { roleKey: "content_editor" });
+  });
+
+  it("shows only the caller's own profile, authenticator, recovery-code count and active roles", async () => {
+    expectError(await new Browser().get("/auth/staff/account"), 401, "AUTH_SESSION_REQUIRED");
+    const b = await signIn(user);
+    const res = await b.get("/auth/staff/account");
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const a = StaffAccountResponseSchema.parse(res.body);
+    expect(a.user).toMatchObject({ id: user.id, email: user.email, displayName: "account Person" });
+    expect(a.passwordUpdatedAt).not.toBeNull();
+    expect(a.mfa.enrolledAt).not.toBeNull();
+    expect(a.mfa).toMatchObject({ recoveryCodesRemaining: 10, recoveryCodesTotal: 10 });
+    expect(a.roles).toEqual([
+      {
+        key: "content_editor",
+        scopeType: "SITE",
+        site: expect.objectContaining({ id: BV }),
+        expiresAt: null,
+      },
+    ]);
+    // Never a code, a hash, a secret or another user's data.
+    const text = JSON.stringify(res.body);
+    for (const c of user.recovery) expect(text).not.toContain(c);
+    expect(text).not.toMatch(/codeHash|passwordHash|secret|tokenHash/);
+    // A used recovery code lowers the count; a new set restores ten (step-up fresh after login).
+    const viaCode = new Browser();
+    await viaCode.post("/auth/staff/login", { email: user.email, password: user.password });
+    expect(
+      (await viaCode.post("/auth/staff/login/mfa", { recoveryCode: user.recovery[0] })).status,
+    ).toBe(204);
+    const after = StaffAccountResponseSchema.parse((await b.get("/auth/staff/account")).body);
+    expect(after.mfa).toMatchObject({ recoveryCodesRemaining: 9, recoveryCodesTotal: 10 });
+    const fresh = await b.post("/auth/staff/mfa/recovery-codes");
+    expect(fresh.status).toBe(200);
+    RecoveryCodesResponseSchema.parse(fresh.body).codes.forEach((c) => secrets.add(c));
+    user.recovery = RecoveryCodesResponseSchema.parse(fresh.body).codes;
+    const renewed = StaffAccountResponseSchema.parse((await b.get("/auth/staff/account")).body);
+    expect(renewed.mfa).toMatchObject({ recoveryCodesRemaining: 10, recoveryCodesTotal: 10 });
   });
 });
 

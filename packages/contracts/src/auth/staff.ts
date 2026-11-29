@@ -92,6 +92,44 @@ export const StaffSessionListResponseSchema = z.strictObject({
 });
 export type StaffSessionListResponse = z.infer<typeof StaffSessionListResponseSchema>;
 
+/**
+ * A1 (DP-117, ADR-033): the signed-in staff member's own account, for Settings → Account — who
+ * they are, when the password was last set, the authenticator and how many recovery codes are
+ * left (never the codes), and the roles they hold now (active, not expired). Read-only; changes go
+ * through password/change, sessions, sessions/revoke-others and mfa/recovery-codes.
+ */
+export const STAFF_RECOVERY_CODES_LOW = 3;
+
+export const StaffAccountResponseSchema = z.strictObject({
+  user: z.strictObject({
+    id: UuidSchema,
+    email: z.string().max(320),
+    displayName: z.string().max(200).nullable(),
+    createdAt: IsoDate,
+  }),
+  passwordUpdatedAt: IsoDate.nullable(),
+  mfa: z.strictObject({
+    enrolledAt: IsoDate.nullable(),
+    /** Unused recovery codes, and how many the current set had. */
+    recoveryCodesRemaining: z.number().int().min(0),
+    recoveryCodesTotal: z.number().int().min(0),
+  }),
+  /** Active role assignments (the system owner's role included); `site` null: platform-wide. */
+  roles: z
+    .array(
+      z.strictObject({
+        key: z.string().max(64),
+        scopeType: z.enum(["PLATFORM", "SITE"]),
+        site: z
+          .strictObject({ id: UuidSchema, key: z.string().max(32), name: z.string().max(200) })
+          .nullable(),
+        expiresAt: IsoDate.nullable(),
+      }),
+    )
+    .max(100),
+});
+export type StaffAccountResponse = z.infer<typeof StaffAccountResponseSchema>;
+
 // --- passwords and recovery codes ----------------------------------------------------------
 
 export const StaffPasswordChangeRequestSchema = z.strictObject({
