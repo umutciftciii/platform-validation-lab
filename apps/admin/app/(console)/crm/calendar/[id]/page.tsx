@@ -2,18 +2,22 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
+  ADMIN_CRM_CALENDAR_SYNC_API,
   ADMIN_CRM_MEETINGS_API,
+  CrmCalendarMeetingLinksResponseSchema,
   CrmMeetingResponseSchema,
   type CRM_MEETING_REMINDERS,
 } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../../../components/catalog/parts";
 import { MEETING_TONE } from "../../../../../components/crm/calendar-view";
 import { MeetingActions } from "../../../../../components/crm/meeting-actions";
+import { MeetingCalendarSync } from "../../../../../components/crm/meeting-calendar-sync";
 import { EmptyState, ErrorState, Panel, StatusPill } from "../../../../../components/ui";
 import { ADMIN_TIME_ZONE } from "../../../../../lib/i18n/config";
 import { dateTimeFormat } from "../../../../../lib/i18n/format";
 import { getAdminLocale, getTranslator } from "../../../../../lib/i18n/server";
 import { serverRead } from "../../../../../lib/server-api";
+import { requireStaffSession } from "../../../../../lib/server-session";
 
 type CrmMeetingReminder = (typeof CRM_MEETING_REMINDERS)[number];
 
@@ -35,19 +39,28 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
  * CRM R1 (DP-351, ADR-032 D16): one meeting — when, where, with whom, who is responsible, the
  * reminder; for a planned one the actions (edit, mark as held, cancel); always the .ics download.
  * A held meeting links to its entry in the contact history.
+ *
+ * CRM R2 (ADR-032 D17): with the calendar integration on, the meeting's state in the responsible
+ * staff member's external calendar (and the decisions on a conflict or a deleted event).
  */
 export default async function MeetingPage({
   params,
   searchParams,
 }: PageProps<"/crm/calendar/[id]">) {
+  const session = await requireStaffSession();
   const t = await getTranslator();
   const locale = await getAdminLocale();
   const { id } = await params;
   const query = await searchParams;
-  const res = await serverRead(
-    `${ADMIN_CRM_MEETINGS_API}/${encodeURIComponent(id)}`,
-    CrmMeetingResponseSchema,
-  );
+  const [res, syncRes] = await Promise.all([
+    serverRead(`${ADMIN_CRM_MEETINGS_API}/${encodeURIComponent(id)}`, CrmMeetingResponseSchema),
+    session.features?.calendarSync === true
+      ? serverRead(
+          `${ADMIN_CRM_CALENDAR_SYNC_API}/meetings/${encodeURIComponent(id)}`,
+          CrmCalendarMeetingLinksResponseSchema,
+        )
+      : Promise.resolve(null),
+  ]);
   const back = { href: "/crm/calendar", label: t("crmMeetings.form.backToCalendar") };
   if (!res.ok) {
     return (
@@ -239,6 +252,17 @@ export default async function MeetingPage({
           ) : null}
         </Panel>
       </div>
+      {syncRes ? (
+        <Panel key="external" id="external" title={t("crmCalendarSync.link.title")}>
+          {syncRes.ok ? (
+            <MeetingCalendarSync key="links" initial={syncRes.data} />
+          ) : (
+            <p key="failed" role="alert" className="text-sm text-danger">
+              {t("crmCalendarSync.link.loadFailed")}
+            </p>
+          )}
+        </Panel>
+      ) : null}
     </div>
   );
 }
