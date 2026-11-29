@@ -64,6 +64,11 @@ import {
   CrmMeetingConflictsResponseSchema,
   CrmMeetingListResponseSchema,
   CrmMeetingResponseSchema,
+  CrmAgendaResponseSchema,
+  CrmNotificationCountResponseSchema,
+  CrmNotificationListResponseSchema,
+  CrmTaskListResponseSchema,
+  CrmTaskResponseSchema,
   ErrorBodySchema,
   LEAD_CONTACT_NOTICE,
   LEAD_MARKETING_CONSENT,
@@ -10057,5 +10062,575 @@ describe("CRM R2 calendar integration: OAuth, queue, sync, conflicts, module swi
     });
     // Over the whole block: not one invitation.
     expect(fake.invitations).toEqual([]);
+  });
+});
+
+describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354)", () => {
+  let mgr: Staff; // sales_crm_user @ BV
+  let mgr2: Staff; // sales_crm_user @ BV
+  let mgrCom: Staff; // sales_crm_user @ CORPORATE
+  let officer: Staff; // platform_customer_data_officer: reads every site, writes nothing
+  let editor: Staff; // site_admin @ BV: no customer data
+  let company: string;
+  let pia: string; // works at `company`
+  let lars: string; // no company
+  let comPerson: string; // CORPORATE
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const create = async (who: Staff, body: Record<string, unknown>, status = 201) => {
+    const r = await crm(who, "POST", "/tasks", body);
+    expect(r.status, JSON.stringify(r.body)).toBe(status);
+    return status < 300 ? CrmTaskResponseSchema.parse(r.body).task : null;
+  };
+  const base = () => ({
+    siteId: BV,
+    title: "Send the price list",
+    description: "Base oils, Q1 prices",
+    companyId: company,
+    personId: pia,
+    ownerUserId: mgr.userId,
+    dueAt: at(48),
+    priority: "HIGH",
+    remindAt: at(47),
+  });
+  const list = async (who: Staff, q: Record<string, string>) => {
+    const r = await crm(who, "GET", `/tasks?${new URLSearchParams(q).toString()}`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return CrmTaskListResponseSchema.parse(r.body);
+  };
+  const notifications = async (who: Staff) => {
+    const r = await crm(who, "GET", "/notifications");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return CrmNotificationListResponseSchema.parse(r.body);
+  };
+
+  beforeAll(async () => {
+    mgr = await staff("r4-mgr", [], root.userId, undefined, { memberships: [BV] });
+    mgr2 = await staff("r4-mgr2", [], root.userId, undefined, { memberships: [BV] });
+    mgrCom = await staff("r4-com", [], root.userId, undefined, { memberships: [COM] });
+    officer = await staff("r4-officer", [], root.userId);
+    editor = await staff("r4-editor", [{ role: "site_admin", site: BV }], root.userId);
+    await assignRole(mgr, "sales_crm_user", BV);
+    await assignRole(mgr2, "sales_crm_user", BV);
+    await assignRole(mgrCom, "sales_crm_user", COM);
+    await assignRole(officer, "platform_customer_data_officer", null);
+    const r = await crm(mgr, "POST", "/companies", { siteId: BV, name: "R4 Tank Farm" });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    company = CrmCompanyResponseSchema.parse(r.body).company.id;
+    const person = async (who: Staff, siteId: string, firstName: string, companyId?: string) => {
+      const res = await crm(who, "POST", "/people", {
+        siteId,
+        firstName,
+        lastName: "R4",
+        ...(companyId ? { companyId } : {}),
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      return CrmPersonCreatedResponseSchema.parse(res.body).person.id;
+    };
+    pia = await person(mgr, BV, "Pia", company);
+    lars = await person(mgr, BV, "Lars");
+    comPerson = await person(mgrCom, COM, "Cora");
+  });
+
+  it("creates a task on a company and a person, audited without its text", async () => {
+    const history = await owner.crmActivity.count({ where: { companyId: company } });
+    const task = (await create(mgr, base()))!;
+    expect(task).toMatchObject({
+      status: "TODO",
+      priority: "HIGH",
+      title: "Send the price list",
+      company: { id: company, name: "R4 Tank Farm" },
+      person: { id: pia, displayName: "Pia R4" },
+      owner: { id: mgr.userId, active: true },
+      overdue: false,
+      version: 0,
+      canManage: true,
+      completedAt: null,
+    });
+    const row = await owner.crmTask.findUniqueOrThrow({ where: { id: task.id } });
+    expect(row.createdById).toBe(mgr.userId);
+    // A task is not a contact: nothing joins the contact history.
+    expect(await owner.crmActivity.count({ where: { companyId: company } })).toBe(history);
+    const audit = await lastAudit("crm.task_created");
+    expect(audit).toMatchObject({ resourceType: "crm_task", resourceId: task.id, siteId: BV });
+    expect(audit?.metadata).toMatchObject({ companyId: company, personId: pia, priority: "HIGH" });
+    expect(JSON.stringify(audit)).not.toMatch(/price list|Base oils/);
+    // A reader without writing rights sees it, read-only; another site's staff do not.
+    const one = CrmTaskResponseSchema.parse((await crm(officer, "GET", `/tasks/${task.id}`)).body);
+    expect(one.task.canManage).toBe(false);
+    expect((await crm(mgrCom, "GET", `/tasks/${task.id}`)).status).toBe(404);
+    expect((await crm(editor, "GET", `/tasks/${task.id}`)).status).toBe(403);
+    // People only, or a company only, are fine; the start day may precede the due day.
+    await create(mgr, { ...base(), title: "Call Lars", companyId: null, personId: lars });
+    await create(mgr, {
+      ...base(),
+      title: "Visit the yard",
+      personId: null,
+      startsOn: at(0).slice(0, 10),
+      status: "IN_PROGRESS",
+    });
+  });
+
+  it("refuses what cannot be a task, naming the field, and who may not write", async () => {
+    const bad = async (body: Record<string, unknown>, detail: { path: string; rule?: string }) => {
+      const r = await crm(mgr, "POST", "/tasks", body);
+      expectError(r, 400, "VALIDATION_FAILED");
+      const details = ErrorBodySchema.parse(r.body).error.details as {
+        path: string;
+        rule: string;
+      }[];
+      expect(
+        details.map((d) => d.path),
+        JSON.stringify(details),
+      ).toContain(detail.path);
+      if (detail.rule) expect(details).toContainEqual(detail);
+    };
+    await bad(
+      { ...base(), companyId: null, personId: null },
+      { path: "companyId", rule: "custom" },
+    );
+    await bad({ ...base(), remindAt: at(49) }, { path: "remindAt", rule: "custom" });
+    await bad({ ...base(), priority: "URGENT" }, { path: "priority" });
+    await bad({ ...base(), title: "  " }, { path: "title" });
+    await bad({ ...base(), status: "DONE" }, { path: "status" });
+    await bad(
+      { ...base(), startsOn: at(24 * 5).slice(0, 10) },
+      {
+        path: "startsOn",
+        rule: "starts_after_due",
+      },
+    );
+    await bad({ ...base(), personId: comPerson }, { path: "personId", rule: "not_here" });
+    await bad(
+      { ...base(), ownerUserId: editor.userId },
+      { path: "ownerUserId", rule: "owner_not_eligible" },
+    );
+    expect((await crm(editor, "POST", "/tasks", base())).status).toBe(403);
+    expect((await crm(officer, "POST", "/tasks", base())).status).toBe(403);
+    expect((await crm(mgrCom, "POST", "/tasks", base())).status).toBe(403);
+    expect(await owner.crmTask.count({ where: { title: "Send the price list" } })).toBe(1);
+  });
+
+  it("edits an open task, completes it, reopens it, keeps a closed one unchanged", async () => {
+    const task = (await create(mgr, { ...base(), title: "Quote follow-up" }))!;
+    const change = {
+      title: "Quote follow-up (moved)",
+      description: null,
+      companyId: company,
+      personId: null,
+      ownerUserId: mgr2.userId,
+      dueAt: at(72),
+      priority: "LOW",
+      remindAt: null,
+      version: 0,
+    };
+    const r = await crm(mgr, "POST", `/tasks/${task.id}`, change);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(CrmTaskResponseSchema.parse(r.body).task).toMatchObject({
+      title: "Quote follow-up (moved)",
+      owner: { id: mgr2.userId },
+      person: null,
+      priority: "LOW",
+      remindAt: null,
+      version: 1,
+      updatedBy: { id: mgr.userId },
+    });
+    expect((await lastAudit("crm.task_updated"))?.metadata).toMatchObject({ ownerChanged: true });
+    expectError(await crm(mgr, "POST", `/tasks/${task.id}`, change), 409, "CONFLICT_STATE", {
+      path: "version",
+      rule: "stale",
+    });
+    const status = (s: string, version: number) =>
+      crm(mgr, "POST", `/tasks/${task.id}/status`, { status: s, version });
+    let res = await status("IN_PROGRESS", 1);
+    expect(CrmTaskResponseSchema.parse(res.body).task.status).toBe("IN_PROGRESS");
+    res = await status("DONE", 2);
+    const done = CrmTaskResponseSchema.parse(res.body).task;
+    expect(done).toMatchObject({ status: "DONE", version: 3 });
+    expect(done.completedAt).not.toBeNull();
+    expect((await lastAudit("crm.task_completed"))?.metadata).toMatchObject({
+      from: "IN_PROGRESS",
+      to: "DONE",
+    });
+    // Closed: no edit, no other transition than reopening.
+    expectError(
+      await crm(mgr, "POST", `/tasks/${task.id}`, { ...change, version: 3 }),
+      409,
+      "CONFLICT_STATE",
+      { path: "status", rule: "task_final" },
+    );
+    expectError(await status("CANCELLED", 3), 409, "CONFLICT_STATE", {
+      path: "status",
+      rule: "task_transition",
+    });
+    expectError(await status("DONE", 3), 409, "CONFLICT_STATE", {
+      path: "status",
+      rule: "task_transition",
+    });
+    res = await status("TODO", 3);
+    expect(CrmTaskResponseSchema.parse(res.body).task).toMatchObject({
+      status: "TODO",
+      completedAt: null,
+      version: 4,
+    });
+    expect((await lastAudit("crm.task_reopened"))?.metadata).toMatchObject({ from: "DONE" });
+    res = await status("CANCELLED", 4);
+    expect(CrmTaskResponseSchema.parse(res.body).task.cancelledAt).not.toBeNull();
+    // The database keeps the same rules outside the API (dp_owner) and never deletes a task.
+    await rejectsDb(
+      owner.crmTask.update({ where: { id: task.id }, data: { title: "Changed" } }),
+      /only reopened/,
+    );
+    await rejectsDb(owner.crmTask.delete({ where: { id: task.id } }), /never deleted/);
+    await rejectsDb(
+      owner.crmTask.create({
+        data: {
+          siteId: BV,
+          title: "Nothing",
+          ownerUserId: mgr.userId,
+          dueAt: new Date(at(1)),
+          createdById: mgr.userId,
+          updatedById: mgr.userId,
+        },
+      }),
+      /CrmTask_with/,
+    );
+    // dp_app: no staff context sees nothing; a staff member without crm:manage writes nothing.
+    expect(await appIn({ staff: "" }, (tx) => tx.crmTask.count())).toBe(0);
+    await rejectsDb(
+      appIn({ staff: editor.token }, (tx) =>
+        tx.crmTask.create({
+          data: {
+            siteId: BV,
+            title: "Sneaky",
+            ownerUserId: mgr.userId,
+            companyId: company,
+            dueAt: new Date(at(1)),
+            createdById: editor.userId,
+            updatedById: editor.userId,
+          },
+        }),
+      ),
+      /row-level security|crm:manage/,
+    );
+  });
+
+  it("computes overdue and the lists (mine, today in Amsterdam time, upcoming, overdue, done, all)", async () => {
+    const late = (await create(mgr, {
+      ...base(),
+      title: "Late invoice",
+      dueAt: at(-5),
+      remindAt: null,
+    }))!;
+    expect(late.overdue).toBe(true);
+    // The last minute of today and the first of tomorrow (Europe/Amsterdam, DST-aware).
+    const dayKey = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Amsterdam",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    const offset = (d: Date) => {
+      const p = Object.fromEntries(
+        new Intl.DateTimeFormat("en-US", {
+          timeZone: "Europe/Amsterdam",
+          hourCycle: "h23",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+          .formatToParts(d)
+          .map((x) => [x.type, x.value]),
+      );
+      return (
+        Date.UTC(+p["year"]!, +p["month"]! - 1, +p["day"]!, +p["hour"]!, +p["minute"]!) -
+        Math.floor(d.getTime() / 60_000) * 60_000
+      );
+    };
+    const [y, m, d] = dayKey.split("-").map(Number) as [number, number, number];
+    const midnightUtc = Date.UTC(y, m - 1, d + 1);
+    const tomorrow = midnightUtc - offset(new Date(midnightUtc));
+    const endToday = (await create(mgr, {
+      ...base(),
+      title: "Due tonight",
+      dueAt: new Date(tomorrow - 60_000).toISOString(),
+      remindAt: null,
+    }))!;
+    const startTomorrow = (await create(mgr, {
+      ...base(),
+      title: "Due tomorrow",
+      dueAt: new Date(tomorrow).toISOString(),
+      remindAt: null,
+    }))!;
+    const today = await list(mgr, { view: "today" });
+    expect(today.tasks.map((x) => x.id)).toContain(endToday.id);
+    expect(today.tasks.map((x) => x.id)).not.toContain(startTomorrow.id);
+    const overdue = await list(mgr, { view: "overdue" });
+    expect(overdue.tasks.map((x) => x.id)).toContain(late.id);
+    expect(overdue.tasks.every((x) => x.overdue)).toBe(true);
+    const upcoming = await list(mgr, { view: "upcoming" });
+    expect(upcoming.tasks.map((x) => x.id)).toEqual(
+      expect.arrayContaining([endToday.id, startTomorrow.id]),
+    );
+    expect(upcoming.tasks.some((x) => x.overdue)).toBe(false);
+    const dues = upcoming.tasks.map((x) => Date.parse(x.dueAt));
+    expect([...dues].sort((a, b) => a - b)).toEqual(dues);
+    const mine2 = await list(mgr2, { view: "mine" });
+    expect(
+      mine2.tasks.every(
+        (x) => x.owner.id === mgr2.userId && !["DONE", "CANCELLED"].includes(x.status),
+      ),
+    ).toBe(true);
+    const done = await list(mgr, { view: "done" });
+    expect(done.tasks.every((x) => x.status === "DONE")).toBe(true);
+    const all = await list(mgr, { view: "all", status: "CANCELLED" });
+    expect(all.tasks.length).toBeGreaterThan(0);
+    expect(all.tasks.every((x) => x.status === "CANCELLED")).toBe(true);
+    expect(today.counts.overdue).toBe(overdue.tasks.length);
+    // Search, priority, responsible, company (its people's tasks too) and person filters.
+    const found = await list(mgr, { view: "all", q: "INVOICE" });
+    expect(found.tasks.map((x) => x.title)).toEqual(["Late invoice"]);
+    const lowOnly = await list(mgr, { view: "all", priority: "LOW" });
+    expect(lowOnly.tasks.every((x) => x.priority === "LOW")).toBe(true);
+    const byOwner = await list(mgr, { view: "all", ownerUserId: mgr2.userId });
+    expect(byOwner.tasks.every((x) => x.owner.id === mgr2.userId)).toBe(true);
+    const byCompany = await list(mgr, { view: "all", companyId: company });
+    expect(byCompany.tasks.map((x) => x.title)).toEqual(
+      expect.arrayContaining(["Send the price list", "Visit the yard"]),
+    );
+    expect(byCompany.tasks.some((x) => x.title === "Call Lars")).toBe(false);
+    const byPerson = await list(mgr, { view: "all", personId: lars });
+    expect(byPerson.tasks.map((x) => x.title)).toEqual(["Call Lars"]);
+    // The calendar range: tasks due then; at most 45 days.
+    const range = await list(mgr, { from: at(-24), to: at(24 * 3) });
+    expect(range.tasks.map((x) => x.id)).toEqual(
+      expect.arrayContaining([late.id, endToday.id, startTomorrow.id]),
+    );
+    expectError(
+      await crm(mgr, "GET", `/tasks?${new URLSearchParams({ from: at(0), to: at(24 * 46) })}`),
+      400,
+      "VALIDATION_FAILED",
+      { path: "to", rule: "range" },
+    );
+    expectError(await crm(mgr, "GET", "/tasks?view=later"), 400, "VALIDATION_FAILED", {
+      path: "view",
+      rule: "invalid",
+    });
+    // Another site's staff see none of BV's tasks.
+    expect((await list(mgrCom, { view: "all" })).tasks).toEqual([]);
+    expect((await crm(editor, "GET", "/tasks")).status).toBe(403);
+    expect((await lastAudit("crm.tasks_viewed"))?.metadata).toBeTruthy();
+  });
+
+  it("makes due reminders once per moment, removes stale unread ones, keeps read ones", async () => {
+    const who = await staff("r4-remind", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(who, "sales_crm_user", BV);
+    const overdue = (await create(mgr, {
+      ...base(),
+      title: "Overdue for reminders",
+      ownerUserId: who.userId,
+      dueAt: at(-1),
+      remindAt: at(-2),
+    }))!;
+    const reminded = (await create(mgr, {
+      ...base(),
+      title: "Reminder due",
+      ownerUserId: who.userId,
+      dueAt: at(5),
+      remindAt: at(-0.5),
+    }))!;
+    const notYet = (await create(mgr, {
+      ...base(),
+      title: "Reminder later",
+      ownerUserId: who.userId,
+      dueAt: at(10),
+      remindAt: at(5),
+    }))!;
+    const meetingRes = await crm(mgr, "POST", "/meetings", {
+      siteId: BV,
+      title: "Soon",
+      startsAt: at(0.25),
+      endsAt: at(1.25),
+      ownerUserId: who.userId,
+      reminderMinutes: 30,
+      companyId: company,
+      personIds: [],
+      allowConflict: true,
+    });
+    expect(meetingRes.status, JSON.stringify(meetingRes.body)).toBe(201);
+    const meeting = CrmMeetingResponseSchema.parse(meetingRes.body).meeting;
+
+    const first = await notifications(who);
+    const kinds = first.notifications.map((n) => [n.kind, n.task?.id ?? n.meeting?.id]);
+    expect(kinds).toEqual(
+      expect.arrayContaining([
+        ["TASK_OVERDUE", overdue.id],
+        ["TASK_REMINDER", reminded.id],
+        ["MEETING_REMINDER", meeting.id],
+      ]),
+    );
+    // Overdue replaces the reminder; a reminder ahead is not made yet.
+    expect(kinds).not.toContainEqual(["TASK_REMINDER", overdue.id]);
+    expect(first.notifications.some((n) => n.task?.id === notYet.id)).toBe(false);
+    expect(first.unread).toBe(3);
+    expect(first.notifications.find((n) => n.meeting)?.company).toMatchObject({ id: company });
+    // Reading again (list, count, agenda) never makes a second one for the same moment.
+    await notifications(who);
+    const count = CrmNotificationCountResponseSchema.parse(
+      (await crm(who, "GET", "/notifications/count")).body,
+    );
+    expect(count.unread).toBe(3);
+    expect((await crm(who, "GET", "/agenda")).status).toBe(200);
+    expect(await owner.crmNotification.count({ where: { userId: who.userId } })).toBe(3);
+    // The database refuses a duplicate and a reminder that is not due.
+    await rejectsDb(
+      owner.crmNotification.create({
+        data: {
+          siteId: BV,
+          userId: who.userId,
+          kind: "TASK_REMINDER",
+          taskId: reminded.id,
+          dueAt: new Date(reminded.remindAt!),
+        },
+      }),
+      /Unique constraint|duplicate key/,
+    );
+    await rejectsDb(
+      owner.crmNotification.create({
+        data: {
+          siteId: BV,
+          userId: who.userId,
+          kind: "TASK_REMINDER",
+          taskId: notYet.id,
+          dueAt: new Date(notYet.remindAt!),
+        },
+      }),
+      /made when it is due/,
+    );
+    await rejectsDb(
+      appIn({ staff: mgr.token }, (tx) =>
+        tx.crmNotification.create({
+          data: {
+            siteId: BV,
+            userId: who.userId,
+            kind: "TASK_OVERDUE",
+            taskId: overdue.id,
+            dueAt: new Date(overdue.dueAt),
+          },
+        }),
+      ),
+      /own reminders|row-level security/,
+    );
+    // Another staff member sees none of them.
+    expect((await notifications(mgr)).notifications.some((n) => n.task?.id === overdue.id)).toBe(
+      false,
+    );
+
+    // Mark the meeting's reminder as read; complete the reminded task (its unread reminder goes).
+    const meetingNote = first.notifications.find((n) => n.kind === "MEETING_REMINDER")!;
+    const read = await crm(who, "POST", "/notifications/read", { ids: [meetingNote.id] });
+    expect(CrmNotificationCountResponseSchema.parse(read.body).unread).toBe(2);
+    const doneRes = await crm(mgr, "POST", `/tasks/${reminded.id}/status`, {
+      status: "DONE",
+      version: reminded.version,
+    });
+    expect(doneRes.status, JSON.stringify(doneRes.body)).toBe(200);
+    // Moving the overdue task's due time makes a new notice for the new moment.
+    const newDue = at(-0.5);
+    const moved = await crm(mgr, "POST", `/tasks/${overdue.id}`, {
+      ...base(),
+      siteId: undefined,
+      title: "Overdue for reminders",
+      ownerUserId: who.userId,
+      dueAt: newDue,
+      remindAt: null,
+      version: overdue.version,
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    // Cancel the meeting: its read reminder stays (history), it is not made again.
+    expect(
+      (await crm(mgr, "POST", `/meetings/${meeting.id}/cancel`, { version: meeting.version }))
+        .status,
+    ).toBe(200);
+    const after = await notifications(who);
+    expect(after.notifications.some((n) => n.task?.id === reminded.id)).toBe(false);
+    const overdueNotes = after.notifications.filter((n) => n.task?.id === overdue.id);
+    expect(overdueNotes).toHaveLength(1);
+    expect(Date.parse(overdueNotes[0]!.dueAt)).toBe(Date.parse(newDue));
+    expect(after.notifications.find((n) => n.id === meetingNote.id)?.readAt).not.toBeNull();
+    expect(after.unread).toBe(1);
+    // A read reminder is kept and marked once; all at once.
+    await rejectsDb(
+      owner.crmNotification.delete({ where: { id: meetingNote.id } }),
+      /read reminder is kept/,
+    );
+    await rejectsDb(
+      owner.crmNotification.update({ where: { id: meetingNote.id }, data: { readAt: new Date() } }),
+      /only marked as read, once/,
+    );
+    const all = await crm(who, "POST", "/notifications/read", { all: true });
+    expect(CrmNotificationCountResponseSchema.parse(all.body).unread).toBe(0);
+    expect((await lastAudit("crm.notifications_read"))?.metadata).toMatchObject({ all: true });
+    // No text in the table: ids and times only.
+    const cols = Object.keys(
+      await owner.crmNotification.findFirstOrThrow({ where: { userId: who.userId } }),
+    ).sort();
+    expect(cols).toEqual(
+      [
+        "createdAt",
+        "dueAt",
+        "id",
+        "kind",
+        "meetingId",
+        "readAt",
+        "siteId",
+        "taskId",
+        "userId",
+      ].sort(),
+    );
+  });
+
+  it("reads the agenda: today's and upcoming meetings, my tasks, overdue tasks, upcoming reminders", async () => {
+    const ahead = await crm(mgr, "POST", "/meetings", {
+      siteId: BV,
+      title: "Agenda meeting",
+      startsAt: at(26),
+      endsAt: at(27),
+      ownerUserId: mgr.userId,
+      reminderMinutes: 60,
+      companyId: company,
+      personIds: [],
+      allowConflict: true,
+    });
+    expect(ahead.status, JSON.stringify(ahead.body)).toBe(201);
+    await create(mgr, { ...base(), title: "Agenda reminder", dueAt: at(30), remindAt: at(29) });
+    const r = await crm(mgr, "GET", "/agenda");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const a = CrmAgendaResponseSchema.parse(r.body);
+    expect(a.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(
+      a.myTasks.every(
+        (x) => x.owner.id === mgr.userId && !["DONE", "CANCELLED"].includes(x.status),
+      ),
+    ).toBe(true);
+    expect(a.counts.myTasks).toBe((await list(mgr, { view: "mine" })).tasks.length);
+    expect(a.overdueTasks.every((x) => x.overdue)).toBe(true);
+    expect(a.counts.overdueTasks).toBeGreaterThan(0);
+    expect(a.upcomingMeetings.map((m) => m.title)).toContain("Agenda meeting");
+    expect(a.upcomingReminders.map((x) => x.title)).toEqual(
+      expect.arrayContaining(["Agenda meeting", "Agenda reminder"]),
+    );
+    const reminders = a.upcomingReminders.map((x) => x.remindAt);
+    expect([...reminders].sort()).toEqual(reminders);
+    const audit = await lastAudit("crm.agenda_viewed");
+    expect(audit?.metadata).toMatchObject({ myTasks: a.counts.myTasks });
+    expect(JSON.stringify(audit)).not.toMatch(/Agenda meeting|Agenda reminder/);
+    expect((await crm(editor, "GET", "/agenda")).status).toBe(403);
+    const com = CrmAgendaResponseSchema.parse((await crm(mgrCom, "GET", "/agenda")).body);
+    expect(com.overdueTasks).toEqual([]);
   });
 });

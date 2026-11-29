@@ -215,7 +215,7 @@ export const crmEmail: Messages["crmEmail"] = {
     ready: "Hazır: posta kutuları bağlanabilir.",
     notReady: "Henüz hazır değil: modül açık, ancak sağlayıcılarla bağlantı yapılandırılmadı.",
     godMode:
-      "Modülü sistem sahibi açar veya kapatır (God Mode). Sağlayıcılara nasıl bağlanılacağını ise platform yöneticisi kurulumun ortam ayarlarında (.env) belirler; bu ekrandan değiştirilmez.",
+      "Modülü sistem sahibi Sistem Yönetimi'nden açar veya kapatır. Sağlayıcılara nasıl bağlanılacağını ise platform yöneticisi kurulumun ortam ayarlarında (.env) belirler; bu ekrandan değiştirilmez.",
     problems: "Sorunlar",
     problem: {
       invalid: "{variable} geçersiz bir değer içeriyor.",
@@ -227,6 +227,13 @@ export const crmEmail: Messages["crmEmail"] = {
     missingVars: "Gerekli: {variables}",
     redirect: "Google ve Microsoft'a kaydedilecek yönlendirme URI'si",
     redirectHint: "Posta kutusu bağlarken yönetim konsolunu bu adresten kullanın.",
+    /** CRM R4 (madde 7C): yapılandırılmış yönlendirme URI'si bir *.localhost adresinde. */
+    redirectConfigured: "Şu an yapılandırılmış yönlendirme URI'si",
+    localhostWarning:
+      "Google, yönlendirme URI'lerinde *.localhost adreslerini ({host}) kabul etmez; bu adresle Gmail posta kutusu bağlama başarısız olur. Localhost kurulumunda platform yöneticisi .env içinde DP_EMAIL_REDIRECT_BASE_URL değerini yalın localhost adresine ayarlar.",
+    localhostSuggested: "Bu kurulum için tanımlanacak ve kaydedilecek adres",
+    localhostSuggestedHint:
+      "Bu adresi OAuth uygulamalarına kaydedin ve posta kutusu bağlarken yönetim konsolunu aynı adresten açın. Bu ekrandan hiçbir ayar değiştirilmez.",
     restricted:
       "Bu kurulumda gönderim yalnız izin verilen adreslere yapılır (DP_EMAIL_SEND_ALLOWLIST).",
   },
@@ -254,6 +261,10 @@ export const crmEmail: Messages["crmEmail"] = {
   compose: {
     title: "Yeni e-posta",
     replyTitle: "Yanıtla",
+    /** CRM R4 (madde 7B): yanıtlanacak e-posta yok ya da okunamıyor. */
+    messageNotFound: "E-posta bulunamadı",
+    messageNotFoundText:
+      "E-posta yok ya da posta kutularınızdan birinde değil ve görebildiğiniz bir kayda ilişkilendirilmemiş.",
     description:
       "Burada yazılır ve sağlayıcı üzerinden kendi posta kutunuzdan gönderilir. Sağlayıcı kabul etmeden gönderildi olarak gösterilmez.",
     from: "Gönderen",

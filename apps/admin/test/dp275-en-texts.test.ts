@@ -17,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { CRMR4_CHANGED } from "./support/crmr4-texts";
 import { DP342_CHANGED } from "./support/dp342-texts";
 import { en } from "../lib/i18n/messages/en";
 
@@ -151,6 +152,18 @@ describe("CRM-1: the Owner Console names CRM 360°", () => {
   });
 });
 
+describe("CRM R4: no “God Mode” in the console's texts (item 7A)", () => {
+  it("changes exactly the four texts that named it", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    for (const [k, [was, is]] of Object.entries(CRMR4_CHANGED)) {
+      expect(before[k], k).toBe(was);
+      expect(now[k], k).toBe(is);
+    }
+    expect(Object.values(now).filter((v) => v.includes("God Mode"))).toEqual([]);
+  });
+});
+
 describe("COM-1: the SEO descriptions name the chosen site", () => {
   it("changes exactly the two descriptions, the site name only", () => {
     const before = load("dp275-en", "en-dictionary");
@@ -175,6 +188,7 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !(k in COM1_CHANGED) &&
           !(k in COM2B_CHANGED) &&
           !(k in CRM1_CHANGED) &&
+          !(k in CRMR4_CHANGED) &&
           !(k in DP342_CHANGED),
       )
       .sort();
@@ -236,6 +250,10 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     const crmR2 = (k: string) =>
       k.startsWith("crmCalendarSync.") || k.startsWith("owner.modules.calendar_sync.");
     expect(Object.keys(before).filter(crmR2)).toEqual([]);
+    // CRM R4 (DP-354, ADR-032 D19) adds tasks, reminders and the agenda (one module, crmTasks.*);
+    // the existing texts it changes are item 7A's (CRMR4_CHANGED).
+    const crmR4 = (k: string) => k.startsWith("crmTasks.");
+    expect(Object.keys(before).filter(crmR4)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -248,7 +266,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !crm1(k) &&
           !crm6(k) &&
           !crmR1(k) &&
-          !crmR2(k),
+          !crmR2(k) &&
+          !crmR4(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

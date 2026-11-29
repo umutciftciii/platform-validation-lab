@@ -113,6 +113,9 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   // CRM R1 (DP-351, ADR-032 D16): a site's planned meetings and their people.
   CrmMeeting: { nullable: false },
   CrmMeetingPerson: { nullable: false },
+  // CRM R4 (DP-354, ADR-032 D19): a site's tasks and its staff's in-app reminders.
+  CrmTask: { nullable: false },
+  CrmNotification: { nullable: false },
   // CRM R2 (DP-352, ADR-032 D17): a site's connected calendars, consents and meeting mappings
   // (row-level security; written by SECURITY DEFINER functions only).
   CrmCalendarConnection: { nullable: false },
@@ -200,6 +203,11 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmMeetingsOwned: { model: "CrmMeeting", list: true },
     crmMeetingsCreated: { model: "CrmMeeting", list: true },
     crmMeetingsUpdated: { model: "CrmMeeting", list: true },
+    // CRM R4: tasks the user is responsible for, created and last changed; their reminders.
+    crmTasksOwned: { model: "CrmTask", list: true },
+    crmTasksCreated: { model: "CrmTask", list: true },
+    crmTasksUpdated: { model: "CrmTask", list: true },
+    crmNotifications: { model: "CrmNotification", list: true },
     // CRM R2: calendar accounts the user connected, disconnected; consents in progress.
     crmCalendarConnectionsOwned: { model: "CrmCalendarConnection", list: true },
     crmCalendarConnectionsEnded: { model: "CrmCalendarConnection", list: true },
@@ -260,6 +268,8 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmEmailOutbound: { model: "CrmEmailOutbound", list: true },
     crmMeetings: { model: "CrmMeeting", list: true },
     crmMeetingPeople: { model: "CrmMeetingPerson", list: true },
+    crmTasks: { model: "CrmTask", list: true },
+    crmNotifications: { model: "CrmNotification", list: true },
     crmCalendarConnections: { model: "CrmCalendarConnection", list: true },
     crmCalendarEventLinks: { model: "CrmCalendarEventLink", list: true },
   },
@@ -637,6 +647,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     emailLinks: { model: "CrmEmailLink", list: true },
     emailOutbound: { model: "CrmEmailOutbound", list: true },
     meetings: { model: "CrmMeeting", list: true },
+    tasks: { model: "CrmTask", list: true },
   },
   CrmPerson: {
     site: { model: "Site", list: false },
@@ -651,6 +662,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     emailLinks: { model: "CrmEmailLink", list: true },
     emailOutbound: { model: "CrmEmailOutbound", list: true },
     meetings: { model: "CrmMeetingPerson", list: true },
+    tasks: { model: "CrmTask", list: true },
   },
   CrmPersonLead: {
     site: { model: "Site", list: false },
@@ -724,6 +736,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     activity: { model: "CrmActivity", list: false },
     people: { model: "CrmMeetingPerson", list: true },
     calendarLinks: { model: "CrmCalendarEventLink", list: true },
+    notifications: { model: "CrmNotification", list: true },
   },
   CrmMeetingPerson: {
     site: { model: "Site", list: false },
@@ -744,6 +757,22 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     site: { model: "Site", list: false },
     meeting: { model: "CrmMeeting", list: false },
     connection: { model: "CrmCalendarConnection", list: false },
+  },
+  // CRM R4 (DP-354, ADR-032 D19).
+  CrmTask: {
+    site: { model: "Site", list: false },
+    company: { model: "CrmCompany", list: false },
+    person: { model: "CrmPerson", list: false },
+    owner: { model: "User", list: false },
+    createdBy: { model: "User", list: false },
+    updatedBy: { model: "User", list: false },
+    notifications: { model: "CrmNotification", list: true },
+  },
+  CrmNotification: {
+    site: { model: "Site", list: false },
+    user: { model: "User", list: false },
+    meeting: { model: "CrmMeeting", list: false },
+    task: { model: "CrmTask", list: false },
   },
 };
 

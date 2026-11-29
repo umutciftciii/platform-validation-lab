@@ -7,7 +7,9 @@ import {
   CrmTimelineResponseSchema,
   CrmEmailThreadsResponseSchema,
   ADMIN_CRM_MEETINGS_API,
+  ADMIN_CRM_TASKS_API,
   CrmMeetingListResponseSchema,
+  CrmTaskListResponseSchema,
   type CrmLeadEvent,
 } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../../../components/catalog/parts";
@@ -19,6 +21,11 @@ import { PersonDetails } from "../../../../../components/crm/person-details";
 import { PersonLeads } from "../../../../../components/crm/person-leads";
 import { QuickActivity } from "../../../../../components/crm/quick-activity";
 import { PlanMeetingLink, ProfileMeetings } from "../../../../../components/crm/profile-meetings";
+import {
+  NewTaskLink,
+  ProfileActions,
+  ProfileTasks,
+} from "../../../../../components/crm/profile-tasks";
 import {
   readTimelineCursor,
   readTimelineType,
@@ -52,7 +59,17 @@ const DATE_OPTIONS: Intl.DateTimeFormatOptions = {
 
 // CRM-6: "emails" only while the e-mail integration is on for the user.
 // CRM R1: "meetings" — planned meetings ahead and the earlier ones.
-const TABS = ["overview", "leads", "contacts", "meetings", "notes", "activity", "emails"] as const;
+// CRM R4: "tasks" — open tasks and the completed and cancelled ones.
+const TABS = [
+  "overview",
+  "leads",
+  "contacts",
+  "meetings",
+  "tasks",
+  "notes",
+  "activity",
+  "emails",
+] as const;
 type Tab = (typeof TABS)[number];
 
 function Row({ label, children, t }: { label: string; children: ReactNode; t: Translate }) {
@@ -119,7 +136,7 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
   const path = `${ADMIN_CRM_PEOPLE_API}/${encodeURIComponent(id)}`;
   const meetingsQuery = (mode: "upcoming" | "past") =>
     `${ADMIN_CRM_MEETINGS_API}?${new URLSearchParams({ [mode]: "1", personId: id }).toString()}`;
-  const [res, timelineRes, emailsRes, upcomingRes, pastRes] = await Promise.all([
+  const [res, timelineRes, emailsRes, upcomingRes, pastRes, tasksRes] = await Promise.all([
     serverRead(path, CrmPersonProfileResponseSchema),
     tab === "contacts"
       ? serverRead(
@@ -135,6 +152,12 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
       : Promise.resolve(null),
     tab === "meetings"
       ? serverRead(meetingsQuery("past"), CrmMeetingListResponseSchema)
+      : Promise.resolve(null),
+    tab === "tasks"
+      ? serverRead(
+          `${ADMIN_CRM_TASKS_API}?${new URLSearchParams({ view: "all", personId: id }).toString()}`,
+          CrmTaskListResponseSchema,
+        )
       : Promise.resolve(null),
   ]);
   const back = { href: "/crm/people", label: t("crm.person.back") };
@@ -199,7 +222,8 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
         }
         actions={
           p.canManage ? (
-            <span key="actions" className="flex flex-wrap gap-2">
+            <ProfileActions key="actions" t={t}>
+              <NewTaskLink key="task" href={`/crm/tasks/new?personId=${p.person.id}`} t={t} />
               <PlanMeetingLink
                 key="plan"
                 href={`/crm/calendar/new?personId=${p.person.id}`}
@@ -212,7 +236,7 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
                   t={t}
                 />
               ) : null}
-            </span>
+            </ProfileActions>
           ) : undefined
         }
       />
@@ -232,6 +256,7 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
           { key: "leads", label: t("crm.person.tabs.leads"), count: p.leads.length },
           { key: "contacts", label: t("crm.person.tabs.contacts") },
           { key: "meetings", label: t("crmMeetings.profile.tab") },
+          { key: "tasks", label: t("crmTasks.profile.tab") },
           { key: "notes", label: t("crm.person.tabs.notes"), count: p.notes.length },
           {
             key: "activity",
@@ -444,6 +469,17 @@ export default async function PersonPage({ params, searchParams }: PageProps<"/c
           locale={locale}
           t={t}
           now={new Date().getTime()}
+        />
+      ) : null}
+      {tab === "tasks" ? (
+        <ProfileTasks
+          key="tasks"
+          tasks={tasksRes?.ok ? tasksRes.data.tasks : []}
+          failed={!tasksRes?.ok}
+          newHref={p.canManage ? `/crm/tasks/new?personId=${p.person.id}` : null}
+          listHref="/crm/tasks?view=all"
+          locale={locale}
+          t={t}
         />
       ) : null}
       {tab === "emails" ? (
