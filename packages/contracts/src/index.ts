@@ -30,6 +30,7 @@ export * from "./admin/translation-packages.js";
 export * from "./leads.js";
 export * from "./admin/crm.js";
 export * from "./admin/crm-email.js";
+export * from "./admin/email-integrations.js";
 export * from "./admin/crm-meetings.js";
 export * from "./admin/crm-calendar-sync.js";
 export * from "./admin/crm-tasks.js";

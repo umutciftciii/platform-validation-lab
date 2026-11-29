@@ -295,6 +295,9 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
   // DP-288 (ADR-030 D3–D7): the AI data model. Only budgets and operations carry a site.
   AiSettings: {},
   AiReconciliation: {},
+  // EMAIL-SETUP E1 (ADR-032 D20): the platform's OAuth clients of the e-mail integration; no site
+  // (and no table privilege for dp_app: SECURITY DEFINER functions only).
+  EmailProviderSetting: {},
   AiProviderSetting: {
     defaultModel: { model: "AiModel", list: false },
   },

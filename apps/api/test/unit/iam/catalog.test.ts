@@ -50,7 +50,12 @@ describe("catalogue consistency", () => {
     expect(owner?.scopeType).toBe("PLATFORM");
     expect(ROLES.filter((r) => r.assignable === false).map((r) => r.key)).toEqual(["system_owner"]);
     const ownerOnly = PERMISSIONS.filter((p) => p.ownerOnly).map((p) => p.key);
-    expect(ownerOnly.sort()).toEqual(["module:manage", "owner_audit:read"]);
+    // EMAIL-SETUP E1: + the platform's e-mail OAuth applications.
+    expect(ownerOnly.sort()).toEqual([
+      "email_integration:manage",
+      "module:manage",
+      "owner_audit:read",
+    ]);
     for (const r of ROLES) {
       if (r.key === "system_owner") continue;
       for (const key of ownerOnly) expect(r.permissions, `${r.key} ${key}`).not.toContain(key);

@@ -224,6 +224,18 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         ready: true,
         ownerOnly: true,
       },
+      {
+        // EMAIL-SETUP E1 (ADR-032 D20): the platform's OAuth applications of the e-mail
+        // integration (System administration → E-mail integrations).
+        id: "emailIntegrations",
+        slug: "owner/email-integrations",
+        href: "/owner/email-integrations",
+        label: en.nav.items.emailIntegrations.label,
+        icon: "inbox",
+        summary: en.nav.items.emailIntegrations.summary,
+        ready: true,
+        ownerOnly: true,
+      },
     ],
   },
 ];

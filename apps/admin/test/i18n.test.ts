@@ -46,6 +46,9 @@ const SAME_IN_TR = new Set([
   // CRM-6: provider names (brands) and "Site" (the same word in Turkish).
   "crmEmail.providers.GMAIL",
   "crmEmail.providers.MICROSOFT",
+  // EMAIL-SETUP E1: the providers' names on System administration → E-mail integrations (brands).
+  "owner.emailIntegrations.provider.GMAIL",
+  "owner.emailIntegrations.provider.MICROSOFT",
   "crmEmail.connect.site",
   "crmEmail.mailboxes.site",
   // CRM R1: "Site" (the same word in Turkish).

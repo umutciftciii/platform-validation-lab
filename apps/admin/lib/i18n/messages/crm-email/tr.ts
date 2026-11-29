@@ -21,31 +21,41 @@ export const crmEmail: Messages["crmEmail"] = {
       "Sağlayıcılarla bağlantı hatalı yapılandırılmış; aşağıdaki yapılandırmaya bakın.",
     interval: "Posta kutuları yaklaşık {minutes} dakikada bir kontrol edilir.",
     noWorker: "Bu kurulumda senkronizasyon işlemcisi çalışmıyor.",
+    offStaff:
+      "E-posta senkronizasyonu bu platformda henüz kurulmadı. Yöneticiniz kurduğunda posta kutunuzu buradan bağlayabilirsiniz.",
   },
   providers: {
     GMAIL: "Gmail / Google Workspace",
     MICROSOFT: "Microsoft 365 / Outlook",
-    configured: "Hazır",
-    notConfigured: "Yapılandırılmadı",
-    notConfiguredText:
-      "Bu sağlayıcının OAuth uygulaması bu kurulum için tanımlanmadı. Önce bir platform yöneticisinin kaydetmesi gerekir.",
+    reason: {
+      not_configured: "Henüz kullanılamıyor: yöneticiniz bu sağlayıcıyı henüz ayarlamadı.",
+      setup_problem:
+        "Geçici olarak kullanılamıyor: platformun e-posta ayarlarının yöneticiniz tarafından kontrol edilmesi gerekiyor.",
+      off: "Kullanılamıyor: bu platformda e-posta senkronizasyonu kurulmadı.",
+    },
   },
   connect: {
-    title: "Posta kutusu bağla",
+    title: "Hesap bağla",
     site: "Site",
-    provider: "Sağlayıcı",
-    submit: "Posta kutusunu bağla",
     busy: "Sağlayıcı açılıyor…",
     hint: "Kendi posta kutunuzu okuma ve ondan gönderme iznini onaylamanız için sağlayıcıya yönlendirileceksiniz. Dream Petroleum posta kutusu şifrenizi asla istemez.",
     noSites: "Hiçbir sitede posta kutusu bağlama yetkiniz yok.",
     failed: "Bağlantı başlatılamadı.",
+    with: {
+      GMAIL: "Gmail ile bağlan",
+      MICROSOFT: "Microsoft 365 ile bağlan",
+    },
+  },
+  accounts: {
+    title: "Hesaplarım",
   },
   mailboxes: {
-    title: "Posta kutuları",
+    title: "Bağlı hesaplar",
+    titleMine: "Bağlı hesaplarım",
     mine: "Benim posta kutum",
     empty: "Henüz bağlı posta kutusu yok",
     emptyText:
-      "Posta kutunuzu yukarıdan bağlayın. Yalnız sitenin CRM kayıtlarını ilgilendiren e-postalar saklanır.",
+      "Posta kutunuzu düğmelerden biriyle bağlayın. Gelen e-postalar Gelen Kutusu'nda görünür; bir kişi veya firmayla eşleşenler otomatik ilişkilendirilir.",
     owner: "Sahibi",
     site: "Site",
     status: "Durum",
@@ -62,6 +72,8 @@ export const crmEmail: Messages["crmEmail"] = {
     disconnected: "Posta kutusunun bağlantısı kesildi.",
     disconnectFailed: "Posta kutusunun bağlantısı kesilemedi.",
     reconnectHint: "Devam etmek için aynı posta kutusunu yeniden bağlayın.",
+    reconnect: "Yeniden bağlan",
+    reauthorize: "Yeniden yetkilendir",
     canSend: "Gönderebilir",
     readOnly: "Yalnız okuma",
     reapprove: "Gönderme için yeniden yetkilendir",
@@ -85,7 +97,8 @@ export const crmEmail: Messages["crmEmail"] = {
     permission_denied:
       "Sağlayıcı, onayda posta kutusunu okuma izni olmadığını bildirdi. Okuma izniyle yeniden yetkilendirin.",
     provider_refused: "Sağlayıcı isteği reddetti; bir süre sonra tekrar denenecek.",
-    rate_limited: "Sağlayıcı yavaşlamayı istedi; daha sonra yeniden denenecek.",
+    rate_limited:
+      "Google veya Microsoft posta kutusunun okunma hızını geçici olarak sınırladı (hız sınırı). Senkronizasyon birkaç dakika içinde kendiliğinden devam eder; bir şey yapmanız gerekmez.",
     provider_unavailable: "Sağlayıcı yanıt vermedi; daha sonra yeniden denenecek.",
     network_error: "Sağlayıcıya ulaşılamadı; daha sonra yeniden denenecek.",
     timeout: "Sağlayıcı çok geç yanıt verdi; daha sonra yeniden denenecek.",
@@ -146,6 +159,9 @@ export const crmEmail: Messages["crmEmail"] = {
     recipient_not_allowed: "Bu kurulum bu adrese gönderim yapmaz.",
     not_retryable: "Bu e-posta yeniden gönderilemez.",
     send_refused: "Gönderim yapılamıyor (erişim veya modül değişti).",
+    possible_duplicate:
+      "Bu adres veya adla bir kişi zaten olabilir. E-postayı yukarıdaki aramayla o kişiye ilişkilendirin ya da kişiyi yine de oluşturun.",
+    no_counterpart: "Bu e-postada kişi oluşturulacak başka bir adres yok.",
     other: "Bir sorun oluştu. Lütfen yeniden deneyin.",
   },
   message: {
@@ -224,8 +240,13 @@ export const crmEmail: Messages["crmEmail"] = {
     title: "Bu kurulumun yapılandırması",
     ready: "Hazır: posta kutuları bağlanabilir.",
     notReady: "Henüz hazır değil: modül açık, ancak sağlayıcılarla bağlantı yapılandırılmadı.",
-    godMode:
-      "Modülü sistem sahibi Sistem Yönetimi'nden açar veya kapatır. Sağlayıcılara nasıl bağlanılacağını ise platform yöneticisi kurulumun ortam ayarlarında (.env) belirler; bu ekrandan değiştirilmez.",
+    ownerManages:
+      "Platformun OAuth uygulamalarını Sistem Yönetimi → E-posta Entegrasyonları'ndan yönetirsiniz (orada ya da kurulumun ortam ayarlarında tanımlı). Personel bunların hiçbirini görmez.",
+    openSettings: "E-posta entegrasyonlarını aç",
+    staffNotReady: "Posta kutusu bağlama henüz kullanılamıyor.",
+    staffNotReadyText:
+      "Yöneticinizin Gmail veya Microsoft 365 bağlantısını kurması gerekiyor. Sizin herhangi bir Google veya Microsoft geliştirici bilgisine ihtiyacınız yok.",
+    restrictedStaff: "Bu kurulumda e-posta yalnız onaylı test adreslerine gönderilebilir.",
     problems: "Sorunlar",
     problem: {
       invalid: "{variable} geçersiz bir değer içeriyor.",
@@ -253,13 +274,14 @@ export const crmEmail: Messages["crmEmail"] = {
     sent: "Gönderilenler",
     review: "İlişkilendirme bekleyenler",
     outbox: "Gönderim durumu",
-    inboxText: "Posta kutularınıza gelen ve CRM'i ilgilendiren e-postalar (diğerleri saklanmaz).",
+    inboxText:
+      "Bağlı posta kutularınıza gelen e-postalar. Bir kişi veya firmayla eşleşenler otomatik ilişkilendirilir; diğerleri “İlişkilendirilmemiş” olarak işaretlenir ve siz ilişkilendirene kadar yalnız siz görürsünüz.",
     sentText:
       "Posta kutularınızdan gönderilen e-postalar: CRM'den gönderilenler veya senkronizasyonun bulduğu.",
     empty: "Burada henüz e-posta yok",
     emptyText: "E-postalar posta kutularınızın bir sonraki senkronizasyonundan sonra görünür.",
     linked: "İlişkilendirildi",
-    notLinked: "İlişkilendirilmedi",
+    notLinked: "İlişkilendirilmemiş",
     suggestions: {
       one: "{count} öneri",
       other: "{count} öneri",
@@ -301,6 +323,8 @@ export const crmEmail: Messages["crmEmail"] = {
       "Başka yerden gönderdiğiniz bir e-postayı hiçbir şey göndermeden not etmek için profildeki “Geçmiş aktivite kaydet” → “E-posta” işlemini kullanın.",
     invalidAddress: "Adresleri kontrol edin: {value}",
     required: "Bir alıcı ve mesaj girin.",
+    includeQuote: "Orijinal mesajı alıntıla",
+    quotePreview: "Alıntılanan orijinal mesaj",
     sent: "Gönderildi. E-posta CRM geçmişinde.",
     failed: "Gönderilemedi.",
     existing: "Bu e-posta zaten gönderilmek üzere iletildi; güncel durumu gösteriliyor.",
@@ -352,5 +376,17 @@ export const crmEmail: Messages["crmEmail"] = {
     token_unreadable: "Kayıtlı onay okunamadı. Posta kutusunu yeniden bağlayın.",
     not_configured: "Sağlayıcı bu kurulumda yapılandırılmadı.",
     bad_response: "Sağlayıcı beklenmeyen bir yanıt verdi; e-posta gönderilmedi.",
+  },
+  newPerson: {
+    title: "Bu e-postadan yeni kişi",
+    address: "{address} adresiyle",
+    open: "Kişi oluştur",
+    firstName: "Ad",
+    lastName: "Soyad",
+    submit: "Oluştur ve ilişkilendir",
+    createAnyway: "Yine de oluştur",
+    created: "Kişi oluşturuldu ve e-postayla ilişkilendirildi.",
+    failed: "Kişi oluşturulamadı.",
+    nameRequired: "Bir ad veya soyad girin.",
   },
 };

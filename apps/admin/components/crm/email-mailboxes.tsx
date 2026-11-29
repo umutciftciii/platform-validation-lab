@@ -6,6 +6,10 @@
  * approves it again for sending — the same consent flow, the mailbox and its e-mails stay;
  * the provider comes back to /crm/email/callback. Providers without an OAuth application in this
  * deployment show "Not configured" and cannot be chosen.
+ *
+ * EMAIL-SETUP E1: "My accounts" — a button per provider ("Connect with Gmail", "Connect with
+ * Microsoft 365"), the connected accounts, "Authorise again" on each of one's own (also when it
+ * works) and "Disconnect". Staff never see the platform's OAuth set-up here.
  */
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
@@ -48,8 +52,18 @@ const KNOWN_CODES = [
  * the read permission (the provider refused reading) or the consent itself (withdrawn, expired,
  * unreadable); a working mailbox approved for reading only is approved again for sending.
  */
-export function reapproveLabel(m: Pick<CrmMailbox, "status" | "lastErrorCode">, t: Translate) {
-  if (m.status !== "REAUTH_REQUIRED") return t("crmEmail.mailboxes.reapprove");
+export function reapproveLabel(
+  m: Pick<CrmMailbox, "status" | "lastErrorCode"> & { sendScope?: boolean },
+  t: Translate,
+) {
+  // EMAIL-SETUP E1: a disconnected mailbox is connected again; a working one with sending can
+  // always be authorised again (e.g. after changing its Google or Microsoft account settings).
+  if (m.status === "DISCONNECTED") return t("crmEmail.mailboxes.reconnect");
+  if (m.status !== "REAUTH_REQUIRED") {
+    return m.sendScope === true
+      ? t("crmEmail.mailboxes.reauthorize")
+      : t("crmEmail.mailboxes.reapprove");
+  }
   return m.lastErrorCode === "permission_denied"
     ? t("crmEmail.mailboxes.reapproveRead")
     : t("crmEmail.mailboxes.reapproveConsent");
@@ -61,25 +75,27 @@ export function errorCodeText(code: string, t: Translate): string {
     : t("crmEmail.errorCodes.other", { code });
 }
 
+/**
+ * EMAIL-SETUP E1: "Connect with Gmail" / "Connect with Microsoft 365" — one button per provider
+ * (the site first when the caller connects on several). A provider the platform has not set up is
+ * shown with a plain reason; staff are never asked for an OAuth client or console detail.
+ */
 export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewResponse }) {
   const t = useT();
   const id = useId();
   const sites = overview.sites.filter((s) => s.canConnect);
-  const providers = overview.providers;
-  const firstReady = providers.find((p) => p.configured)?.provider ?? null;
   const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
-  const [provider, setProvider] = useState<CrmMailboxProvider | null>(firstReady);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<CrmMailboxProvider | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(e: FormEvent) {
+  async function connect(e: FormEvent, provider: CrmMailboxProvider) {
     e.preventDefault();
-    if (!siteId || !provider) return;
-    setBusy(true);
+    if (!siteId) return;
+    setBusy(provider);
     setError(null);
     const res = await startConnect(siteId, provider);
     if (!res.ok) {
-      setBusy(false);
+      setBusy(null);
       setError(res.message || t("crmEmail.connect.failed"));
       return;
     }
@@ -91,63 +107,7 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
     return <p className="text-sm text-ink-3">{t("crmEmail.connect.noSites")}</p>;
   }
   return (
-    <form onSubmit={submit} className="space-y-4" noValidate>
-      <fieldset>
-        <legend className="mb-2 text-sm font-medium text-ink">
-          {t("crmEmail.connect.provider")}
-        </legend>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {providers.map((p) => {
-            const selected = provider === p.provider;
-            return (
-              <label
-                key={p.provider}
-                className={cx(
-                  "flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors",
-                  !p.configured && "cursor-not-allowed opacity-70",
-                  selected ? "border-petrol bg-petrol-soft/60" : "border-line-strong bg-surface",
-                )}
-              >
-                <input
-                  type="radio"
-                  name={`${id}-provider`}
-                  value={p.provider}
-                  checked={selected}
-                  disabled={!p.configured || busy}
-                  onChange={() => setProvider(p.provider)}
-                  className="mt-1 accent-[var(--color-petrol)]"
-                />
-                <span className="min-w-0">
-                  <span className="block text-sm font-medium text-ink">
-                    {t(`crmEmail.providers.${p.provider}`)}
-                  </span>
-                  <span className="mt-1 block">
-                    {p.configured ? (
-                      <StatusPill key="ready" tone="success">
-                        {t("crmEmail.providers.configured")}
-                      </StatusPill>
-                    ) : (
-                      <StatusPill key="missing" tone="neutral">
-                        {t("crmEmail.providers.notConfigured")}
-                      </StatusPill>
-                    )}
-                  </span>
-                  {!p.configured ? (
-                    <span key="why" className="mt-1.5 block text-xs text-ink-3">
-                      {t("crmEmail.providers.notConfiguredText")}
-                    </span>
-                  ) : null}
-                  {p.missing.length ? (
-                    <code key="vars" className="mt-1 block break-all text-xs text-ink-2">
-                      {t("crmEmail.setup.missingVars", { variables: p.missing.join(", ") })}
-                    </code>
-                  ) : null}
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
+    <div className="space-y-4">
       {sites.length > 1 ? (
         <Field key="site" label={t("crmEmail.connect.site")} htmlFor={`${id}-site`}>
           <select
@@ -155,7 +115,7 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
             value={siteId}
             onChange={(e) => setSiteId(e.target.value)}
             className={FIELD}
-            disabled={busy}
+            disabled={busy !== null}
           >
             {sites.map((s) => (
               <option key={s.id} value={s.id}>
@@ -165,21 +125,54 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
           </select>
         </Field>
       ) : null}
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {overview.providers.map((p) => (
+          <li
+            key={p.provider}
+            className={cx(
+              "flex flex-col gap-3 rounded-xl border p-4",
+              p.configured ? "border-line-strong bg-surface" : "border-line bg-surface-2/60",
+            )}
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-ink">
+                {t(`crmEmail.providers.${p.provider}`)}
+              </p>
+              {!p.configured ? (
+                <p key="why" className="mt-1 text-xs text-ink-3">
+                  {t(`crmEmail.providers.reason.${p.reason ?? "not_configured"}`)}
+                </p>
+              ) : null}
+              {p.missing.length ? (
+                <code key="vars" className="mt-1 block break-all text-xs text-ink-2">
+                  {t("crmEmail.setup.missingVars", { variables: p.missing.join(", ") })}
+                </code>
+              ) : null}
+            </div>
+            <form onSubmit={(e) => void connect(e, p.provider)} className="mt-auto">
+              <button
+                type="submit"
+                disabled={!p.configured || busy !== null || !siteId}
+                className={cx(buttonStyles.primary, "w-full justify-center sm:w-auto")}
+              >
+                {busy === p.provider ? <Spinner size={14} /> : null}
+                <span>
+                  {busy === p.provider
+                    ? t("crmEmail.connect.busy")
+                    : t(`crmEmail.connect.with.${p.provider}`)}
+                </span>
+              </button>
+            </form>
+          </li>
+        ))}
+      </ul>
       <p className="text-xs text-ink-3">{t("crmEmail.connect.hint")}</p>
       {error ? (
         <FormMessage key="error" kind="error">
           <span>{error}</span>
         </FormMessage>
       ) : null}
-      <button
-        type="submit"
-        disabled={busy || !provider || !siteId}
-        className={buttonStyles.primary}
-      >
-        {busy ? <Spinner size={14} /> : null}
-        <span>{busy ? t("crmEmail.connect.busy") : t("crmEmail.connect.submit")}</span>
-      </button>
-    </form>
+    </div>
   );
 }
 
@@ -330,9 +323,7 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                 {t("crmEmail.mailboxes.retryNote")}
               </p>
             ) : null}
-            {m.mine &&
-            m.status !== "DISCONNECTED" &&
-            (!m.sendScope || m.status === "REAUTH_REQUIRED") ? (
+            {m.mine ? (
               <div key="reapprove" className="mt-3 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
@@ -343,7 +334,7 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                   {approving === m.id ? <Spinner size={14} /> : null}
                   <span>{reapproveLabel(m, t)}</span>
                 </button>
-                {!m.sendScope && m.status !== "REAUTH_REQUIRED" ? (
+                {!m.sendScope && m.status !== "REAUTH_REQUIRED" && m.status !== "DISCONNECTED" ? (
                   <span key="why" className="text-xs text-ink-3">
                     {t("crmEmail.mailboxes.reapproveHint")}
                   </span>

@@ -30,6 +30,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  EMAIL_INTEGRATION_MANAGE,
+  CrmEmailPersonCreateInputSchema,
+  type CrmEmailPersonCreatedResponse,
   CRM_EMAIL_FOLDER_PAGE_SIZE,
   CRM_EMAIL_REVIEW_PAGE_SIZE,
   CRM_EMAIL_SNIPPET_MAX,
@@ -61,6 +64,7 @@ import type { RequestContext } from "../../iam/http/request-context.js";
 import type { SiteScopedClient } from "../../iam/site-scope.js";
 import { StaffAccessService, type StaffAccess } from "../../iam/staff/access.js";
 import { CRM_MANAGE, CRM_READ } from "../crm-companies.service.js";
+import { CrmManualService } from "../crm-manual.service.js";
 import { CrmPeopleService, PERSON_SELECT, type PersonRow } from "../crm-people.service.js";
 import {
   oauthVerifierAad,
@@ -77,6 +81,7 @@ import {
 } from "./email-sql.js";
 import { openTokens, sealTokens } from "./tokens.js";
 import { neutralizeHtml, snippet } from "./html.js";
+import { EmailProviderClients } from "./provider-settings.js";
 import { EMAIL_CONFIG, MAIL_ADAPTERS, type MailAdapters } from "./providers/registry.js";
 import { MailProviderError } from "./providers/types.js";
 
@@ -209,6 +214,8 @@ export class CrmEmailService {
     @Inject(CrmPeopleService) private readonly people: CrmPeopleService,
     @Inject(EMAIL_CONFIG) private readonly config: EmailConfig,
     @Inject(MAIL_ADAPTERS) private readonly adapters: MailAdapters,
+    @Inject(EmailProviderClients) private readonly clients: EmailProviderClients,
+    @Inject(CrmManualService) private readonly manual: CrmManualService,
   ) {}
 
   // --- helpers ---------------------------------------------------------------------------------
@@ -391,6 +398,10 @@ export class CrmEmailService {
   async overview(ctx: RequestContext): Promise<CrmEmailOverviewResponse> {
     const access = await this.access.begin(ctx);
     await this.anyAccess(access);
+    await this.clients.ready();
+    // EMAIL-SETUP E1: the platform's OAuth set-up (variable names, redirect URI) is the system
+    // owner's; everyone else is told only whether a provider can be chosen, in plain words.
+    const setupDetails = access.heldAnywhere().has(EMAIL_INTEGRATION_MANAGE);
     const connect = new Set(access.sitesWith(MAILBOX_CONNECT));
     const manage = new Set(access.sitesWith(MAILBOX_MANAGE));
     const mailboxes = await this.mailboxes(access, {});
@@ -438,11 +449,21 @@ export class CrmEmailService {
         setupProblems: this.config.problems.length,
       },
     });
-    const providers = CRM_MAILBOX_PROVIDERS.map((provider) => ({
-      provider,
-      configured: providerConfigured(this.config, provider),
-      missing: providerMissing(this.config, provider),
-    }));
+    const providers = CRM_MAILBOX_PROVIDERS.map((provider) => {
+      const configured = providerConfigured(this.config, provider);
+      return {
+        provider,
+        configured,
+        missing: setupDetails ? providerMissing(this.config, provider) : [],
+        reason: configured
+          ? null
+          : this.config.transport === "off"
+            ? ("off" as const)
+            : this.config.problems.length || this.clients.state(provider).problems.length
+              ? ("setup_problem" as const)
+              : ("not_configured" as const),
+      };
+    });
     return {
       transport: this.config.transport,
       providers,
@@ -462,9 +483,10 @@ export class CrmEmailService {
           this.config.transport !== "off" &&
           this.config.problems.length === 0 &&
           providers.some((p) => p.configured),
-        problems: this.config.problems.map((p) => ({ ...p })),
-        redirectUri: this.config.redirectUri,
+        problems: setupDetails ? this.config.problems.map((p) => ({ ...p })) : [],
+        redirectUri: setupDetails ? this.config.redirectUri : null,
         sendRestricted: this.config.sendAllowlist !== null,
+        canManageSetup: setupDetails,
       },
       failedSends,
     };
@@ -476,6 +498,7 @@ export class CrmEmailService {
     const access = await this.access.begin(ctx);
     const input = parseBody(CrmEmailConnectInputSchema, body);
     const siteId = input.siteId.toLowerCase();
+    await this.clients.ready();
     await access.require(
       MAILBOX_CONNECT,
       { scope: "site", siteId },
@@ -525,6 +548,7 @@ export class CrmEmailService {
     const access = await this.access.begin(ctx);
     await this.anyAccess(access);
     const input = parseBody(CrmEmailCallbackInputSchema, body);
+    await this.clients.ready();
     // The state is used up first, whatever happens next (a code is never tried twice).
     const taken = await access.staffData((tx) => sqlOauthTake(tx, sha256(input.state)));
     if (!taken) {
@@ -624,6 +648,7 @@ export class CrmEmailService {
       );
     }
     if (current.status === "DISCONNECTED") throw conflict("already_disconnected", "mailbox");
+    await this.clients.ready();
     const gone = await access.staffData((tx) => sqlMailboxDisconnect(tx, id));
     if (!gone) throw conflict("already_disconnected", "mailbox");
     // Best effort: revoke the grant at the provider (Gmail); the tokens are gone either way.
@@ -786,8 +811,10 @@ export class CrmEmailService {
 
   /**
    * The caller's received (`inbox`) or sent (`sent`) e-mails across their own mailboxes (one
-   * mailbox with `mailboxId`), linked or not, newest first. Only e-mails the sync kept (those
-   * that concern the CRM) or that were sent from the CRM are here: this is not a full mail client.
+   * mailbox with `mailboxId`), linked or not, newest first. EMAIL-SETUP E1: the sync keeps every
+   * received e-mail (except provider-classified bulk mail), linked when it matches a record and
+   * "not linked" otherwise; sent e-mails when they concern a record or were sent from the CRM.
+   * One row per e-mail: a copy found in two of the caller's mailboxes is listed once.
    */
   async folder(
     ctx: RequestContext,
@@ -1022,6 +1049,65 @@ export class CrmEmailService {
       return this.currentLinks(tx, access, message);
     });
     return { links };
+  }
+
+  /**
+   * EMAIL-SETUP E1: a new person from an e-mail — created on the e-mail's site with the
+   * counterpart's address (CRM-5 rules: crm:manage there, 409 `possible_duplicate` until
+   * confirmed) and the e-mail linked to them (STAFF; the person's company with them). Two steps
+   * with their own audit events; a refused link leaves the person (shown as such).
+   */
+  async createPerson(
+    ctx: RequestContext,
+    rawId: string,
+    body: unknown,
+  ): Promise<CrmEmailPersonCreatedResponse> {
+    const access = await this.access.begin(ctx);
+    await this.anyAccess(access);
+    const input = parseBody(CrmEmailPersonCreateInputSchema, body);
+    const message = await this.linkTarget(access, rawId);
+    const row = await access.crmData({ siteIds: [message.siteId], includePlatform: false }, (tx) =>
+      tx.crmEmailMessage.findFirst({
+        where: { id: message.id, siteId: message.siteId },
+        select: {
+          fromAddress: true,
+          toAddresses: true,
+          ccAddresses: true,
+          mailboxes: { select: { mailboxId: true, direction: true } },
+        },
+      }),
+    );
+    if (!row) throw new ApiError("NOT_FOUND");
+    const mine = await this.myMailboxIds(access, [message.siteId]);
+    const own = row.mailboxes.find((m) => mine.has(m.mailboxId)) ?? row.mailboxes[0];
+    const ownAddresses = new Set(
+      (
+        await access.crmData({ siteIds: [message.siteId], includePlatform: false }, (tx) =>
+          tx.crmMailbox.findMany({
+            where: { siteId: message.siteId, id: { in: [...mine] } },
+            select: { address: true },
+          }),
+        )
+      ).map((b) => b.address),
+    );
+    const counterpart =
+      own?.direction === "OUTBOUND"
+        ? [...row.toAddresses, ...row.ccAddresses].find((a) => !ownAddresses.has(a))
+        : row.fromAddress;
+    if (!counterpart) throw conflict("no_counterpart", "email");
+    const created = await this.manual.create(ctx, {
+      siteId: message.siteId,
+      firstName: input.firstName ?? null,
+      lastName: input.lastName ?? null,
+      email: counterpart,
+      ...(input.companyId ? { companyId: input.companyId } : {}),
+      ...(input.confirmDistinct ? { confirmDistinct: true } : {}),
+    });
+    const { links } = await this.addLink(ctx, message.id, { personId: created.person.id });
+    return {
+      person: { id: created.person.id, displayName: created.person.displayName ?? null },
+      links,
+    };
   }
 
   // --- conversations of a company or person ----------------------------------------------------

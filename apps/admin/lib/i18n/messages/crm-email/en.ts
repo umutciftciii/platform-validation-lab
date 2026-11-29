@@ -20,31 +20,45 @@ export const crmEmail = {
     misconfigured: "The connection to the providers is configured wrongly; see the set-up below.",
     interval: "Mailboxes are checked about every {minutes} minutes.",
     noWorker: "The synchronisation worker does not run in this deployment.",
+    /** EMAIL-SETUP E1: for staff (no variable names). */
+    offStaff:
+      "E-mail synchronisation is not set up on this platform yet. Your administrator sets it up; then you can connect your mailbox here.",
   },
   providers: {
     GMAIL: "Gmail / Google Workspace",
     MICROSOFT: "Microsoft 365 / Outlook",
-    configured: "Ready",
-    notConfigured: "Not configured",
-    notConfiguredText:
-      "The OAuth application of this provider is not set up for this deployment. A platform administrator needs to register it first.",
+    /** EMAIL-SETUP E1: why a provider cannot be chosen, in plain words. */
+    reason: {
+      not_configured: "Not available yet: your administrator has not set up this provider.",
+      setup_problem:
+        "Temporarily unavailable: the platform's e-mail set-up needs attention by your administrator.",
+      off: "Not available: e-mail synchronisation is not set up on this platform.",
+    },
   },
   connect: {
-    title: "Connect a mailbox",
+    title: "Connect an account",
     site: "Site",
-    provider: "Provider",
-    submit: "Connect mailbox",
     busy: "Opening the provider…",
     hint: "You will be taken to the provider to approve reading your own mailbox and sending from it. Dream Petroleum never asks for your mailbox password.",
     noSites: "You cannot connect a mailbox on any site.",
     failed: "The connection could not be started.",
+    /** EMAIL-SETUP E1: one button per provider. */
+    with: {
+      GMAIL: "Connect with Gmail",
+      MICROSOFT: "Connect with Microsoft 365",
+    },
+  },
+  /** EMAIL-SETUP E1: "My accounts". */
+  accounts: {
+    title: "My accounts",
   },
   mailboxes: {
-    title: "Mailboxes",
+    title: "Connected accounts",
+    titleMine: "My connected accounts",
     mine: "My mailbox",
     empty: "No mailbox connected yet",
     emptyText:
-      "Connect your mailbox above. Only e-mails that concern the site's CRM records are kept.",
+      "Connect your mailbox with one of the buttons. Received e-mails appear in your Inbox; e-mails that match a person or company are linked to them automatically.",
     owner: "Owner",
     site: "Site",
     status: "Status",
@@ -60,7 +74,10 @@ export const crmEmail = {
     disconnecting: "Disconnecting…",
     disconnected: "Mailbox disconnected.",
     disconnectFailed: "The mailbox could not be disconnected.",
-    reconnectHint: "Connect the same mailbox again to resume.",
+    reconnectHint: "Connect the same mailbox again to continue.",
+    /** EMAIL-SETUP E1. */
+    reconnect: "Connect again",
+    reauthorize: "Authorise again",
     canSend: "Sends",
     readOnly: "Reads only",
     reapprove: "Approve again for sending",
@@ -84,7 +101,8 @@ export const crmEmail = {
     permission_denied:
       "The provider says the approval does not allow reading the mailbox. Approve it again with reading.",
     provider_refused: "The provider refused the request; it will be tried again later.",
-    rate_limited: "The provider asked to slow down; retrying later.",
+    rate_limited:
+      "Google or Microsoft is limiting how fast the mailbox may be read (rate limit). Synchronisation continues automatically in a few minutes; nothing needs to be done.",
     provider_unavailable: "The provider did not answer; retrying later.",
     network_error: "The provider could not be reached; retrying later.",
     timeout: "The provider took too long; retrying later.",
@@ -144,6 +162,9 @@ export const crmEmail = {
     recipient_not_allowed: "This deployment does not send to that address.",
     not_retryable: "This e-mail cannot be sent again.",
     send_refused: "Sending is not possible (access or module changed).",
+    possible_duplicate:
+      "A person with this address or name may already exist. Link the e-mail to them with the search above, or create the person anyway.",
+    no_counterpart: "This e-mail has no other address to create a person from.",
     other: "Something went wrong. Please try again.",
   },
   message: {
@@ -221,8 +242,14 @@ export const crmEmail = {
     ready: "Ready: mailboxes can be connected.",
     notReady:
       "Not ready yet: the module is switched on, but the connection to the providers is not set up.",
-    godMode:
-      "The system owner switches the module on or off (System Administration). How the providers are reached is set by the platform administrator in the deployment's environment (.env), never in this screen.",
+    ownerManages:
+      "You manage the platform's OAuth applications under System administration → E-mail integrations (stored there, or in the deployment's environment). Staff see none of this.",
+    openSettings: "Open e-mail integrations",
+    /** EMAIL-SETUP E1: for staff (no technical detail). */
+    staffNotReady: "Connecting mailboxes is not available yet.",
+    staffNotReadyText:
+      "Your administrator still needs to set up the connection to Gmail or Microsoft 365. You do not need any Google or Microsoft developer details yourself.",
+    restrictedStaff: "In this installation e-mail can be sent only to approved test addresses.",
     problems: "Problems",
     problem: {
       invalid: "{variable} has an invalid value.",
@@ -250,7 +277,8 @@ export const crmEmail = {
     sent: "Sent",
     review: "Waiting for a link",
     outbox: "Sending",
-    inboxText: "Received e-mails of your mailboxes that concern the CRM (others are not kept).",
+    inboxText:
+      "E-mails received in your connected mailboxes. Those that match a person or company are linked automatically; the others are marked “Not linked” and only you see them until you link them.",
     sentText: "E-mails sent from your mailboxes: from the CRM or found by the synchronisation.",
     empty: "No e-mails here yet",
     emptyText: "E-mails appear after the next synchronisation of your mailboxes.",
@@ -296,6 +324,9 @@ export const crmEmail = {
       "To note an e-mail you sent elsewhere without sending anything, use “Log past activity” → “E-mail” on the profile instead.",
     invalidAddress: "Check the addresses: {value}",
     required: "Fill in a recipient and a message.",
+    /** EMAIL-SETUP E1: quoting the answered e-mail is optional. */
+    includeQuote: "Quote the original message",
+    quotePreview: "Quoted original message",
     sent: "Sent. The e-mail is in the CRM history.",
     failed: "Not sent.",
     existing: "This e-mail was already submitted; its current state is shown.",
@@ -345,5 +376,18 @@ export const crmEmail = {
     token_unreadable: "The stored approval could not be read. Connect the mailbox again.",
     not_configured: "The provider is not configured in this deployment.",
     bad_response: "The provider sent an unexpected answer; the e-mail was not sent.",
+  },
+  /** EMAIL-SETUP E1 (ADR-032 D20): a new person from an e-mail that matches nobody. */
+  newPerson: {
+    title: "New person from this e-mail",
+    address: "With the address {address}",
+    open: "Create person",
+    firstName: "First name",
+    lastName: "Last name",
+    submit: "Create and link",
+    createAnyway: "Create anyway",
+    created: "Person created and linked to the e-mail.",
+    failed: "The person could not be created.",
+    nameRequired: "Enter a first or last name.",
   },
 } as const;

@@ -32,6 +32,8 @@ export interface StoreMessage {
   cc: string[];
   sentAt: string;
   direction: "INBOUND" | "OUTBOUND";
+  /** EMAIL-SETUP E1: provider-classified bulk mail (kept only when it concerns a record). */
+  bulk: boolean;
   bodyText: string;
   bodyHtml: string | null;
   attachments: { name: string; contentType: string; size: number }[];
@@ -92,6 +94,7 @@ export function toStoreMessage(m: ProviderMessage, mailboxAddress: string): Stor
     cc: addresses(m.cc),
     sentAt: sent.toISOString(),
     direction: outbound ? "OUTBOUND" : "INBOUND",
+    bulk: m.bulk === true,
     bodyText: text,
     bodyHtml: html && html.trim() ? html : null,
     attachments: m.attachments.slice(0, LIMITS.attachments).map((a) => ({
