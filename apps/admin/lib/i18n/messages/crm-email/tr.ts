@@ -114,6 +114,9 @@ export const crmEmail: Messages["crmEmail"] = {
     missing:
       "Bu sayfayı erişimi onayladıktan sonra sağlayıcı açar. E-posta entegrasyonu sayfasından başlayın.",
     back: "E-posta entegrasyonuna dön",
+    signedOut:
+      "Konsolda oturumunuz açık değil (veya oturumunuz sona erdi); posta kutusu bağlanmadı. Oturum açın, sonra bağlantıyı e-posta entegrasyonu sayfasından yeniden başlatın.",
+    signIn: "Oturum aç",
   },
   rules: {
     consent_denied: "Sağlayıcıda erişim onaylanmadı.",

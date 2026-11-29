@@ -137,6 +137,9 @@ export const crmCalendarSync = {
     missing:
       "This page is opened by the provider after you approve access. Start from the CRM calendar.",
     back: "Back to the calendar",
+    signedOut:
+      "You are not signed in to the console (or your session has ended), so the calendar was not connected. Sign in, then start the connection again from the CRM calendar.",
+    signIn: "Sign in",
   },
   errorCodes: {
     token_revoked: "The provider no longer accepts the connection.",

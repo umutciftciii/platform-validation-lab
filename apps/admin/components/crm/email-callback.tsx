@@ -3,10 +3,13 @@
  * CRM-6 (ADR-032 D15): finishes a mailbox connection on the provider's redirect. Reads `state` and
  * `code` (or `error`) from the address once, replaces the address so the code never stays in the
  * history or a Referer, and posts them to the API. Shows the outcome; never retries a code.
+ * DP-365: the page loads without a session (cross-site return, SameSite=Strict cookie); the post
+ * is same-origin and carries it. Signed out: says so, connects nothing (lib/oauth-return.ts).
  */
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { finishConnect } from "../../lib/crm-email-client";
+import { finishOAuthReturn, takeOAuthParams } from "../../lib/oauth-return";
 import { FormMessage } from "../catalog/parts";
 import { useT } from "../i18n/locale-provider";
 import { buttonStyles, Spinner } from "../ui";
@@ -14,6 +17,7 @@ import { buttonStyles, Spinner } from "../ui";
 type State =
   | { kind: "working" }
   | { kind: "missing" }
+  | { kind: "signed_out" }
   | { kind: "done"; outcome: "connected" | "reconnected"; address: string }
   | { kind: "failed"; message: string };
 
@@ -25,22 +29,12 @@ export function EmailCallback() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const params = new URLSearchParams(window.location.search);
-    const s = params.get("state");
-    const code = params.get("code");
-    const error = params.get("error");
-    // The code is single-use and secret: off the address bar before anything else.
-    window.history.replaceState(null, "", window.location.pathname);
+    const body = takeOAuthParams(window.location, window.history);
     async function finish(): Promise<State> {
-      if (!s || (!code && !error)) return { kind: "missing" };
-      const res = await finishConnect({
-        state: s.slice(0, 200),
-        ...(code ? { code: code.slice(0, 4096) } : {}),
-        ...(error ? { error: error.slice(0, 200) } : {}),
-      });
-      return res.ok
+      const res = await finishOAuthReturn(body, finishConnect);
+      return res.kind === "done"
         ? { kind: "done", outcome: res.data.outcome, address: res.data.mailbox.address }
-        : { kind: "failed", message: res.message };
+        : res;
     }
     void finish().then(setState);
   }, []);
@@ -58,6 +52,11 @@ export function EmailCallback() {
           {t("crmEmail.callback.missing")}
         </p>
       ) : null}
+      {state.kind === "signed_out" ? (
+        <FormMessage key="signed_out" kind="error">
+          <span>{t("crmEmail.callback.signedOut")}</span>
+        </FormMessage>
+      ) : null}
       {state.kind === "done" ? (
         <FormMessage key="done" kind="success">
           <span>
@@ -74,6 +73,11 @@ export function EmailCallback() {
             {t("crmEmail.callback.failed")} {state.message}
           </span>
         </FormMessage>
+      ) : null}
+      {state.kind === "signed_out" ? (
+        <Link key="login" href="/login" className={buttonStyles.primary}>
+          {t("crmEmail.callback.signIn")}
+        </Link>
       ) : null}
       {state.kind !== "working" ? (
         <Link key="back" href="/crm/email" className={buttonStyles.secondary}>
