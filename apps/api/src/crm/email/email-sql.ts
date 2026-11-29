@@ -179,3 +179,181 @@ export async function sqlSyncStore(
       ${JSON.stringify(input.messages)}::jsonb, ${input.more}, ${input.nextSeconds}::int) AS "r"`;
   return rows[0]?.r ?? { outcome: "lease_lost" };
 }
+
+// --- CRM R3 (DP-353, ADR-032 D18): consent with sending, sends ----------------------------------
+
+export async function sqlMailboxGrant(
+  tx: Db,
+  input: { stateId: string; mailboxId: string; canSend: boolean },
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_mailbox_grant(${input.stateId}::uuid, ${input.mailboxId}::uuid,
+      ${input.canSend}) AS "ok"`;
+  return rows[0]?.ok === true;
+}
+
+export type OutboundStartOutcome =
+  | "started"
+  | "existing"
+  | "refused"
+  | "mailbox_unavailable"
+  | "send_scope_missing"
+  | "reply_not_in_mailbox"
+  | "record_not_here"
+  | "not_retryable";
+
+export interface OutboundStart {
+  outboundId: string | null;
+  outcome: OutboundStartOutcome;
+  status: string | null;
+  siteId: string | null;
+  /** Only when started: the mailbox and its encrypted tokens, the answered e-mail's ids. */
+  mailbox: {
+    provider: CrmMailboxProvider;
+    address: string;
+    ownerUserId: string;
+    ciphertext: string;
+  } | null;
+  reply: {
+    providerMessageId: string;
+    providerThreadId: string | null;
+    internetMessageId: string | null;
+  } | null;
+}
+
+interface OutboundStartRow {
+  outbound_id: string | null;
+  outcome: string;
+  status: string | null;
+  site_id: string | null;
+  provider: CrmMailboxProvider | null;
+  address: string | null;
+  owner_user_id: string | null;
+  token_ciphertext: string | null;
+  reply_provider_message_id: string | null;
+  reply_provider_thread_id: string | null;
+  reply_internet_message_id: string | null;
+}
+
+const OUTCOMES: readonly OutboundStartOutcome[] = [
+  "started",
+  "existing",
+  "refused",
+  "mailbox_unavailable",
+  "send_scope_missing",
+  "reply_not_in_mailbox",
+  "record_not_here",
+  "not_retryable",
+];
+
+function outboundStart(r: OutboundStartRow | undefined): OutboundStart {
+  const outcome = (OUTCOMES as readonly string[]).includes(r?.outcome ?? "")
+    ? (r?.outcome as OutboundStartOutcome)
+    : "refused";
+  const started =
+    outcome === "started" && r?.provider && r.address && r.owner_user_id && r.token_ciphertext;
+  return {
+    outboundId: r?.outbound_id ?? null,
+    outcome: outcome === "started" && !started ? "refused" : outcome,
+    status: r?.status ?? null,
+    siteId: r?.site_id ?? null,
+    mailbox: started
+      ? {
+          provider: r.provider as CrmMailboxProvider,
+          address: r.address as string,
+          ownerUserId: r.owner_user_id as string,
+          ciphertext: r.token_ciphertext as string,
+        }
+      : null,
+    reply:
+      started && r.reply_provider_message_id
+        ? {
+            providerMessageId: r.reply_provider_message_id,
+            providerThreadId: r.reply_provider_thread_id,
+            internetMessageId: r.reply_internet_message_id,
+          }
+        : null,
+  };
+}
+
+export async function sqlOutboundBegin(
+  tx: Db,
+  input: {
+    id: string;
+    clientKey: string;
+    mailboxId: string;
+    to: readonly string[];
+    cc: readonly string[];
+    subject: string;
+    bodyText: string;
+    replyToMessageId: string | null;
+    personId: string | null;
+    companyId: string | null;
+  },
+): Promise<OutboundStart> {
+  const rows = await tx.$queryRaw<OutboundStartRow[]>`
+    SELECT outbound_id, outcome, status, site_id, provider::text AS provider, address,
+           owner_user_id, token_ciphertext, reply_provider_message_id, reply_provider_thread_id,
+           reply_internet_message_id
+    FROM email_outbound_begin(${input.id}::uuid, ${input.clientKey}::uuid, ${input.mailboxId}::uuid,
+      ${[...input.to]}::text[], ${[...input.cc]}::text[], ${input.subject}, ${input.bodyText},
+      ${input.replyToMessageId}::uuid, ${input.personId}::uuid, ${input.companyId}::uuid)`;
+  return outboundStart(rows[0]);
+}
+
+export async function sqlOutboundRetry(tx: Db, id: string): Promise<OutboundStart> {
+  const rows = await tx.$queryRaw<OutboundStartRow[]>`
+    SELECT outbound_id, outcome, status, site_id, provider::text AS provider, address,
+           owner_user_id, token_ciphertext, reply_provider_message_id, reply_provider_thread_id,
+           reply_internet_message_id
+    FROM email_outbound_retry(${id}::uuid)`;
+  return outboundStart(rows[0]);
+}
+
+export async function sqlOutboundTokens(tx: Db, id: string, ciphertext: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_outbound_tokens(${id}::uuid, ${ciphertext}) AS "ok"`;
+  return rows[0]?.ok === true;
+}
+
+export async function sqlOutboundPrepared(
+  tx: Db,
+  id: string,
+  internetMessageId: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_outbound_prepared(${id}::uuid, ${internetMessageId}) AS "ok"`;
+  return rows[0]?.ok === true;
+}
+
+export async function sqlOutboundSent(
+  tx: Db,
+  input: {
+    id: string;
+    providerMessageId: string;
+    providerThreadId: string | null;
+    internetMessageId: string | null;
+    sentAt: Date;
+  },
+): Promise<string | null> {
+  const rows = await tx.$queryRaw<{ id: string | null }[]>`
+    SELECT email_outbound_sent(${input.id}::uuid, ${input.providerMessageId},
+      ${input.providerThreadId}, ${input.internetMessageId}, ${input.sentAt}::timestamptz) AS "id"`;
+  return rows[0]?.id ?? null;
+}
+
+export async function sqlOutboundFailed(
+  tx: Db,
+  input: { id: string; code: string; reauth: boolean; scopeMissing: boolean },
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_outbound_failed(${input.id}::uuid, ${input.code}, ${input.reauth},
+      ${input.scopeMissing}) AS "ok"`;
+  return rows[0]?.ok === true;
+}
+
+export async function sqlOutboundReconcile(tx: Db, mailboxId: string): Promise<number> {
+  const rows = await tx.$queryRaw<{ n: number | null }[]>`
+    SELECT email_outbound_reconcile(${mailboxId}::uuid) AS "n"`;
+  return Number(rows[0]?.n ?? 0);
+}

@@ -130,6 +130,22 @@ services:
       # DP-221 (ADR-026 D5): contact-form notification e-mails stay inside the API (capture);
       # a local stack can never send real e-mail (the API refuses smtp with DP_DEPLOY_ENV=local).
       DP_MAIL_TRANSPORT: capture
+      # CRM-6 / CRM R3 (DP-353, ADR-032 D15/D18): the e-mail integration's operator layer, passed
+      # through from .env (see .env.example). God Mode (the system owner's email_tracking switch)
+      # turns the module on or off; these only say how providers are reached. Unset: transport
+      # off, nothing connects; a wrong value never stops the API, the e-mail page names it.
+      DP_EMAIL_TRANSPORT: ${DP_EMAIL_TRANSPORT:-off}
+      DP_EMAIL_ENC_KEYS: ${DP_EMAIL_ENC_KEYS:-}
+      DP_EMAIL_GOOGLE_CLIENT_ID: ${DP_EMAIL_GOOGLE_CLIENT_ID:-}
+      DP_EMAIL_GOOGLE_CLIENT_SECRET: ${DP_EMAIL_GOOGLE_CLIENT_SECRET:-}
+      DP_EMAIL_MICROSOFT_CLIENT_ID: ${DP_EMAIL_MICROSOFT_CLIENT_ID:-}
+      DP_EMAIL_MICROSOFT_CLIENT_SECRET: ${DP_EMAIL_MICROSOFT_CLIENT_SECRET:-}
+      DP_EMAIL_MICROSOFT_TENANT: ${DP_EMAIL_MICROSOFT_TENANT:-}
+      DP_EMAIL_REDIRECT_BASE_URL: ${DP_EMAIL_REDIRECT_BASE_URL:-}
+      DP_EMAIL_SEND_ALLOWLIST: ${DP_EMAIL_SEND_ALLOWLIST:-}
+      DP_EMAIL_SYNC_INTERVAL_SECONDS: ${DP_EMAIL_SYNC_INTERVAL_SECONDS:-}
+      DP_EMAIL_INITIAL_DAYS: ${DP_EMAIL_INITIAL_DAYS:-}
+      DP_EMAIL_PAGE_SIZE: ${DP_EMAIL_PAGE_SIZE:-}
       # PM-2: product images on a persistent named volume (local stack). Hosted environments
       # use DP_MEDIA_STORAGE=s3 with DP_S3_* (the API refuses filesystem storage there).
       DP_MEDIA_STORAGE: filesystem

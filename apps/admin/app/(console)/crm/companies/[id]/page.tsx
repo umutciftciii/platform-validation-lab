@@ -19,7 +19,7 @@ import { CompanyForm } from "../../../../../components/crm/company-form";
 import { CompanyHistory } from "../../../../../components/crm/company-history";
 import { CompanyNoteForm } from "../../../../../components/crm/company-note-form";
 import { CompanyPeople } from "../../../../../components/crm/company-people";
-import { EmailThreads } from "../../../../../components/crm/email-parts";
+import { EmailThreads, SendEmailLink } from "../../../../../components/crm/email-parts";
 import { QuickActivity } from "../../../../../components/crm/quick-activity";
 import { PlanMeetingLink, ProfileMeetings } from "../../../../../components/crm/profile-meetings";
 import { Icon } from "../../../../../components/icons";
@@ -238,7 +238,20 @@ export default async function CompanyPage({
         }
         actions={
           canManage ? (
-            <PlanMeetingLink key="plan" href={`/crm/calendar/new?companyId=${company.id}`} t={t} />
+            <span key="actions" className="flex flex-wrap gap-2">
+              <PlanMeetingLink
+                key="plan"
+                href={`/crm/calendar/new?companyId=${company.id}`}
+                t={t}
+              />
+              {emailOn ? (
+                <SendEmailLink
+                  key="email"
+                  href={`/crm/email/compose?companyId=${company.id}`}
+                  t={t}
+                />
+              ) : null}
+            </span>
           ) : undefined
         }
       />

@@ -1,10 +1,17 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ADMIN_CRM_EMAIL_API, CrmEmailMessageResponseSchema } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../../../../components/catalog/parts";
 import { EmailLinks } from "../../../../../../components/crm/email-links";
 import { MessageBody, MessageRow } from "../../../../../../components/crm/email-parts";
-import { EmptyState, ErrorState, Panel, StatusPill } from "../../../../../../components/ui";
+import {
+  buttonStyles,
+  EmptyState,
+  ErrorState,
+  Panel,
+  StatusPill,
+} from "../../../../../../components/ui";
 import { ADMIN_TIME_ZONE } from "../../../../../../lib/i18n/config";
 import { dateTimeFormat, formatNumber } from "../../../../../../lib/i18n/format";
 import { getAdminLocale, getTranslator } from "../../../../../../lib/i18n/server";
@@ -22,6 +29,7 @@ const KB = 1024;
  * CRM-6 (ADR-032 D15): one synchronised e-mail — sender, recipients, date, direction, the body
  * (HTML only in a sandboxed frame), attachments' names, types and sizes (no content), the rest of
  * its conversation, and its links to people and companies (link, confirm, remove).
+ * CRM R3 (ADR-032 D18): Reply / Reply all from the owner's mailbox the e-mail is in.
  */
 export default async function EmailMessagePage({ params }: PageProps<"/crm/email/messages/[id]">) {
   const session = await requireStaffSession();
@@ -72,6 +80,27 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
         icon="mail"
         title={m.subject || t("crmEmail.message.noSubject")}
         back={back}
+        actions={
+          inMyMailboxes.length ? (
+            <span key="reply" className="flex flex-wrap gap-2">
+              <Link
+                href={`/crm/email/compose?replyTo=${encodeURIComponent(m.id)}`}
+                className={buttonStyles.primary}
+              >
+                {t("crmEmail.message.reply")}
+              </Link>
+              {m.to.length + m.cc.length > 1 ? (
+                <Link
+                  key="all"
+                  href={`/crm/email/compose?replyTo=${encodeURIComponent(m.id)}&all=1`}
+                  className={buttonStyles.secondary}
+                >
+                  {t("crmEmail.message.replyAll")}
+                </Link>
+              ) : null}
+            </span>
+          ) : undefined
+        }
         description={
           <span className="flex flex-wrap items-center gap-2">
             <StatusPill tone="neutral">{SITE_SHORT[m.siteKey]}</StatusPill>
