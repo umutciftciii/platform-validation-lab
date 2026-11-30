@@ -217,7 +217,8 @@ const inbox = async (
 
 const { default: MessagePage } = await import("../app/(console)/crm/email/messages/[id]/page");
 const ComposeModule = await import("../app/(console)/crm/email/compose/page");
-const { ReadState } = await import("../components/crm/email-client-actions");
+const { ReadState, openingMarksRead } = await import("../components/crm/email-client-actions");
+const { messageHref } = await import("../components/crm/email-parts");
 const { ComposeForm } = await import("../components/crm/email-compose");
 const { MailboxList, ConnectMailbox } = await import("../components/crm/email-mailboxes");
 
@@ -463,5 +464,60 @@ describe("DP-392 read sync in the e-mail settings", () => {
       { siteId: BV, provider: "GMAIL", historyDays: 7 },
       { siteId: BV, provider: "GMAIL", readSync: true },
     ]);
+  });
+});
+
+describe("DP-401 opening reads a copy once; marking it unread lasts", () => {
+  it("follows the regression flow: open, mark unread, refresh, switch and come back, mark read", () => {
+    const state = { key: null as string | null };
+    const A = `${MSG}:${BOX}`;
+    const B = `${MSG2}:${BOX}`;
+    // 1. Opening an unread copy reads it.
+    expect(openingMarksRead(A, true, state)).toBe(true);
+    // The refresh after reading shows it read: nothing to do.
+    expect(openingMarksRead(A, false, state)).toBe(false);
+    // 2. + 3. Marked unread: every later render and refresh of the same open copy keeps it unread.
+    for (let i = 0; i < 5; i++) expect(openingMarksRead(A, true, state)).toBe(false);
+    // 4. Another message, then back: coming back is opening it again — it is read again
+    //    (the defined behaviour; the same as opening it from the list).
+    expect(openingMarksRead(B, false, state)).toBe(false);
+    expect(openingMarksRead(A, true, state)).toBe(true);
+    // The other mailbox's copy of the same e-mail is its own opening.
+    expect(openingMarksRead(`${MSG}:${BOX2}`, true, state)).toBe(true);
+  });
+
+  it("renders the opening tracker for read copies too (so a re-render never counts as an opening)", async () => {
+    // The pane renders the (invisible) tracker for any received copy, read or not; the console
+    // marks the copy read only through it, once per opening.
+    reads.set(`${ADMIN_CRM_EMAIL_API}/messages/${MSG}?mailboxId=${BOX}`, {
+      ...OWN_TO_OWN,
+      copy: { ...RECEIVED, read: true },
+    });
+    const out = await inbox({ m: MSG, mb: BOX });
+    expect(out).toContain("Mark as unread");
+  });
+});
+
+describe("DP-402 the conversation as seen from the shown copy", () => {
+  it("keeps each conversation entry's copy in its link (pane and full page)", async () => {
+    reads.set(`${ADMIN_CRM_EMAIL_API}/messages/${MSG}?mailboxId=${BOX}`, {
+      ...OWN_TO_OWN,
+      thread: [
+        {
+          ...summary(),
+          id: MSG2,
+          subject: "Earlier",
+          direction: "INBOUND",
+          mailboxId: BOX,
+          from: { address: "lab@dream.test", name: null },
+        },
+      ],
+    });
+    const out = await inbox({ m: MSG, mb: BOX });
+    expect(out).toContain(`href="/crm/email/inbox?m=${MSG2}&amp;mb=${BOX}"`);
+    // Received in the shown mailbox: its sender, not "To: …".
+    expect(out).toMatch(/lab@dream\.test<\/span><time/);
+    expect(messageHref(MSG2, BOX)).toBe(`/crm/email/messages/${MSG2}?mailboxId=${BOX}`);
+    expect(messageHref(MSG2)).toBe(`/crm/email/messages/${MSG2}`);
   });
 });

@@ -456,7 +456,6 @@ function MessagePane({
   query,
   data,
   status,
-  unread,
   t,
   date,
   locale,
@@ -465,7 +464,6 @@ function MessagePane({
   query: MailQuery;
   data: CrmEmailMessageResponse | null;
   status: number;
-  unread: boolean;
   t: Translate;
   date: Intl.DateTimeFormat;
   locale: AdminLocale;
@@ -510,8 +508,8 @@ function MessagePane({
   return (
     <article aria-labelledby="mail-subject" className="space-y-4">
       {back}
-      {copy && copy.direction === "INBOUND" && (unread || copy.read === false) ? (
-        <MarkRead messageId={m.id} mailboxId={copy.mailboxId} />
+      {copy && copy.direction === "INBOUND" ? (
+        <MarkRead messageId={m.id} mailboxId={copy.mailboxId} unread={copy.read === false} />
       ) : null}
       <div className="space-y-4 rounded-2xl border border-line bg-surface p-4 shadow-panel sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -648,7 +646,12 @@ function MessagePane({
             {thread.map((x) => (
               <li key={x.id}>
                 <Link
-                  href={mailHref(folder, { account: query.account, rc: query.rc, m: x.id })}
+                  href={mailHref(folder, {
+                    account: query.account,
+                    rc: query.rc,
+                    m: x.id,
+                    mb: x.mailboxId,
+                  })}
                   className="block rounded-lg px-3 py-2 hover:bg-surface-2"
                 >
                   <span className="flex items-baseline justify-between gap-2 text-xs text-ink-3">
@@ -895,7 +898,6 @@ export async function MailScreen({
                   query={q}
                   data={detail?.ok ? detail.data : null}
                   status={detail && !detail.ok ? detail.status : 0}
-                  unread={rows.some((r) => r.message.id === q.m && r.unread)}
                   t={t}
                   date={DATE}
                   locale={locale}
