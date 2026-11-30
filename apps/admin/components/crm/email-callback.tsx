@@ -80,7 +80,7 @@ export function EmailCallback() {
         </Link>
       ) : null}
       {state.kind !== "working" ? (
-        <Link key="back" href="/crm/email" className={buttonStyles.secondary}>
+        <Link key="back" href="/crm/email/settings" className={buttonStyles.secondary}>
           {t("crmEmail.callback.back")}
         </Link>
       ) : null}

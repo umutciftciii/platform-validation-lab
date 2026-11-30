@@ -123,8 +123,11 @@ export default async function EmailIntegrationsPage() {
         ))}
       </div>
       <p className="text-xs text-ink-3">
-        <Link href="/crm/email" className={buttonStyles.ghost}>
+        <Link href="/crm/email/settings" className={buttonStyles.ghost}>
           {t("owner.emailIntegrations.toCrm")}
+        </Link>
+        <Link key="sending" href="/owner/email-sending" className={buttonStyles.ghost}>
+          {t("nav.items.emailSending.label")}
         </Link>
       </p>
     </div>

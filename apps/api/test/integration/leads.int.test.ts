@@ -60,6 +60,8 @@ import {
   EmailIntegrationChangeResponseSchema,
   EmailIntegrationDiagnosisSchema,
   EmailIntegrationsResponseSchema,
+  EmailSendPolicyResponseSchema,
+  CrmEmailReadResponseSchema,
   CrmMailboxResponseSchema,
   CrmCalendarCallbackResponseSchema,
   CrmCalendarConnectResponseSchema,
@@ -515,6 +517,11 @@ beforeAll(async () => {
       mfaEnrolledAt: now,
     },
   });
+  // DP-391: the platform's send mode is TEST until the system owner chooses LIVE. The e-mail
+  // blocks below send to many invented addresses of the fake provider, so the file starts in LIVE;
+  // the DP-391 block takes the row away (the default) and exercises TEST and LIVE itself.
+  await owner.$executeRaw`INSERT INTO "EmailSendPolicy" ("id", "mode", "version", "updatedById")
+    VALUES (1, 'LIVE', 1, ${rootUser.id}::uuid)`;
   const sites = await owner.site.findMany();
   BV = sites.find((s) => s.key === "BV")!.id;
   COM = sites.find((s) => s.key === "CORPORATE")!.id;
@@ -13539,5 +13546,386 @@ describe("EMAIL-SETUP E3 two streams: new mail first, the history scan behind it
       )[0]!.ids,
     ).toEqual([]);
     await crm(u, "POST", `/email/mailboxes/${box}/disconnect`);
+  });
+});
+
+describe("DP-391 the e-mail client: send policy TEST / LIVE for every provider, owner-only, read state (ADR-032 D24)", () => {
+  interface FakeServer {
+    nextAccount(provider: "GMAIL" | "MICROSOFT", address: string, grant?: { send?: boolean }): void;
+    deliver(address: string, message: Record<string, unknown>): string;
+    sent: { address: string; to: string[]; cc: string[]; subject: string }[];
+  }
+  interface SyncService {
+    runOnce(): Promise<{ pages: number; stored: number; failed: number; reauth: number }>;
+  }
+  let fake: FakeServer;
+  let sync: SyncService;
+  let god: Staff; // the designated system owner, fresh step-up
+  let staleGod: Staff; // the same owner, MFA verified two hours ago
+  let s: Staff; // sales_crm_user @ BV: a Gmail, a Microsoft and an IMAP mailbox
+  let other: Staff; // sales_crm_user @ BV: another seller
+  let siteAdmin: Staff; // site_admin @ BV
+  const boxes: Record<"GMAIL" | "MICROSOFT" | "IMAP", string> = {
+    GMAIL: "",
+    MICROSOFT: "",
+    IMAP: "",
+  };
+  const G = "p391.g@dream.test";
+  const M = "p391.m@dream.test";
+  const I = "satis@firma-391.example";
+  /** Not a credential: a placeholder made at run time (no literal for secret scanners). */
+  const PASS = ["p391", "app", "password", String(7)].join("-");
+  const REASON = "DP-391 integration test";
+  /** Audit rows carry bigint ids: serialised as text for the "no address" checks. */
+  const plain = (_k: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v);
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const policyApi = (who: Staff, method: "GET" | "POST", p = "", body?: unknown) =>
+    who.admin(method, `/owner/email-send-policy${p}`, body);
+  const rules = (body: unknown) =>
+    ErrorBodySchema.parse(body).error.details.map((d) =>
+      typeof d === "object" ? [d.path, d.rule] : [null, d],
+    );
+  const switchModule = async (enabled: boolean) => {
+    await owner.$executeRaw`UPDATE "PlatformModuleState"
+      SET "enabled" = ${enabled}, "version" = "version" + 1, "reason" = 'DP-391 integration test'
+      WHERE "moduleKey" = 'email_tracking'`;
+  };
+  const due = async () => {
+    await owner.crmMailbox.updateMany({
+      data: { nextSyncAt: new Date(Date.now() - 1000), historyNextAt: new Date(Date.now() - 1000) },
+    });
+  };
+  const connectOAuth = async (provider: "GMAIL" | "MICROSOFT", address: string) => {
+    fake.nextAccount(provider, address, { send: true });
+    const start = await crm(s, "POST", "/email/connect", { siteId: BV, provider });
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    const url = new URL(CrmEmailConnectResponseSchema.parse(start.body).authorizeUrl);
+    const back = await crm(s, "POST", "/email/callback", {
+      state: url.searchParams.get("state"),
+      code: url.searchParams.get("code"),
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    return CrmEmailCallbackResponseSchema.parse(back.body).mailbox.id;
+  };
+  const send = (mailboxId: string, to: string[], cc: string[] = [], clientKey = randomUUID()) =>
+    crm(s, "POST", "/email/send", {
+      clientKey,
+      mailboxId,
+      to,
+      cc,
+      subject: "DP-391",
+      bodyText: "Policy check",
+    });
+  const outbound = () => owner.crmEmailOutbound.count({ where: { ownerUserId: s.userId } });
+  const policy = async (who: Staff = god) => {
+    const r = await policyApi(who, "GET");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return EmailSendPolicyResponseSchema.parse(r.body);
+  };
+
+  beforeAll(async () => {
+    const adapters = app.get("DP_MAIL_ADAPTERS") as { fake: FakeServer | null };
+    fake = adapters.fake as FakeServer;
+    const mod = (await import(
+      pathToFileURL(path.join(API_DIR, "dist/crm/email/email-sync.service.js")).href
+    )) as { EmailSyncService: unknown };
+    sync = (app as unknown as { get(t: unknown): SyncService }).get(mod.EmailSyncService);
+    const designated = await owner.systemOwner.findFirstOrThrow({ select: { userId: true } });
+    god = await staff("p391-god", [], root.userId, designated.userId);
+    staleGod = await staff("p391-god-stale", [], root.userId, designated.userId, {
+      mfaVerifiedAt: new Date(Date.now() - 2 * 3_600_000),
+    });
+    s = await staff("p391-s", [], root.userId, undefined, { memberships: [BV] });
+    other = await staff("p391-other", [], root.userId, undefined, { memberships: [BV] });
+    siteAdmin = await staff("p391-siteadmin", [{ role: "site_admin", site: BV }], root.userId);
+    await assignRole(s, "sales_crm_user", BV);
+    await assignRole(other, "sales_crm_user", BV);
+    await switchModule(true);
+    boxes.GMAIL = await connectOAuth("GMAIL", G);
+    boxes.MICROSOFT = await connectOAuth("MICROSOFT", M);
+    const imap = await crm(s, "POST", "/email/imap/connect", {
+      siteId: BV,
+      address: I,
+      username: I,
+      password: PASS,
+      imap: { host: "mail.firma-e2.com", port: 993, security: "tls" },
+      smtp: { host: "mail.firma-e2.com", port: 465, security: "tls" },
+      senderName: "Satış",
+      sentCopy: "append",
+      source: "known",
+    });
+    expect(imap.status, JSON.stringify(imap.body)).toBe(200);
+    boxes.IMAP = CrmImapConnectResponseSchema.parse(imap.body).mailbox.id;
+    // The default: no stored policy (the file started in LIVE for the other blocks).
+    await owner.$executeRaw`DELETE FROM "EmailSendPolicy"`;
+  });
+
+  afterAll(async () => {
+    await owner.$executeRaw`DELETE FROM "EmailSendAllowEntry"`;
+    await owner.$executeRaw`DELETE FROM "EmailSendPolicy"`;
+    await owner.$executeRaw`INSERT INTO "EmailSendPolicy" ("id", "mode", "version", "updatedById")
+      VALUES (1, 'LIVE', 1, ${root.userId}::uuid)`;
+    await switchModule(false);
+  });
+
+  it("starts in TEST with nothing stored: every provider refuses every recipient, nothing recorded", async () => {
+    const view = CrmEmailOverviewResponseSchema.parse((await crm(s, "GET", "/email")).body);
+    expect(view.setup).toMatchObject({ sendMode: "TEST", sendRestricted: true });
+    const compose = CrmEmailComposeResponseSchema.parse(
+      (await crm(s, "GET", "/email/compose")).body,
+    );
+    expect(compose).toMatchObject({ sendMode: "TEST", sendRestricted: true });
+    expect(await policy()).toMatchObject({ mode: "TEST", version: null, entries: [] });
+    const before = fake.sent.length;
+    for (const provider of ["GMAIL", "MICROSOFT", "IMAP"] as const) {
+      const r = await send(boxes[provider], ["anyone@open-391.example"], ["cc@open-391.example"]);
+      expect(r.status, `${provider} ${JSON.stringify(r.body)}`).toBe(409);
+      expect(rules(r.body)).toEqual([
+        ["to.0", "recipient_not_allowed"],
+        ["cc.0", "recipient_not_allowed"],
+        ["sendMode", "test_mode"],
+      ]);
+    }
+    expect(fake.sent.length).toBe(before);
+    expect(await outbound()).toBe(0);
+    const denied = await owner.auditEvent.findFirst({
+      where: { reason: "recipient_not_allowed", actorUserId: s.userId },
+      orderBy: { occurredAt: "desc" },
+    });
+    expect(denied).toMatchObject({ outcome: "DENIED" });
+    expect(JSON.stringify(denied, plain)).not.toContain("open-391");
+  });
+
+  it("the owner allows an address and a domain (fresh step-up, protected audit); TEST sends only to them, alike for Gmail, Microsoft and IMAP", async () => {
+    const stale = await policyApi(staleGod, "POST", "/entries", {
+      entry: "Mira@Allowed-391.example",
+      reason: REASON,
+    });
+    expect(stale.status).toBe(403);
+    expect(ErrorBodySchema.parse(stale.body).error.code).toBe("AUTH_STEP_UP_REQUIRED");
+    const added = await policyApi(god, "POST", "/entries", {
+      entry: "Mira@Allowed-391.example",
+      reason: REASON,
+    });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    expect(EmailSendPolicyResponseSchema.parse(added.body).entries).toMatchObject([
+      { entry: "mira@allowed-391.example", source: "database" },
+    ]);
+    const audit = await lastAudit("owner.email_send_allow_added");
+    expect(audit).toMatchObject({ outcome: "SUCCESS", metadata: { domain: false } });
+    expect(JSON.stringify(audit, plain)).not.toContain("allowed-391");
+    const again = await policyApi(god, "POST", "/entries", {
+      entry: "mira@allowed-391.example",
+      reason: REASON,
+    });
+    expect(again.status).toBe(409);
+    expect(rules(again.body)).toEqual([["entry", "entry_exists"]]);
+    expect(
+      (await policyApi(god, "POST", "/entries", { entry: "@team-391.example", reason: REASON }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await policyApi(god, "POST", "/entries", { entry: "not an address", reason: REASON }))
+        .status,
+    ).toBe(400);
+
+    for (const provider of ["GMAIL", "MICROSOFT", "IMAP"] as const) {
+      const ok = await send(boxes[provider], ["mira@allowed-391.example"], ["x@team-391.example"]);
+      expect(ok.status, `${provider} ${JSON.stringify(ok.body)}`).toBe(200);
+      expect(CrmEmailSendResponseSchema.parse(ok.body).outcome).toBe("sent");
+      const mixed = await send(
+        boxes[provider],
+        ["mira@allowed-391.example", "out@other-391.example"],
+        ["x@team-391.example", "y@notteam-391.example"],
+      );
+      expect(mixed.status).toBe(409);
+      expect(rules(mixed.body)).toEqual([
+        ["to.1", "recipient_not_allowed"],
+        ["cc.1", "recipient_not_allowed"],
+        ["sendMode", "test_mode"],
+      ]);
+    }
+    expect(await outbound()).toBe(3);
+  });
+
+  it("only the system owner reads or changes the policy; the database refuses everyone else", async () => {
+    for (const who of [s, other, siteAdmin, reviewer]) {
+      expect((await policyApi(who, "GET")).status).toBe(404);
+      expect(
+        (await policyApi(who, "POST", "/mode", { mode: "LIVE", version: null, reason: REASON }))
+          .status,
+      ).toBe(404);
+      expect(
+        (await policyApi(who, "POST", "/entries", { entry: "@x-391.example", reason: REASON }))
+          .status,
+      ).toBe(404);
+    }
+    const refused = await asApp.$queryRaw<{ r: { outcome: string } }[]>`
+      SELECT email_send_policy_set_mode('LIVE', NULL) AS "r"`;
+    expect(refused[0]?.r.outcome).toBe("refused");
+    const add = await asApp.$queryRaw<{ r: { outcome: string } }[]>`
+      SELECT email_send_allow_add('@x-391.example') AS "r"`;
+    expect(add[0]?.r.outcome).toBe("refused");
+    await expect(asApp.$queryRaw`SELECT * FROM "EmailSendPolicy"`).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(
+      asApp.$executeRaw`INSERT INTO "EmailSendAllowEntry" ("entry", "createdById")
+        VALUES ('@x-391.example', ${s.userId}::uuid)`,
+    ).rejects.toThrow(/permission denied/);
+    expect((await policy()).mode).toBe("TEST");
+  });
+
+  it("LIVE: the owner switches (stale version refused, audited); any valid address for every provider; one send per form", async () => {
+    const stale = await policyApi(staleGod, "POST", "/mode", {
+      mode: "LIVE",
+      version: null,
+      reason: REASON,
+    });
+    expect(stale.status).toBe(403);
+    const live = await policyApi(god, "POST", "/mode", {
+      mode: "LIVE",
+      version: null,
+      reason: REASON,
+    });
+    expect(live.status, JSON.stringify(live.body)).toBe(200);
+    expect(EmailSendPolicyResponseSchema.parse(live.body)).toMatchObject({
+      mode: "LIVE",
+      version: 1,
+    });
+    expect(await lastAudit("owner.email_send_mode_changed")).toMatchObject({
+      outcome: "SUCCESS",
+      metadata: { from: "TEST", to: "LIVE", changed: true, version: 1 },
+    });
+    const old = await policyApi(god, "POST", "/mode", {
+      mode: "TEST",
+      version: null,
+      reason: REASON,
+    });
+    expect(old.status).toBe(409);
+    expect(rules(old.body)).toEqual([["version", "stale_version"]]);
+    const view = CrmEmailOverviewResponseSchema.parse((await crm(s, "GET", "/email")).body);
+    expect(view.setup).toMatchObject({ sendMode: "LIVE", sendRestricted: false });
+
+    for (const provider of ["GMAIL", "MICROSOFT", "IMAP"] as const) {
+      const key = randomUUID();
+      const r = await send(boxes[provider], ["anyone@customer-391.example"], [], key);
+      expect(r.status, `${provider} ${JSON.stringify(r.body)}`).toBe(200);
+      expect(CrmEmailSendResponseSchema.parse(r.body).outcome).toBe("sent");
+      const repeat = await send(boxes[provider], ["anyone@customer-391.example"], [], key);
+      expect(CrmEmailSendResponseSchema.parse(repeat.body).outcome).toBe("existing");
+    }
+    expect(await outbound()).toBe(6);
+    // Every other rule stays: another seller's mailbox is not a sender, LIVE or not.
+    const foreign = await crm(other, "POST", "/email/send", {
+      clientKey: randomUUID(),
+      mailboxId: boxes.GMAIL,
+      to: ["anyone@customer-391.example"],
+      subject: "x",
+      bodyText: "x",
+    });
+    expect(foreign.status).toBe(404);
+
+    const back = await policyApi(god, "POST", "/mode", {
+      mode: "TEST",
+      version: 1,
+      reason: REASON,
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect((await send(boxes.GMAIL, ["anyone@customer-391.example"])).status).toBe(409);
+    const removed = await policyApi(god, "POST", "/entries/remove", {
+      entry: "mira@allowed-391.example",
+      reason: REASON,
+    });
+    expect(removed.status).toBe(200);
+    expect((await send(boxes.GMAIL, ["mira@allowed-391.example"])).status).toBe(409);
+    const none = await policyApi(god, "POST", "/entries/remove", {
+      entry: "mira@allowed-391.example",
+      reason: REASON,
+    });
+    expect(rules(none.body)).toEqual([["entry", "entry_not_saved"]]);
+    // Removing marks the row (who, when); nothing is deleted (ADR-010). Adding it again works.
+    expect(
+      await owner.emailSendAllowEntry.findUnique({ where: { entry: "mira@allowed-391.example" } }),
+    ).toMatchObject({ removedById: god.userId, removedAt: expect.any(Date) });
+    const back2 = await policyApi(god, "POST", "/entries", {
+      entry: "mira@allowed-391.example",
+      reason: REASON,
+    });
+    expect(back2.status, JSON.stringify(back2.body)).toBe(200);
+    expect((await send(boxes.GMAIL, ["mira@allowed-391.example"])).status).toBe(200);
+  });
+
+  it("read state: new received mail is unread until its owner opens it; history mail is read; others cannot mark it", async () => {
+    const connectedAt = (await owner.crmMailbox.findUniqueOrThrow({ where: { id: boxes.GMAIL } }))
+      .connectedAt;
+    fake.deliver(G, {
+      providerThreadId: null,
+      internetMessageId: null,
+      subject: "DP-391 old",
+      from: { address: "old@sender-391.example", name: null },
+      to: [G],
+      cc: [],
+      sentAt: new Date(connectedAt.getTime() - 3_600_000),
+      sent: null,
+      bodyText: "Before the connection",
+      bodyHtml: null,
+      attachments: [],
+    });
+    fake.deliver(G, {
+      providerThreadId: null,
+      internetMessageId: null,
+      subject: "DP-391 new",
+      from: { address: "new@sender-391.example", name: null },
+      to: [G],
+      cc: [],
+      sentAt: new Date(),
+      sent: null,
+      bodyText: "After the connection",
+      bodyHtml: null,
+      attachments: [],
+    });
+    for (let i = 0; i < 4; i++) {
+      await due();
+      await sync.runOnce();
+    }
+    const list = async () =>
+      CrmEmailFolderResponseSchema.parse(
+        (await crm(s, "GET", `/email/folders/inbox?mailboxId=${boxes.GMAIL}`)).body,
+      ).items;
+    const items = await list();
+    const fresh = items.find((x) => x.message.subject === "DP-391 new");
+    const older = items.find((x) => x.message.subject === "DP-391 old");
+    expect(fresh?.unread).toBe(true);
+    expect(older?.unread).toBe(false);
+    const sent = CrmEmailFolderResponseSchema.parse(
+      (await crm(s, "GET", "/email/folders/sent")).body,
+    ).items;
+    expect(sent.every((x) => !x.unread)).toBe(true);
+    const unreadOf = async () =>
+      CrmEmailOverviewResponseSchema.parse((await crm(s, "GET", "/email")).body).unreadCount;
+    expect(await unreadOf()).toBe(1);
+
+    const id = fresh!.message.id;
+    const foreign = await crm(other, "POST", `/email/messages/${id}/read`);
+    expect(foreign.status).toBe(200);
+    expect(CrmEmailReadResponseSchema.parse(foreign.body).updated).toBe(0);
+    expect((await list()).find((x) => x.message.id === id)?.unread).toBe(true);
+    const mine = await crm(s, "POST", `/email/messages/${id}/read`);
+    expect(CrmEmailReadResponseSchema.parse(mine.body).updated).toBe(1);
+    expect((await list()).find((x) => x.message.id === id)?.unread).toBe(false);
+    expect(await unreadOf()).toBe(0);
+    expect(
+      CrmEmailReadResponseSchema.parse((await crm(s, "POST", `/email/messages/${id}/read`)).body)
+        .updated,
+    ).toBe(0);
+    // dp_app writes the read state only through email_message_mark_read.
+    await expect(
+      asApp.$executeRaw`UPDATE "CrmEmailMailboxMessage" SET "readAt" = NULL`,
+    ).rejects.toThrow(/permission denied/);
+    // The site admin (no mailbox:connect) cannot mark anything.
+    expect((await crm(siteAdmin, "POST", `/email/messages/${id}/read`)).status).toBe(403);
   });
 });

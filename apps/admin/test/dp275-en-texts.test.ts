@@ -262,6 +262,11 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     const e1 = (k: string) =>
       k.startsWith("owner.emailIntegrations.") || k.startsWith("nav.items.emailIntegrations.");
     expect(Object.keys(before).filter(e1)).toEqual([]);
+    // DP-391 (ADR-032 D24) adds System administration → E-mail sending (one area,
+    // owner.emailSending.*) and its navigation entry; the mail client's texts are crmEmail.*.
+    const dp391 = (k: string) =>
+      k.startsWith("owner.emailSending.") || k.startsWith("nav.items.emailSending.");
+    expect(Object.keys(before).filter(dp391)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -277,7 +282,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !crmR2(k) &&
           !crmR4(k) &&
           !a1(k) &&
-          !e1(k),
+          !e1(k) &&
+          !dp391(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

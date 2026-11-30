@@ -16,6 +16,8 @@ import { AdminCrmEmailController } from "./email/email.controller.js";
 import { EmailGateGuard } from "./email/email-gate.guard.js";
 import { OwnerEmailIntegrationsController } from "./email/email-integrations.controller.js";
 import { EmailIntegrationsService } from "./email/email-integrations.service.js";
+import { OwnerEmailSendPolicyController } from "./email/send-policy.controller.js";
+import { EmailSendPolicyService } from "./email/send-policy.service.js";
 import { EmailProviderClients } from "./email/provider-settings.js";
 import { CrmEmailService } from "./email/email.service.js";
 import { CrmEmailSendService } from "./email/email-send.service.js";
@@ -49,6 +51,8 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
 // mailbox (same module and switch).
 // EMAIL-SETUP E1 (DP-368, ADR-032 D20): the OAuth applications are managed by the system owner
 // (EmailIntegrationsService, database over .env); the Inbox shows received mail matching no record.
+// DP-391 (ADR-032 D24): EmailSendPolicyService — the platform's send policy (TEST / LIVE and the
+// allowed recipients), managed by the system owner; applied to every send of every provider.
 // CRM R1 (DP-351, ADR-032 D16): CrmMeetingsService plans meetings and reads the CRM calendar.
 // CRM R2 (DP-352, ADR-032 D17): the optional calendar integration (module "calendar_sync", OFF by
 // default): Google / Microsoft calendar connections and the worker writing meetings there.
@@ -66,6 +70,7 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     AdminCrmAgendaController,
     AdminCrmEmailController,
     OwnerEmailIntegrationsController,
+    OwnerEmailSendPolicyController,
     AdminCrmCalendarController,
   ],
   providers: [
@@ -90,6 +95,7 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     // System administration → E-mail integrations (system owner).
     EmailProviderClients,
     EmailIntegrationsService,
+    EmailSendPolicyService,
     CrmEmailService,
     CrmEmailSendService,
     // EMAIL-SETUP E2 (ADR-032 D21): IMAP / SMTP mailboxes (settings form).

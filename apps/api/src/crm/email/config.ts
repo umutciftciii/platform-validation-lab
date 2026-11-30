@@ -15,7 +15,8 @@
  * | DP_EMAIL_INITIAL_DAYS             | first sync reaches back this many days, 1–365 (30)        |
  * | DP_EMAIL_PAGE_SIZE                | messages per provider page and store call, 1–100 (50)     |
  * | DP_EMAIL_SEND_ALLOWLIST           | CRM R3: optional; addresses and `@domain` entries         |
- * |                                   | (comma separated): sending only to those (test setups)    |
+ * |                                   | (comma separated). DP-391: allowed recipients of the TEST |
+ * |                                   | send mode, together with the owner's list (send-policy)   |
  * | DP_EMAIL_REDIRECT_BASE_URL        | CRM R3: optional admin origin of the OAuth callback       |
  * |                                   | (default DP_ADMIN_BASE_URL). Google refuses *.localhost   |
  * |                                   | hosts, so localhost uses https://localhost:3114           |
@@ -58,7 +59,11 @@ export interface EmailConfig {
   syncIntervalSeconds: number;
   initialDays: number;
   pageSize: number;
-  /** CRM R3: sending only to these addresses / `@domain`s; null: no restriction. */
+  /**
+   * CRM R3: DP_EMAIL_SEND_ALLOWLIST (null when unset). DP-391: no longer decides alone — it is
+   * part of the TEST send mode's allowed recipients (send-policy.service.ts); "unset" no longer
+   * means "anyone": the platform's mode does (TEST by default).
+   */
   sendAllowlist: string[] | null;
   /** Why the integration cannot be used although the transport is not off (empty: fine). */
   problems: EmailSetupProblem[];
@@ -235,14 +240,6 @@ function readAllowlist(raw: string | undefined): string[] | null {
     );
   }
   return [...new Set(items)];
-}
-
-/** Whether `address` may receive mail from this deployment (DP_EMAIL_SEND_ALLOWLIST). */
-export function sendAllowed(config: EmailConfig, address: string): boolean {
-  if (config.sendAllowlist === null) return true;
-  const a = address.toLowerCase();
-  const domain = a.slice(a.lastIndexOf("@"));
-  return config.sendAllowlist.includes(a) || config.sendAllowlist.includes(domain);
 }
 
 /**

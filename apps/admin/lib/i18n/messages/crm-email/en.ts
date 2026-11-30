@@ -6,6 +6,65 @@
  */
 export const crmEmail = {
   common: { cancel: "Cancel" },
+  /** DP-391 (ADR-032 D24): the mail client (Inbox, Sent, … with the message beside the list). */
+  client: {
+    title: "E-mail",
+    newEmail: "New e-mail",
+    refresh: "Refresh",
+    refreshing: "Refreshing…",
+    settings: "E-mail settings",
+    folders: "Mailboxes",
+    folder: {
+      inbox: "Inbox",
+      sent: "Sent",
+      review: "To link",
+      outbox: "Sending status",
+    },
+    accounts: "Accounts",
+    allAccounts: "All accounts",
+    list: "Messages",
+    unread: "Unread",
+    unreadCount: { one: "{count} unread", other: "{count} unread" },
+    toPrefix: "To: {list}",
+    selectMessage: "Select a message",
+    selectMessageText: "Its text, its CRM records and its conversation appear here.",
+    back: "Back to {folder}",
+    openFull: "Open in full page",
+    empty: {
+      inbox: "Your inbox is empty",
+      sent: "Nothing sent yet",
+      review: "Nothing waits for a link",
+      outbox: "No sends from the CRM yet",
+    },
+    emptyText: {
+      inbox: "New e-mails appear here after the next synchronisation.",
+      sent: "E-mails sent from your connected accounts appear here.",
+      review: "Every e-mail in your accounts is linked to a person or company.",
+      outbox: "E-mails written in the CRM and their delivery state appear here.",
+    },
+    noAccount: "No e-mail account connected",
+    noAccountText:
+      "Connect your Gmail, Microsoft 365 or other work account to read and send e-mail here.",
+    toSettings: "Open e-mail settings",
+    notReady: "E-mail is not ready to use yet.",
+    notReadyLink: "See the e-mail settings",
+    testMode: "Test mode",
+    testModeText: "E-mail goes only to addresses allowed by the system owner.",
+    suggestionsFor: "Suggested: {list}",
+    noSuggestion: "No suggestion",
+    older: "Older messages",
+    loadFailed: "The messages could not be loaded.",
+  },
+  /** DP-391: E-mail settings (accounts, connection, synchronisation) — out of the daily view. */
+  settings: {
+    title: "E-mail settings",
+    description: "Your connected accounts, their connection and synchronisation.",
+    back: "E-mail",
+    sending: "Sending",
+    sendingTest: "Test mode — e-mail goes only to addresses the system owner allows.",
+    sendingLive: "Live — e-mail can go to any valid address.",
+    sendingPolicy: "Send policy",
+  },
   nav: "E-mail",
   page: {
     title: "E-mail integration",
@@ -177,10 +236,10 @@ export const crmEmail = {
     reconnected: "Mailbox connected again. Synchronisation resumes shortly.",
     failed: "The mailbox was not connected.",
     missing:
-      "This page is opened by the provider after you approve access. Start from the e-mail integration page.",
-    back: "Back to the e-mail integration",
+      "This page is opened by the provider after you approve access. Start from E-mail settings.",
+    back: "Back to the e-mail settings",
     signedOut:
-      "You are not signed in to the console (or your session has ended), so the mailbox was not connected. Sign in, then start the connection again from the e-mail integration page.",
+      "You are not signed in to the console (or your session has ended), so the mailbox was not connected. Sign in, then start the connection again from E-mail settings.",
     signIn: "Sign in",
   },
   rules: {
@@ -196,7 +255,7 @@ export const crmEmail = {
     invalid_grant: "The provider refused the approval. Try again.",
     permission_denied: "Read access to the mailbox was not granted.",
     send_scope_missing:
-      "Sending is not approved for this mailbox. Approve it again on the e-mail integration page.",
+      "Sending is not approved for this mailbox. Approve it again in E-mail settings.",
     mailbox_unavailable: "The mailbox needs connecting again before it can send.",
     reply_not_in_mailbox: "Reply from the mailbox the e-mail was received in.",
     record_not_here: "The person or company is not on the mailbox's site.",
@@ -292,7 +351,7 @@ export const crmEmail = {
     staffNotReady: "Connecting mailboxes is not available yet.",
     staffNotReadyText:
       "Your administrator still needs to set up the connection to Gmail or Microsoft 365. You do not need any Google or Microsoft developer details yourself.",
-    restrictedStaff: "In this installation e-mail can be sent only to approved test addresses.",
+    restrictedStaff: "Test mode: e-mail can be sent only to addresses the system owner allows.",
     problems: "Problems",
     problem: {
       invalid: "{variable} has an invalid value.",
@@ -312,7 +371,7 @@ export const crmEmail = {
     localhostSuggestedHint:
       "Register this address with the OAuth applications and open the admin console on the same origin when connecting a mailbox. Nothing is changed from this screen.",
     restricted:
-      "Sending is limited to an allow-list of addresses in this deployment (DP_EMAIL_SEND_ALLOWLIST).",
+      "Test mode: sending only to the allowed recipients (System administration → E-mail sending, plus DP_EMAIL_SEND_ALLOWLIST).",
   },
   folders: {
     label: "Mailbox views",
@@ -356,13 +415,16 @@ export const crmEmail = {
     record: "Recorded on",
     replyTo: "Reply to",
     noSender: "No mailbox can send",
-    noSenderText: "Connect your mailbox on the e-mail integration page and approve sending.",
+    noSenderText: "Connect your mailbox in E-mail settings and approve sending.",
     blocked: {
       send_scope_missing: "Sending not approved yet: approve the mailbox again",
       mailbox_unavailable: "Needs connecting again",
     },
     noAddress: "This record has no e-mail address; type the recipient.",
-    restricted: "This deployment sends only to allowed test addresses.",
+    restricted: "Test mode: e-mail goes only to addresses the system owner allows.",
+    /** DP-391: the recipients the TEST send mode refused (the form names them). */
+    blockedRecipients:
+      "Not sent: in test mode these recipients are not allowed: {list}. Remove them or ask the system owner to allow them.",
     manualNote:
       "To note an e-mail you sent elsewhere without sending anything, use “Log past activity” → “E-mail” on the profile instead.",
     invalidAddress: "Check the addresses: {value}",
@@ -421,7 +483,7 @@ export const crmEmail = {
     bad_response: "The provider sent an unexpected answer; the e-mail was not sent.",
     // EMAIL-SETUP E2 (SMTP)
     auth_failed:
-      "The mail server refused the password. Enter it again on the e-mail integration page (Change settings).",
+      "The mail server refused the password. Enter it again in E-mail settings (Change settings).",
     connection_failed:
       "The connection to the mail server broke before the e-mail was handed over: it was not sent.",
     connection_refused: "The mail server refused the connection: the e-mail was not sent.",

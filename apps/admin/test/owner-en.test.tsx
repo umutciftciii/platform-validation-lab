@@ -371,8 +371,16 @@ describe("Owner console (EN)", () => {
     // EMAIL-SETUP E1: System administration → E-mail integrations, the owner's only.
     expect(hrefs(true)).toContain("/owner/email-integrations");
     expect(hrefs(false)).not.toContain("/owner/email-integrations");
+    // DP-391: System administration → E-mail sending, the owner's only.
+    expect(hrefs(true)).toContain("/owner/email-sending");
+    expect(hrefs(false)).not.toContain("/owner/email-sending");
     const recorded = (owner: boolean) =>
-      hrefs(owner).filter((h) => h !== "/translations" && h !== "/owner/email-integrations");
+      hrefs(owner).filter(
+        (h) =>
+          h !== "/translations" &&
+          h !== "/owner/email-integrations" &&
+          h !== "/owner/email-sending",
+      );
     record({ owner: recorded(true), superAdmin: recorded(false) });
   });
 

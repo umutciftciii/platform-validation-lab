@@ -14,7 +14,6 @@ import {
   loadEmailConfigSafe,
   providerConfigured,
   providerMissing,
-  sendAllowed,
 } from "../../../src/crm/email/config.js";
 import {
   buildMime,
@@ -27,6 +26,7 @@ import { GmailAdapter } from "../../../src/crm/email/providers/gmail.js";
 import { MicrosoftAdapter } from "../../../src/crm/email/providers/microsoft.js";
 import { FakeMailAdapter, FakeMailServer } from "../../../src/crm/email/providers/fake.js";
 import { sendRefusal } from "../../../src/crm/email/providers/http.js";
+import { allowedBy } from "../../../src/crm/email/send-policy.service.js";
 import { createMailAdapters } from "../../../src/crm/email/providers/registry.js";
 import { MailProviderError, type OutgoingMail } from "../../../src/crm/email/providers/types.js";
 
@@ -133,15 +133,17 @@ describe("CRM R3 configuration", () => {
   it("the optional send allow-list takes addresses and @domains", () => {
     const open = loadEmailConfig(live(), ADMIN);
     expect(open.sendAllowlist).toBeNull();
-    expect(sendAllowed(open, "anyone@customer.example")).toBe(true);
     const c = loadEmailConfig(
       live({ DP_EMAIL_SEND_ALLOWLIST: "Owner@Test.example, @sandbox.example" }),
       ADMIN,
     );
-    expect(sendAllowed(c, "owner@test.example")).toBe(true);
-    expect(sendAllowed(c, "x@sandbox.example")).toBe(true);
-    expect(sendAllowed(c, "x@customer.example")).toBe(false);
-    expect(sendAllowed(c, "x@notsandbox.example")).toBe(false);
+    // DP-391: the list is one source of the TEST mode's allowed recipients (send-policy).
+    const list = c.sendAllowlist ?? [];
+    expect(list).toEqual(["owner@test.example", "@sandbox.example"]);
+    expect(allowedBy(list, "owner@test.example")).toBe(true);
+    expect(allowedBy(list, "x@sandbox.example")).toBe(true);
+    expect(allowedBy(list, "x@customer.example")).toBe(false);
+    expect(allowedBy(list, "x@notsandbox.example")).toBe(false);
     expect(
       loadEmailConfigSafe(live({ DP_EMAIL_SEND_ALLOWLIST: "not an address" }), ADMIN).problems[0],
     ).toMatchObject({ variable: "DP_EMAIL_SEND_ALLOWLIST" });

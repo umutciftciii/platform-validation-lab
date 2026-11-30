@@ -35,7 +35,7 @@ export default async function ComposePage({ searchParams }: PageProps<"/crm/emai
     `${ADMIN_CRM_EMAIL_API}/compose${params.size ? `?${params.toString()}` : ""}`,
     CrmEmailComposeResponseSchema,
   );
-  const back = { href: "/crm/email", label: t("crmEmail.message.back") };
+  const back = { href: "/crm/email/inbox", label: t("crmEmail.client.title") };
   const title = params.has("replyTo")
     ? t("crmEmail.compose.replyTitle")
     : t("crmEmail.compose.title");

@@ -3069,6 +3069,9 @@ model CrmEmailMailboxMessage {
   /// mailbox's message by its Message-ID alone, before migration 66); hidden from staff, and the
   /// next sync of the mailbox stores its own copy again.
   detachedAt        DateTime?         @db.Timestamptz(3)
+  /// DP-391: when the mailbox's owner opened the received e-mail in the CRM (null: not yet);
+  /// email_message_mark_read only. Nothing is written back to the provider.
+  readAt            DateTime?         @db.Timestamptz(3)
 
   site    Site            @relation(fields: [siteId], references: [id], onDelete: Restrict)
   mailbox CrmMailbox      @relation(fields: [mailboxId, siteId], references: [id, siteId], onDelete: Restrict)
@@ -3164,6 +3167,29 @@ model EmailProviderSetting {
   updatedAt        DateTime           @default(now()) @db.Timestamptz(3)
 
   @@index([updatedById])
+}
+
+/// DP-391 (ADR-032 D24): the platform's send mode (one row at most, id 1). No row = TEST. Chosen
+/// by the system owner (email_send_policy_set_mode); dp_app has no privilege on it.
+model EmailSendPolicy {
+  id          Int      @id @default(1) @db.SmallInt
+  /// TEST (allowed recipients only) or LIVE (any valid address).
+  mode        String   @default("TEST") @db.VarChar(8)
+  version     Int      @default(1)
+  updatedById String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @db.Timestamptz(3)
+}
+
+/// DP-391 (ADR-032 D24): an address or `@domain` that receives mail in TEST (with the
+/// environment's DP_EMAIL_SEND_ALLOWLIST). Lower case; at most 500 active; owner-managed.
+model EmailSendAllowEntry {
+  entry       String    @id @db.VarChar(254)
+  createdById String    @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  /// Removed by the owner (no row is deleted, ADR-010); a removed entry no longer allows anyone.
+  removedById String?   @db.Uuid
+  removedAt   DateTime? @db.Timestamptz(3)
 }
 
 /// CRM-6: an e-mail linked to (confirmed) or suggested for a person or a company of its site.

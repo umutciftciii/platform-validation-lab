@@ -23,6 +23,8 @@
  *   POST   /api/v1/admin/crm/email/imap/discover                { siteId, address } → settings
  *   POST   /api/v1/admin/crm/email/imap/test                    settings → IMAP / SMTP check
  *   POST   /api/v1/admin/crm/email/imap/connect                 settings → mailbox (checked first)
+ *   DP-391 (ADR-032 D24):
+ *   POST   /api/v1/admin/crm/email/messages/:id/read            opened: the caller's copies are read
  */
 import {
   Body,
@@ -49,6 +51,7 @@ import {
   type CrmEmailConnectResponse,
   type CrmEmailLinksResponse,
   type CrmEmailMessageResponse,
+  type CrmEmailReadResponse,
   type CrmEmailOverviewResponse,
   type CrmEmailPersonCreatedResponse,
   type CrmEmailReviewResponse,
@@ -174,6 +177,12 @@ export class AdminCrmEmailController {
   @Get("email/messages/:id")
   message(@Ctx() ctx: RequestContext, @Param("id") id: string): Promise<CrmEmailMessageResponse> {
     return this.email.message(ctx, id);
+  }
+
+  @Post("email/messages/:id/read")
+  @HttpCode(200)
+  markRead(@Ctx() ctx: RequestContext, @Param("id") id: string): Promise<CrmEmailReadResponse> {
+    return this.email.markRead(ctx, id);
   }
 
   @Post("email/messages/:id/links")

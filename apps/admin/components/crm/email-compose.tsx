@@ -6,11 +6,13 @@
  * (`clientKey`) makes a double click or a resubmit the same send. The result is the provider's:
  * "sent" only once it accepted the e-mail; a failed send keeps its text in "Sending" for a retry.
  * Logging an e-mail by hand (quick add on the profile) stays a separate action that sends nothing.
+ * DP-391 (ADR-032 D24): in the TEST send mode a refusal names the recipients that are not allowed
+ * (and marks their field); LIVE refuses no valid address for that reason.
  */
 import Link from "next/link";
 import { useId, useState, type FormEvent } from "react";
 import type { CrmEmailComposeResponse, CrmEmailOutbound } from "@dream/contracts";
-import { sendEmail } from "../../lib/crm-email-client";
+import { blockedRecipients, sendEmail } from "../../lib/crm-email-client";
 import type { Translate } from "../../lib/i18n/types";
 import { Field, FIELD, FormMessage, TEXTAREA } from "../catalog/parts";
 import { useT } from "../i18n/locale-provider";
@@ -96,6 +98,7 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
   const [withQuote, setWithQuote] = useState(data.quote !== "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<{ to: boolean; cc: boolean }>({ to: false, cc: false });
   const [result, setResult] = useState<{
     outcome: "sent" | "failed" | "existing";
     outbound: CrmEmailOutbound;
@@ -117,11 +120,13 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
     }
     setBusy(true);
     setError(null);
+    setBlocked({ to: false, cc: false });
+    const ccSent = ccList.ok.filter((a) => !toList.ok.includes(a));
     const res = await sendEmail({
       clientKey,
       mailboxId,
       to: toList.ok,
-      cc: ccList.ok.filter((a) => !toList.ok.includes(a)),
+      cc: ccSent,
       subject: subject.replace(/[\r\n]+/g, " ").trim(),
       bodyText: composeBody(body, withQuote ? data.quote : ""),
       ...(data.replyTo ? { replyToMessageId: data.replyTo.id } : {}),
@@ -130,6 +135,15 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
     });
     setBusy(false);
     if (!res.ok) {
+      const refused = blockedRecipients(res.details, toList.ok, ccSent);
+      if (refused.length) {
+        setBlocked({
+          to: refused.some((a) => toList.ok.includes(a)),
+          cc: refused.some((a) => ccSent.includes(a)),
+        });
+        setError(t("crmEmail.compose.blockedRecipients", { list: refused.join(", ") }));
+        return;
+      }
       setError(res.message || t("crmEmail.compose.failed"));
       return;
     }
@@ -154,8 +168,8 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
             </ul>
           ) : null}
         </div>
-        <Link href="/crm/email#mailboxes" className={buttonStyles.secondary}>
-          <span>{t("crmEmail.message.back")}</span>
+        <Link href="/crm/email/settings" className={buttonStyles.secondary}>
+          <span>{t("crmEmail.client.toSettings")}</span>
         </Link>
       </div>
     );
@@ -219,6 +233,8 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
           onChange={(e) => setTo(e.target.value)}
           className={FIELD}
           disabled={locked}
+          aria-invalid={blocked.to || undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
         />
       </Field>
       <Field label={t("crmEmail.compose.cc")} htmlFor={`${id}-cc`}>
@@ -231,6 +247,8 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
           onChange={(e) => setCc(e.target.value)}
           className={FIELD}
           disabled={locked}
+          aria-invalid={blocked.cc || undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
         />
       </Field>
       <Field label={t("crmEmail.compose.subject")} htmlFor={`${id}-subject`}>
@@ -278,16 +296,21 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
           ) : null}
         </div>
       ) : null}
-      {data.sendRestricted ? (
-        <p key="restricted" className="text-xs text-ink-3">
+      {data.sendMode === "TEST" ? (
+        <p
+          key="restricted"
+          className="rounded-lg border border-amber/40 bg-amber-soft px-3 py-2 text-xs text-ink"
+        >
           {t("crmEmail.compose.restricted")}
         </p>
       ) : null}
       <p className="text-xs text-ink-3">{t("crmEmail.compose.manualNote")}</p>
       {error ? (
-        <FormMessage key="error" kind="error">
-          <span>{error}</span>
-        </FormMessage>
+        <div key="error" id={`${id}-error`}>
+          <FormMessage kind="error">
+            <span>{error}</span>
+          </FormMessage>
+        </div>
       ) : null}
       {result ? (
         result.outbound.status === "SENT" ? (
@@ -321,10 +344,7 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
             ) : null}
             <span key="outbox">
               {" "}
-              <Link
-                href="/crm/email?view=outbox"
-                className="font-medium underline underline-offset-2"
-              >
+              <Link href="/crm/email/outbox" className="font-medium underline underline-offset-2">
                 {t("crmEmail.compose.toOutbox")}
               </Link>
             </span>

@@ -579,6 +579,8 @@ describe("DP-103: what can step around row-level security", () => {
       // EMAIL-SETUP E3 (ADR-032 D23): the history period of one's own mailbox before its first
       // run (staff session).
       { f: "email_mailbox_history_window", owner: "dp_owner", lead: false },
+      // DP-391 (ADR-032 D24): the caller's own received copies become read.
+      { f: "email_message_mark_read", owner: "dp_owner", lead: false },
       { f: "email_oauth_start", owner: "dp_owner", lead: false },
       { f: "email_oauth_take", owner: "dp_owner", lead: false },
       { f: "email_outbound_begin", owner: "dp_owner", lead: false },
@@ -603,6 +605,13 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "email_rls_mailbox_is_mine", owner: "dp_owner", lead: false },
       { f: "email_rls_staff_sites", owner: "dp_owner", lead: false },
       { f: "email_rls_user_sites", owner: "dp_owner", lead: false },
+      // DP-391 (ADR-032 D24): the send policy — read without a session (no secret), changed only
+      // by the designated system owner (email_provider_owner()).
+      { f: "email_send_allow_add", owner: "dp_owner", lead: false },
+      { f: "email_send_allow_entries", owner: "dp_owner", lead: false },
+      { f: "email_send_allow_remove", owner: "dp_owner", lead: false },
+      { f: "email_send_policy_set_mode", owner: "dp_owner", lead: false },
+      { f: "email_send_policy_state", owner: "dp_owner", lead: false },
       { f: "email_sync_claim", owner: "dp_owner", lead: false },
       // EMAIL-SETUP E3: the two-stream worker — claim, fail (quota waits apart), the provider ids
       // a mailbox holds, which header-only messages the store could keep (people by their own or

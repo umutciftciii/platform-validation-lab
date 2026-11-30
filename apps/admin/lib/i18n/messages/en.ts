@@ -143,6 +143,10 @@ export const en = {
         label: "E-mail integrations",
         summary: "The platform's Google and Microsoft OAuth applications (system owner only).",
       },
+      emailSending: {
+        label: "E-mail sending",
+        summary: "Who CRM e-mail may be sent to: test or live mode (system owner only).",
+      },
     },
   },
   userMenu: {

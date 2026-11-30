@@ -33,6 +33,14 @@ import { EmailSchema, UuidSchema } from "../auth/common.js";
 const IsoDate = z.iso.datetime({ offset: true });
 
 /**
+ * DP-391 (ADR-032 D24): the platform's send policy (email-send-policy.ts). TEST: only allowed
+ * addresses and domains receive mail (the default); LIVE: any valid address.
+ */
+export const EMAIL_SEND_MODES = ["TEST", "LIVE"] as const;
+export const EmailSendModeSchema = z.enum(EMAIL_SEND_MODES);
+export type EmailSendMode = z.infer<typeof EmailSendModeSchema>;
+
+/**
  * EMAIL-SETUP E3 (ADR-032 D23): the history period chosen when a mailbox is connected (days).
  * New mailboxes default to 7; mailboxes connected before E3 keep the deployment's setting.
  */
@@ -403,11 +411,18 @@ export const CrmEmailOverviewResponseSchema = z.strictObject({
      * administration → E-mail integrations), so the page may link there.
      */
     canManageSetup: z.boolean(),
-    /** Sending is limited to an allow-list of addresses / domains (DP_EMAIL_SEND_ALLOWLIST). */
+    /**
+     * Sending is limited to allowed addresses / domains. DP-391: true exactly when `sendMode` is
+     * TEST (kept for existing callers).
+     */
     sendRestricted: z.boolean(),
+    /** DP-391: the platform's send policy (TEST: allowed recipients only; LIVE: any). */
+    sendMode: EmailSendModeSchema,
   }),
   /** CRM R3: the caller's sends that failed and wait for a retry (at most 100 counted). */
   failedSends: z.number().int().nonnegative(),
+  /** DP-391: unread received e-mails in the caller's mailboxes (at most 1000 counted). */
+  unreadCount: z.number().int().nonnegative(),
 });
 export type CrmEmailOverviewResponse = z.infer<typeof CrmEmailOverviewResponseSchema>;
 
@@ -566,6 +581,11 @@ export const CrmEmailFolderResponseSchema = z.strictObject({
       suggestions: z.number().int().nonnegative(),
       /** Sent from the CRM (not only found by the sync). */
       sentFromCrm: z.boolean(),
+      /**
+       * DP-391: a received e-mail not opened in the CRM yet. E-mails sent before the mailbox was
+       * connected (its history scan) count as read; sent e-mails are never unread.
+       */
+      unread: z.boolean(),
     }),
   ),
   nextCursor: z.string().nullable(),
@@ -646,8 +666,10 @@ export const CrmEmailComposeResponseSchema = z.strictObject({
     .nullable(),
   /** The record has no e-mail address to fill in (the author types one). */
   noAddress: z.boolean(),
-  /** Sending is limited to an allow-list in this deployment. */
+  /** Sending is limited to an allow-list in this deployment (DP-391: `sendMode` TEST). */
   sendRestricted: z.boolean(),
+  /** DP-391: the platform's send policy. */
+  sendMode: EmailSendModeSchema,
 });
 export type CrmEmailComposeResponse = z.infer<typeof CrmEmailComposeResponseSchema>;
 
@@ -718,3 +740,15 @@ export const CrmEmailPersonCreatedResponseSchema = z.strictObject({
   links: z.array(CrmEmailLinkSchema),
 });
 export type CrmEmailPersonCreatedResponse = z.infer<typeof CrmEmailPersonCreatedResponseSchema>;
+
+// --- DP-391 (ADR-032 D24): read state ------------------------------------------------------------
+
+/**
+ * `POST /api/v1/admin/crm/email/messages/:id/read`: the caller opened a received e-mail in the
+ * CRM (its copies in the caller's own mailboxes become read). Nothing is changed at the provider.
+ */
+export const CrmEmailReadResponseSchema = z.strictObject({
+  /** Copies marked read now (0: already read, or not in the caller's mailboxes). */
+  updated: z.number().int().nonnegative(),
+});
+export type CrmEmailReadResponse = z.infer<typeof CrmEmailReadResponseSchema>;

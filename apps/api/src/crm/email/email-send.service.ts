@@ -19,8 +19,10 @@
  *   within a minute or the provider refuses them once (stored again, still encrypted). A grant
  *   the provider no longer accepts sets the mailbox to REAUTH_REQUIRED; a consent without
  *   sending clears its send scope (the owner approves again).
- * - DP_EMAIL_SEND_ALLOWLIST (optional): only listed addresses / domains may receive mail from
- *   this deployment (test set-ups); refused before anything is recorded.
+ * - DP-391 (ADR-032 D24): the platform's send policy (send-policy.service.ts) decides who may
+ *   receive mail — TEST (default): the allowed addresses / domains only (the owner's list plus
+ *   DP_EMAIL_SEND_ALLOWLIST); LIVE: any valid address. Checked for every send and retry, for every
+ *   provider, before anything is recorded; a refusal names each refused recipient (`to.N`, `cc.N`).
  *
  * Audit events: ids, counts, provider, outcome, reason codes — never an address, subject or text.
  */
@@ -44,7 +46,7 @@ import type { SiteScopedClient } from "../../iam/site-scope.js";
 import { StaffAccessService, type StaffAccess } from "../../iam/staff/access.js";
 import { CRM_MANAGE } from "../crm-companies.service.js";
 import { CrmPeopleService, PERSON_SELECT } from "../crm-people.service.js";
-import { sendAllowed, type EmailConfig } from "./config.js";
+import type { EmailConfig } from "./config.js";
 import {
   sqlOutboundBegin,
   sqlOutboundFailed,
@@ -61,6 +63,7 @@ import { cleanAddress, contentKeyOf } from "./normalize.js";
 import { EmailProviderClients } from "./provider-settings.js";
 import { EMAIL_CONFIG, MAIL_ADAPTERS, type MailAdapters } from "./providers/registry.js";
 import { MailProviderError, needsReauth, type OutgoingMail } from "./providers/types.js";
+import { EmailSendPolicyService } from "./send-policy.service.js";
 import { openTokens, sealTokens } from "./tokens.js";
 
 /** One deadline for the whole provider exchange of a send (Graph: draft, reply, send). */
@@ -191,6 +194,7 @@ export class CrmEmailSendService {
     @Inject(EMAIL_CONFIG) private readonly config: EmailConfig,
     @Inject(MAIL_ADAPTERS) private readonly adapters: MailAdapters,
     @Inject(EmailProviderClients) private readonly clients: EmailProviderClients,
+    @Inject(EmailSendPolicyService) private readonly policy: EmailSendPolicyService,
   ) {}
 
   // --- helpers ---------------------------------------------------------------------------------
@@ -347,6 +351,7 @@ export class CrmEmailSendService {
   ): Promise<CrmEmailComposeResponse> {
     const access = await this.access.begin(ctx);
     const sites = await this.sendSites(access);
+    const { mode } = await this.policy.policy((fn) => access.staffData(fn));
     const uuid = (v: string | undefined, path: string) => {
       if (v === undefined) return null;
       if (!UuidSchema.safeParse(v).success) throw invalid(path);
@@ -442,7 +447,8 @@ export class CrmEmailSendService {
         company,
         replyTo: reply,
         noAddress: to.length === 0,
-        sendRestricted: this.config.sendAllowlist !== null,
+        sendRestricted: mode === "TEST",
+        sendMode: mode,
       } satisfies CrmEmailComposeResponse;
     });
     if (!out) {
@@ -488,16 +494,7 @@ export class CrmEmailSendService {
       ] as string[];
     const to = clean(input.to, "to");
     const cc = clean(input.cc, "cc").filter((a) => !to.includes(a));
-    for (const a of [...to, ...cc]) {
-      if (!sendAllowed(this.config, a)) {
-        await access.denied(
-          MAILBOX_CONNECT,
-          { type: "crm_email", id: null },
-          "recipient_not_allowed",
-        );
-        throw conflict("recipient_not_allowed", "to");
-      }
-    }
+    await this.applyPolicy(access, to, cc);
     const mailboxId = input.mailboxId.toLowerCase();
     const box = (await access.crmData({ siteIds: sites, includePlatform: false }, (tx) =>
       tx.crmMailbox.findFirst({
@@ -546,6 +543,31 @@ export class CrmEmailSendService {
     });
   }
 
+  /**
+   * DP-391: the send policy, the same for every provider. A refusal (409) names each refused
+   * recipient by its field and position (`to.0`, `cc.1`, …) so the form can point at it; the audit
+   * event counts them (never an address).
+   */
+  private async applyPolicy(
+    access: StaffAccess,
+    to: readonly string[],
+    cc: readonly string[],
+  ): Promise<void> {
+    const { mode, refused } = await this.policy.check((fn) => access.staffData(fn), [...to, ...cc]);
+    if (refused.length === 0) return;
+    const blocked = new Set(refused);
+    await access.denied(MAILBOX_CONNECT, { type: "crm_email", id: null }, "recipient_not_allowed");
+    throw new ApiError("CONFLICT_STATE", [
+      ...to.flatMap((a, i) =>
+        blocked.has(a) ? [{ path: `to.${i}`, rule: "recipient_not_allowed" }] : [],
+      ),
+      ...cc.flatMap((a, i) =>
+        blocked.has(a) ? [{ path: `cc.${i}`, rule: "recipient_not_allowed" }] : [],
+      ),
+      { path: "sendMode", rule: mode === "TEST" ? "test_mode" : "live_mode" },
+    ]);
+  }
+
   async retry(ctx: RequestContext, rawId: string): Promise<CrmEmailSendResponse> {
     const access = await this.access.begin(ctx);
     await this.clients.ready();
@@ -568,9 +590,7 @@ export class CrmEmailSendService {
     if (row.lastErrorCode && FINAL_CODES.has(row.lastErrorCode)) {
       throw conflict("not_retryable", "outbound");
     }
-    for (const a of [...row.toAddresses, ...row.ccAddresses]) {
-      if (!sendAllowed(this.config, a)) throw conflict("recipient_not_allowed", "to");
-    }
+    await this.applyPolicy(access, row.toAddresses, row.ccAddresses);
     const start = await access.staffData((tx) => sqlOutboundRetry(tx, id));
     return this.afterStart(access, start, row.siteId, {
       to: row.toAddresses,
