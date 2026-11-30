@@ -8,17 +8,27 @@ import { getTranslator } from "../../../../../lib/i18n/server";
 import { serverRead } from "../../../../../lib/server-api";
 import { requireStaffSession } from "../../../../../lib/server-session";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslator();
-  return { title: t("crmEmail.compose.title") };
-}
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** DP-393: a reply's tab says "Reply", a new e-mail's "New e-mail". */
+export async function generateMetadata({
+  searchParams,
+}: PageProps<"/crm/email/compose">): Promise<Metadata> {
+  const t = await getTranslator();
+  const reply = (await searchParams)?.["replyTo"];
+  return {
+    title:
+      typeof reply === "string" && UUID.test(reply)
+        ? t("crmEmail.compose.replyTitle")
+        : t("crmEmail.compose.title"),
+  };
+}
 
 /**
  * CRM R3 (DP-353, ADR-032 D18): writing an e-mail — new, to a person (`personId`), to a company
- * (`companyId`) or a reply (`replyTo`, `all=1` for reply all). The API fills in the recipients,
- * subject and quote and names the sending mailboxes; 404 while the module is off.
+ * (`companyId`) or a reply (`replyTo`, `all=1` for reply all; DP-393: `mailboxId` names the copy
+ * answered). The API fills in the recipients, subject and quote and names the sending mailboxes;
+ * 404 while the module is off.
  */
 export default async function ComposePage({ searchParams }: PageProps<"/crm/email/compose">) {
   const session = await requireStaffSession();
@@ -26,7 +36,7 @@ export default async function ComposePage({ searchParams }: PageProps<"/crm/emai
   const t = await getTranslator();
   const query = await searchParams;
   const params = new URLSearchParams();
-  for (const key of ["personId", "companyId", "replyTo", "siteId"] as const) {
+  for (const key of ["personId", "companyId", "replyTo", "siteId", "mailboxId"] as const) {
     const v = query[key];
     if (typeof v === "string" && UUID.test(v)) params.set(key, v);
   }
@@ -77,7 +87,7 @@ export default async function ComposePage({ searchParams }: PageProps<"/crm/emai
         description={t("crmEmail.compose.description")}
       />
       <Panel id="compose" title={title}>
-        <ComposeForm data={res.data} />
+        <ComposeForm data={res.data} replyId={params.get("replyTo") ?? ""} />
       </Panel>
     </div>
   );

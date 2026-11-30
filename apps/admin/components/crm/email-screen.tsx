@@ -17,6 +17,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   ADMIN_CRM_EMAIL_API,
+  CRM_EMAIL_REVIEW_COUNT_MAX,
+  CRM_EMAIL_UNREAD_COUNT_MAX,
   CrmEmailFolderResponseSchema,
   CrmEmailMessageResponseSchema,
   CrmEmailOutboxResponseSchema,
@@ -38,7 +40,7 @@ import { requireStaffSession } from "../../lib/server-session";
 import { PageHeader, SITE_SHORT } from "../catalog/parts";
 import { Icon, type IconKey } from "../icons";
 import { buttonStyles, cx, EmptyState, ErrorState, StatusPill } from "../ui";
-import { MarkRead, RefreshButton } from "./email-client-actions";
+import { MarkRead, ReadState, RefreshButton } from "./email-client-actions";
 import { EmailLinks } from "./email-links";
 import { OutboxList } from "./email-outbox";
 import { linkLabel, MessageBody } from "./email-parts";
@@ -60,6 +62,8 @@ const KB = 1024;
 export interface MailQuery {
   account: string | null;
   m: string | null;
+  /** DP-393: the copy shown — the caller's mailbox it is in (null: the API chooses). */
+  mb: string | null;
   rc: string | null;
 }
 
@@ -68,10 +72,13 @@ export function mailQuery(raw: Record<string, string | string[] | undefined>): M
   const one = (k: string) => (typeof raw[k] === "string" ? (raw[k] as string) : null);
   const account = one("account");
   const m = one("m");
+  const mb = one("mb");
   const rc = one("rc");
+  const message = m && UUID.test(m) ? m.toLowerCase() : null;
   return {
     account: account && UUID.test(account) ? account.toLowerCase() : null,
-    m: m && UUID.test(m) ? m.toLowerCase() : null,
+    m: message,
+    mb: message && mb && UUID.test(mb) ? mb.toLowerCase() : null,
     rc: rc && CURSOR.test(rc) ? rc : null,
   };
 }
@@ -82,6 +89,7 @@ export function mailHref(folder: MailFolder, q: Partial<MailQuery> = {}): string
   if (q.account && (folder === "inbox" || folder === "sent")) p.set("account", q.account);
   if (q.rc) p.set("rc", q.rc);
   if (q.m) p.set("m", q.m);
+  if (q.m && q.mb) p.set("mb", q.mb);
   const s = p.toString();
   return `/crm/email/${folder}${s ? `?${s}` : ""}`;
 }
@@ -89,6 +97,21 @@ export function mailHref(folder: MailFolder, q: Partial<MailQuery> = {}): string
 /** The caller's own accounts that list mail (not disconnected). */
 export function ownAccounts(overview: CrmEmailOverviewResponse): CrmMailbox[] {
   return overview.mailboxes.filter((b) => b.mine && b.status !== "DISCONNECTED");
+}
+
+/** DP-393: the reply's address: the e-mail answered and the copy (mailbox) it is answered from. */
+export function replyLink(messageId: string, mailboxId: string | null, all = false): string {
+  const p = new URLSearchParams({ replyTo: messageId });
+  if (mailboxId) p.set("mailboxId", mailboxId);
+  if (all) p.set("all", "1");
+  return `/crm/email/compose?${p.toString()}`;
+}
+
+/** DP-393: the most a folder counter counts (the API counts one more: "100+"). */
+function folderMax(folder: MailFolder): number {
+  if (folder === "inbox") return CRM_EMAIL_UNREAD_COUNT_MAX;
+  if (folder === "review") return CRM_EMAIL_REVIEW_COUNT_MAX;
+  return Number.POSITIVE_INFINITY;
 }
 
 function folderCount(folder: MailFolder, o: CrmEmailOverviewResponse): number {
@@ -194,6 +217,10 @@ function FolderNav({
         {MAIL_FOLDERS.map((f) => {
           const active = f === folder;
           const count = folderCount(f, overview);
+          const capped = count > folderMax(f);
+          const shown = capped
+            ? t("crmEmail.client.countMax", { count: formatNumber(folderMax(f), locale) })
+            : formatNumber(count, locale);
           return (
             <li key={f} className={row ? "shrink-0" : undefined}>
               <Link
@@ -218,11 +245,13 @@ function FolderNav({
                       f === "outbox" ? "bg-danger-soft text-danger" : "bg-petrol text-petrol-ink",
                     )}
                   >
-                    <span aria-hidden="true">{formatNumber(count, locale)}</span>
+                    <span aria-hidden="true">{shown}</span>
                     <span className="sr-only">
                       {f === "inbox"
-                        ? t("crmEmail.client.unreadCount", { count })
-                        : formatNumber(count, locale)}
+                        ? capped
+                          ? t("crmEmail.client.unreadMany", { count: shown })
+                          : t("crmEmail.client.unreadCount", { count })
+                        : shown}
                     </span>
                   </span>
                 ) : null}
@@ -317,7 +346,7 @@ function MessageList({
           return (
             <li key={m.id}>
               <Link
-                href={mailHref(folder, { ...query, m: m.id })}
+                href={mailHref(folder, { ...query, m: m.id, mb: m.mailboxId })}
                 aria-current={current ? "true" : undefined}
                 className={cx(
                   "relative block px-4 py-3 transition-colors focus-visible:z-10",
@@ -456,8 +485,8 @@ function MessagePane({
         {back}
         <div className="rounded-2xl border border-dashed border-line-strong bg-surface">
           {status === 404 || status === 403 ? (
-            <EmptyState icon="mail" title={t("crm.detail.notFound")}>
-              {t("crm.detail.notFoundText")}
+            <EmptyState icon="mail" title={t("crmEmail.message.notFound")}>
+              {t("crmEmail.message.notFoundText")}
             </EmptyState>
           ) : (
             <ErrorState title={t("crmEmail.page.loadFailed")}>
@@ -468,17 +497,22 @@ function MessagePane({
       </div>
     );
   }
-  const { message: m, links, thread, canLink, inMyMailboxes, siteId } = data;
+  const { message: m, links, thread, canLink, inMyMailboxes, siteId, copy, copies } = data;
   const size = (n: number) =>
     n >= KB * KB
       ? `${formatNumber(Math.round((n / KB / KB) * 10) / 10, locale)} MB`
       : `${formatNumber(Math.max(1, Math.round(n / KB)), locale)} KB`;
   const linked = links.some((l) => l.confirmed);
   const canReply = inMyMailboxes.length > 0;
+  // DP-393: the reply answers this copy (received here: its sender; sent from here: its recipients).
+  const replyHref = (all: boolean) => replyLink(m.id, copy?.mailboxId ?? null, all);
+  const others = copies.filter((c) => c.mailboxId !== copy?.mailboxId);
   return (
     <article aria-labelledby="mail-subject" className="space-y-4">
       {back}
-      {unread || (m.direction === "INBOUND" && canReply) ? <MarkRead messageId={m.id} /> : null}
+      {copy && copy.direction === "INBOUND" && (unread || copy.read === false) ? (
+        <MarkRead messageId={m.id} mailboxId={copy.mailboxId} />
+      ) : null}
       <div className="space-y-4 rounded-2xl border border-line bg-surface p-4 shadow-panel sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <h2 id="mail-subject" className="min-w-0 break-words text-lg font-semibold text-ink">
@@ -486,20 +520,12 @@ function MessagePane({
           </h2>
           <div className="flex shrink-0 flex-wrap gap-2">
             {canReply ? (
-              <Link
-                key="reply"
-                href={`/crm/email/compose?replyTo=${encodeURIComponent(m.id)}`}
-                className={buttonStyles.primary}
-              >
+              <Link key="reply" href={replyHref(false)} className={buttonStyles.primary}>
                 {t("crmEmail.message.reply")}
               </Link>
             ) : null}
             {canReply && m.to.length + m.cc.length > 1 ? (
-              <Link
-                key="all"
-                href={`/crm/email/compose?replyTo=${encodeURIComponent(m.id)}&all=1`}
-                className={buttonStyles.secondary}
-              >
+              <Link key="all" href={replyHref(true)} className={buttonStyles.secondary}>
                 {t("crmEmail.message.replyAll")}
               </Link>
             ) : null}
@@ -543,12 +569,33 @@ function MessagePane({
               {t("crmEmail.timeline.possibleDuplicate")}
             </StatusPill>
           ) : null}
-          {inMyMailboxes.map((b) => (
-            <span key={b.id} className="text-xs text-ink-3">
-              {t("crmEmail.message.inMyMailbox", { address: b.address })}
+          {copy ? (
+            <span key="copy" className="text-xs text-ink-3">
+              {copy.direction === "INBOUND"
+                ? t("crmEmail.message.copyReceived", { address: copy.address })
+                : t("crmEmail.message.copySent", { address: copy.address })}
             </span>
-          ))}
+          ) : null}
         </p>
+        {copy ? <ReadState key="read" messageId={m.id} copy={copy} /> : null}
+        {others.length ? (
+          <div key="others" className="text-xs text-ink-3">
+            <span>{t("crmEmail.message.otherCopies")} </span>
+            {others.map((c, i) => (
+              <span key={c.mailboxId}>
+                {i > 0 ? <span key="sep">, </span> : null}
+                <Link
+                  href={mailHref(folder, { ...query, m: m.id, mb: c.mailboxId })}
+                  className="font-medium text-petrol-strong underline underline-offset-2"
+                >
+                  {c.direction === "INBOUND"
+                    ? t("crmEmail.message.copyReceived", { address: c.address })
+                    : t("crmEmail.message.copySent", { address: c.address })}
+                </Link>
+              </span>
+            ))}
+          </div>
+        ) : null}
         <MessageBody html={m.bodyHtml} text={m.bodyText} t={t} />
         {m.attachments.length ? (
           <section key="att" aria-label={t("crmEmail.message.attachments")} className="space-y-1">
@@ -730,7 +777,8 @@ export async function MailScreen({
       : Promise.resolve(null),
     q.m && folder !== "outbox"
       ? serverRead(
-          `${ADMIN_CRM_EMAIL_API}/messages/${encodeURIComponent(q.m)}`,
+          `${ADMIN_CRM_EMAIL_API}/messages/${encodeURIComponent(q.m)}` +
+            (q.mb ? `?mailboxId=${encodeURIComponent(q.mb)}` : ""),
           CrmEmailMessageResponseSchema,
         )
       : Promise.resolve(null),

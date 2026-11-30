@@ -56,6 +56,8 @@ const SAME_IN_TR = new Set([
   "crmEmail.imap.servers",
   "crmEmail.imap.starttls",
   "crmEmail.imap.tls",
+  // DP-393: a counter at its limit ("100+"): a number and a sign.
+  "crmEmail.client.countMax",
   // CRM R1: "Site" (the same word in Turkish).
   "crmMeetings.fields.siteId",
   // CRM R4: "Site" and "Normal" (the same words in Turkish).

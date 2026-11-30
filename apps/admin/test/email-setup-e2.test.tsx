@@ -67,6 +67,7 @@ const imapBox = (over: Partial<CrmMailbox> = {}): CrmMailbox => ({
   disconnectedAt: null,
   canDisconnect: true,
   sendScope: true,
+  readScope: false,
   server: {
     imap: { host: "mail.firma.com.tr", port: 993, security: "tls" },
     smtp: { host: "mail.firma.com.tr", port: 587, security: "starttls" },

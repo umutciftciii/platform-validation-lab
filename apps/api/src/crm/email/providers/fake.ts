@@ -19,10 +19,18 @@
  * with the same Message-ID ("new_id", Graph's Sent Items) or not at all ("none"). `failNext` with
  * a send code refuses the next send; `outcome_unknown` stores the copy and then loses the answer
  * (a timeout). `nextAccount(…, { send: false })` signs in with a read-only consent.
+ *
+ * DP-392: read state. A delivered message carries `seen` (absent: the provider does not say).
+ * A consent asked with `readSync` grants changing it unless `nextAccount(…, { read: false })`.
+ * `setSeenAtProvider` is the owner reading (or marking unread) in the provider's own app: the next
+ * current page reports it in `reads`. `setRead` (the CRM's change) records every write in
+ * `readWrites` and reports it back the same way (an echo the store must ignore); `failNext` with
+ * `{ stream: "read" }` fails the next `setRead` (permission_denied: per item; others: the call).
  */
 import type { CrmMailboxProvider } from "@dream/contracts";
 import {
   MailProviderError,
+  type AuthorizeInput,
   type CallOptions,
   type CurrentInput,
   type CurrentPage,
@@ -34,6 +42,8 @@ import {
   type OutgoingMail,
   type ProviderErrorDetail,
   type ProviderMessage,
+  type ReadPush,
+  type ReadPushOutcome,
   type SentMail,
   type TokenSet,
 } from "./types.js";
@@ -45,13 +55,20 @@ export type FakeFailureDetail = ProviderErrorDetail & {
   status?: number;
   /** EMAIL-SETUP E3: read this many messages of the page first, then refuse (a cut page). */
   afterMessages?: number;
-  /** EMAIL-SETUP E3: only that stream's next call fails (default: the next call of either). */
-  stream?: "current" | "history";
+  /**
+   * EMAIL-SETUP E3: only that stream's next call fails (default: the next call of either).
+   * DP-392: "read" — only the next `setRead` (never taken by another call).
+   */
+  stream?: "current" | "history" | "read";
 };
 
 export class FakeMailServer {
-  private readonly accounts = new Map<string, { address: string; send: boolean }[]>();
-  private readonly codes = new Map<string, { address: string; send: boolean }>();
+  private readonly accounts = new Map<string, FakeAccount[]>();
+  private readonly codes = new Map<string, FakeAccount>();
+  /** DP-392: read-state changes at the provider, reported by the next current page. */
+  private readonly readChanges = new Map<string, { providerMessageId: string; seen: boolean }[]>();
+  /** DP-392: every read state the CRM set at the provider (tests count the writes). */
+  readonly readWrites: { address: string; providerMessageId: string; seen: boolean }[] = [];
   private readonly boxes = new Map<string, ProviderMessage[]>();
   private readonly failures = new Map<string, { code: FakeFailure; detail: FakeFailureDetail }[]>();
   /** CRM R3: every e-mail the fake accepted (tests read recipients, subject, reply, MIME-free). */
@@ -67,9 +84,17 @@ export class FakeMailServer {
   readonly calls: { address: string; stream: "current" | "history"; cursor: string | null }[] = [];
 
   /** The account the next consent of this provider signs in as. */
-  nextAccount(provider: CrmMailboxProvider, address: string, grant: { send?: boolean } = {}): void {
+  nextAccount(
+    provider: CrmMailboxProvider,
+    address: string,
+    grant: { send?: boolean; read?: boolean } = {},
+  ): void {
     const list = this.accounts.get(provider) ?? [];
-    list.push({ address: address.toLowerCase(), send: grant.send ?? true });
+    list.push({
+      address: address.toLowerCase(),
+      send: grant.send ?? true,
+      read: grant.read ?? true,
+    });
     this.accounts.set(provider, list);
   }
 
@@ -78,13 +103,14 @@ export class FakeMailServer {
     const account = queued?.shift() ?? {
       address: `fake.${provider.toLowerCase()}.${++this.counter}@mailbox.test`,
       send: true,
+      read: true,
     };
     const code = `fake-code-${provider.toLowerCase()}-${++this.counter}`;
     this.codes.set(code, account);
     return code;
   }
 
-  accountOfCode(code: string): { address: string; send: boolean } | undefined {
+  accountOfCode(code: string): FakeAccount | undefined {
     const account = this.codes.get(code);
     this.codes.delete(code);
     return account;
@@ -126,17 +152,54 @@ export class FakeMailServer {
    */
   takeFailureDetail(
     address: string,
-    stream?: "current" | "history",
+    stream?: "current" | "history" | "read",
   ): { code: FakeFailure; detail: FakeFailureDetail } | undefined {
     const list = this.failures.get(address);
     if (!list) return undefined;
-    const i = list.findIndex((f) => !f.detail.stream || !stream || f.detail.stream === stream);
+    // DP-392: a "read" failure is taken by `setRead` only, and `setRead` takes no other.
+    const i = list.findIndex((f) =>
+      stream === "read" || f.detail.stream === "read"
+        ? f.detail.stream === stream
+        : !f.detail.stream || !stream || f.detail.stream === stream,
+    );
     return i < 0 ? undefined : list.splice(i, 1)[0];
   }
 
   messages(address: string): readonly ProviderMessage[] {
     return this.boxes.get(address) ?? [];
   }
+
+  /** DP-392: the read state at the provider changes (the owner used the provider's own app). */
+  setSeenAtProvider(address: string, providerMessageId: string, seen: boolean): void {
+    const key = address.toLowerCase();
+    const m = this.boxes.get(key)?.find((x) => x.providerMessageId === providerMessageId);
+    if (!m) throw new Error(`fake: no message ${providerMessageId} in ${key}`);
+    m.seen = seen;
+    const list = this.readChanges.get(key) ?? [];
+    list.push({ providerMessageId, seen });
+    this.readChanges.set(key, list);
+  }
+
+  /** DP-392: the read state at the provider (undefined: not told). */
+  seenAtProvider(address: string, providerMessageId: string): boolean | undefined {
+    return this.boxes
+      .get(address.toLowerCase())
+      ?.find((x) => x.providerMessageId === providerMessageId)?.seen;
+  }
+
+  /** DP-392: the changes since the last current page (the page reports them). */
+  takeReadChanges(address: string): { providerMessageId: string; seen: boolean }[] {
+    const list = this.readChanges.get(address) ?? [];
+    this.readChanges.delete(address);
+    return list;
+  }
+}
+
+interface FakeAccount {
+  address: string;
+  send: boolean;
+  /** DP-392: a consent asked with readSync grants changing the read state. */
+  read: boolean;
 }
 
 const addressOfToken = (token: string): string => {
@@ -151,7 +214,7 @@ export class FakeMailAdapter implements MailProviderAdapter {
     private readonly server: FakeMailServer,
   ) {}
 
-  authorizeUrl(input: { state: string; codeChallenge: string; redirectUri: string }): string {
+  authorizeUrl(input: AuthorizeInput): string {
     const q = new URLSearchParams({
       state: input.state,
       code: this.server.issueCode(this.provider),
@@ -159,7 +222,10 @@ export class FakeMailAdapter implements MailProviderAdapter {
     return `${input.redirectUri}?${q.toString()}`;
   }
 
-  async exchangeCode(input: { code: string }): Promise<TokenSet & GrantedAccess> {
+  async exchangeCode(input: {
+    code: string;
+    readSync?: boolean;
+  }): Promise<TokenSet & GrantedAccess> {
     if (input.code.includes("denied")) throw new MailProviderError("consent_denied");
     const account = this.server.accountOfCode(input.code);
     if (!account) throw new MailProviderError("invalid_grant", 400);
@@ -168,6 +234,7 @@ export class FakeMailAdapter implements MailProviderAdapter {
       refreshToken: `fake-refresh:${account.address}`,
       expiresAt: Date.now() + 3_600_000,
       canSend: account.send,
+      canMarkRead: input.readSync === true && account.read,
     };
   }
 
@@ -261,7 +328,13 @@ export class FakeMailAdapter implements MailProviderAdapter {
     for (let i = from; i < all.length && indexes.length < input.pageSize; i++) indexes.push(i);
     const messages = await this.read(all, indexes, input, cut, cursor as string, opts);
     const next = from + indexes.length;
-    return { messages, cursor: `c:${next}`, more: next < all.length };
+    const reads = this.server.takeReadChanges(address);
+    return {
+      messages,
+      cursor: `c:${next}`,
+      more: next < all.length,
+      ...(reads.length ? { reads } : {}),
+    };
   }
 
   private fix(all: readonly ProviderMessage[], seen: number, input: CurrentInput): CurrentPage {
@@ -377,5 +450,39 @@ export class FakeMailAdapter implements MailProviderAdapter {
   async revoke(token: string): Promise<boolean> {
     this.server.revoked.push(token);
     return true;
+  }
+
+  async setRead(
+    accessToken: string,
+    items: ReadPush[],
+    opts?: CallOptions,
+  ): Promise<ReadPushOutcome[]> {
+    const address = addressOfToken(accessToken);
+    if (opts?.meter) opts.meter.requests += items.length;
+    const failure = this.server.takeFailureDetail(address, "read");
+    if (failure && failure.code !== "permission_denied") {
+      throw new MailProviderError(
+        failure.code === "outcome_unknown" ? "timeout" : failure.code,
+        failure.detail.status ?? null,
+        failure.detail,
+      );
+    }
+    return items.map((item) => {
+      if (failure) return "permission_denied";
+      if (this.server.seenAtProvider(address, item.providerMessageId) === undefined) {
+        const held = this.server
+          .messages(address)
+          .some((m) => m.providerMessageId === item.providerMessageId);
+        if (!held) return "gone";
+      }
+      this.server.readWrites.push({
+        address,
+        providerMessageId: item.providerMessageId,
+        seen: item.seen,
+      });
+      // The provider reports its own change back (the store must not apply it twice).
+      this.server.setSeenAtProvider(address, item.providerMessageId, item.seen);
+      return "done";
+    });
   }
 }

@@ -71,6 +71,8 @@ const KNOWN_CODES = [
   "tls_required",
   "server_not_allowed",
   "connection_failed",
+  // DP-392: a read change whose copy is no longer at the provider
+  "not_found",
 ] as const;
 
 /** EMAIL-SETUP E2: the success text of the IMAP wizard. */
@@ -134,6 +136,8 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
   const [historyDays, setHistoryDays] = useState<CrmEmailHistoryDays>(
     CRM_EMAIL_DEFAULT_HISTORY_DAYS,
   );
+  /** DP-392: ask for the read-state permission too (off: never asked for silently). */
+  const [readSync, setReadSync] = useState(false);
   const router = useRouter();
 
   async function connect(e: FormEvent, provider: CrmMailboxProvider) {
@@ -148,7 +152,7 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
     }
     setBusy(provider);
     setError(null);
-    const res = await startConnect(siteId, provider, historyDays);
+    const res = await startConnect(siteId, provider, historyDays, readSync);
     if (!res.ok) {
       setBusy(null);
       setError(res.message || t("crmEmail.connect.failed"));
@@ -199,6 +203,25 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
           {t("crmEmail.connect.historyHint")}
         </p>
       </Field>
+      <div className="flex items-start gap-2">
+        <input
+          id={`${id}-read-sync`}
+          type="checkbox"
+          checked={readSync}
+          onChange={(e) => setReadSync(e.target.checked)}
+          disabled={busy !== null}
+          aria-describedby={`${id}-read-sync-hint`}
+          className="mt-0.5 size-4 shrink-0 accent-petrol"
+        />
+        <div className="min-w-0">
+          <label htmlFor={`${id}-read-sync`} className="text-sm font-medium text-ink">
+            {t("crmEmail.connect.readSyncLabel")}
+          </label>
+          <p id={`${id}-read-sync-hint`} className="mt-0.5 text-xs text-ink-3">
+            {t("crmEmail.connect.readSyncHint")}
+          </p>
+        </div>
+      </div>
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {overview.providers.map((p) => (
           <li
@@ -441,8 +464,12 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
     router.refresh();
   }
 
-  /** CRM R3: the same consent again (send scope); the provider comes back to the callback page. */
-  async function reapprove(m: CrmMailbox) {
+  /**
+   * CRM R3: the same consent again (send scope); the provider comes back to the callback page.
+   * DP-392: a mailbox with read synchronisation asks for it again (never dropped silently);
+   * `readSync` turns it on.
+   */
+  async function reapprove(m: CrmMailbox, readSync = m.readScope) {
     if (m.provider === "IMAP") {
       setError(null);
       setDone(null);
@@ -452,7 +479,12 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
     setApproving(m.id);
     setError(null);
     setDone(null);
-    const res = await startConnect(m.siteId, m.provider as "GMAIL" | "MICROSOFT");
+    const res = await startConnect(
+      m.siteId,
+      m.provider as "GMAIL" | "MICROSOFT",
+      undefined,
+      readSync,
+    );
     if (!res.ok) {
       setApproving(null);
       setError(res.message || t("crmEmail.connect.failed"));
@@ -508,6 +540,13 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                     {m.sendScope
                       ? t("crmEmail.mailboxes.canSend")
                       : t("crmEmail.mailboxes.readOnly")}
+                  </StatusPill>
+                ) : null}
+                {m.status !== "DISCONNECTED" ? (
+                  <StatusPill key="read" tone={m.readScope ? "petrol" : "neutral"}>
+                    {m.readScope
+                      ? t("crmEmail.mailboxes.readSyncOn")
+                      : t("crmEmail.mailboxes.readSyncOff")}
                   </StatusPill>
                 ) : null}
                 {m.canDisconnect ? (
@@ -600,6 +639,23 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                     {t("crmEmail.mailboxes.reapproveHint")}
                   </span>
                 ) : null}
+              </div>
+            ) : null}
+            {m.mine &&
+            m.provider !== "IMAP" &&
+            !m.readScope &&
+            m.status !== "REAUTH_REQUIRED" &&
+            m.status !== "DISCONNECTED" ? (
+              <div key="read-sync" className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={approving !== null}
+                  onClick={() => void reapprove(m, true)}
+                  className={buttonStyles.secondary}
+                >
+                  <span>{t("crmEmail.mailboxes.enableReadSync")}</span>
+                </button>
+                <span className="text-xs text-ink-3">{t("crmEmail.mailboxes.readSyncHint")}</span>
               </div>
             ) : null}
             {editing === m.id ? (

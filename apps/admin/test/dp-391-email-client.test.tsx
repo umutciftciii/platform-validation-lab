@@ -14,6 +14,7 @@ import {
   type CrmEmailOverviewResponse,
   type CrmMailbox,
   type EmailSendPolicyResponse,
+  type CrmEmailCopy,
 } from "@dream/contracts";
 import { LocaleProvider } from "../components/i18n/locale-provider";
 import type { AdminLocale } from "../lib/i18n/config";
@@ -53,6 +54,17 @@ vi.mock("next/navigation", () => ({
 const ME = "0190f3a0-0000-7000-8000-000000009100";
 const BV = "0190f3a0-0000-7000-8000-000000000001";
 const BOX = "0190f3a0-0000-7000-8000-000000000a01";
+/** DP-392 / DP-393: the copy shown (received in the caller's sales mailbox). */
+const COPY: CrmEmailCopy = {
+  mailboxId: BOX,
+  address: "sales@dream.test",
+  provider: "GMAIL",
+  direction: "INBOUND",
+  read: true,
+  readSync: null,
+  readSyncError: null,
+  readScope: false,
+};
 const BOX2 = "0190f3a0-0000-7000-8000-000000000a02";
 const MSG = "0190f3a0-0000-7000-8000-000000000b01";
 const MSG2 = "0190f3a0-0000-7000-8000-000000000b02";
@@ -94,6 +106,7 @@ const mailbox = (over: Partial<CrmMailbox> = {}): CrmMailbox => ({
   disconnectedAt: null,
   canDisconnect: true,
   sendScope: true,
+  readScope: false,
   server: null,
   ...over,
 });
@@ -132,6 +145,7 @@ const summary = (over: Record<string, unknown> = {}) => ({
   cc: [],
   sentAt: AT,
   direction: "INBOUND" as const,
+  mailboxId: BOX as string | null,
   snippet: "Please send samples",
   attachmentCount: 0,
   possibleDuplicateOf: null,
@@ -168,6 +182,8 @@ const MESSAGE: CrmEmailMessageResponse = {
   thread: [summary({ id: MSG2, subject: "Re: Base oil samples", direction: "OUTBOUND" })],
   canLink: true,
   inMyMailboxes: [{ id: BOX, address: "sales@dream.test" }],
+  copies: [COPY],
+  copy: COPY,
 };
 
 function html(node: ReactElement, locale: AdminLocale = "en"): string {
@@ -263,11 +279,12 @@ describe("DP-391 the mail client", () => {
     const out = await inbox({ account: BOX2 });
     expect(out).toContain("All accounts");
     expect(out).toMatch(/<a aria-current="page"[^>]*href="\/crm\/email\/inbox\?account=[^"]*a02"/);
-    expect(out).toContain(`href="/crm/email/inbox?account=${BOX2}&amp;m=${MSG}"`);
+    expect(out).toContain(`href="/crm/email/inbox?account=${BOX2}&amp;m=${MSG}&amp;mb=${BOX}"`);
     // An unknown or foreign account id is dropped (never sent to the API).
     expect(mailQuery({ account: "not-a-uuid", m: MSG, rc: "../x" })).toEqual({
       account: null,
       m: MSG,
+      mb: null,
       rc: null,
     });
     expect(mailHref("review", { account: BOX })).toBe("/crm/email/review");
@@ -276,8 +293,10 @@ describe("DP-391 the mail client", () => {
   it("shows the selected message beside the list (wide) or instead of it (narrow), and marks it read", async () => {
     const out = await inbox({ m: MSG });
     expect(out).toContain('id="mail-subject"');
-    expect(out).toContain(`href="/crm/email/compose?replyTo=${MSG}"`);
-    expect(out).toContain(`href="/crm/email/compose?replyTo=${MSG}&amp;all=1"`);
+    expect(out).toContain(`href="/crm/email/compose?replyTo=${MSG}&amp;mailboxId=${BOX}"`);
+    expect(out).toContain(
+      `href="/crm/email/compose?replyTo=${MSG}&amp;mailboxId=${BOX}&amp;all=1"`,
+    );
     expect(out).toContain(`href="/crm/email/messages/${MSG}"`);
     expect(out).toContain("Back to Inbox");
     // The list is hidden below xl while a message is open; the mailbox row (narrow) too.
@@ -498,14 +517,25 @@ describe("DP-391 compose and read state in the browser", () => {
     );
   });
 
-  it("marks a message read through its own route", async () => {
-    const calls: string[] = [];
+  it("marks one copy read (or unread) through its own route (DP-392)", async () => {
+    const calls: { line: string; body: unknown }[] = [];
+    const answer = { outcome: "updated", updated: 1, copy: COPY };
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      calls.push(`${init.method} ${url}`);
-      return new Response(JSON.stringify({ updated: 1 }), { status: 200 });
+      calls.push({ line: `${init.method} ${url}`, body: JSON.parse(String(init.body)) });
+      return new Response(JSON.stringify(answer), { status: 200 });
     });
-    expect(await client.markEmailRead(MSG)).toEqual({ ok: true, data: { updated: 1 } });
-    expect(calls).toEqual([`POST ${ADMIN_CRM_EMAIL_API}/messages/${MSG}/read`]);
+    expect(await client.markEmailRead(MSG, BOX)).toEqual({ ok: true, data: answer });
+    await client.markEmailRead(MSG, BOX, false);
+    expect(calls).toEqual([
+      {
+        line: `POST ${ADMIN_CRM_EMAIL_API}/messages/${MSG}/read`,
+        body: { mailboxId: BOX, read: true },
+      },
+      {
+        line: `POST ${ADMIN_CRM_EMAIL_API}/messages/${MSG}/read`,
+        body: { mailboxId: BOX, read: false },
+      },
+    ]);
   });
 });
 

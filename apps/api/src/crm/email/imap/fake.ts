@@ -25,6 +25,8 @@ import type {
   GrantedAccess,
   MailProviderAdapter,
   OutgoingMail,
+  ReadPush,
+  ReadPushOutcome,
   SentMail,
   TokenSet,
 } from "../providers/types.js";
@@ -121,6 +123,23 @@ export class FakeImapAdapter implements MailProviderAdapter {
     opts: CallOptions & { prepared?: (internetMessageId: string) => Promise<void> },
   ): Promise<SentMail> {
     return this.inner.send(this.access(accessToken), mail, opts);
+  }
+
+  /** DP-392: IMAP needs no extra consent; a copy without a Message-ID cannot be found. */
+  async setRead(
+    accessToken: string,
+    items: ReadPush[],
+    opts: CallOptions,
+  ): Promise<ReadPushOutcome[]> {
+    const access = this.access(accessToken);
+    const addressable = items.map((i) => i.internetMessageId !== null);
+    const done = await this.inner.setRead(
+      access,
+      items.filter((_, n) => addressable[n]),
+      opts,
+    );
+    let k = 0;
+    return items.map((_, n) => (addressable[n] ? (done[k++] as ReadPushOutcome) : "unsupported"));
   }
 }
 

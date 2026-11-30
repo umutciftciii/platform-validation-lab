@@ -69,6 +69,12 @@ export const CRM_EMAIL_SEND_LIMITS = {
 /** CRM R3: attempts of one send (the first and the retries). */
 export const CRM_EMAIL_SEND_ATTEMPTS = 5;
 export const CRM_EMAIL_REVIEW_PAGE_SIZE = 30;
+/**
+ * DP-393: the folder counters count at most this many (one more is counted, so the console can
+ * say "100+" / "1000+" instead of a number that looks exact).
+ */
+export const CRM_EMAIL_REVIEW_COUNT_MAX = 100;
+export const CRM_EMAIL_UNREAD_COUNT_MAX = 1000;
 /** Characters of a message's text shown in lists and the timeline. */
 export const CRM_EMAIL_SNIPPET_MAX = 280;
 
@@ -342,6 +348,12 @@ export const CrmMailboxSchema = z.strictObject({
   canDisconnect: z.boolean(),
   /** CRM R3: the last consent granted sending (else the owner approves again to send). */
   sendScope: z.boolean(),
+  /**
+   * DP-392 (ADR-032 D25): read states the owner changes in the CRM are also set at the provider
+   * (the last consent covers it: gmail.modify / Mail.ReadWrite; IMAP always). False: they stay
+   * in the CRM until the owner approves again with read synchronisation.
+   */
+  readScope: z.boolean(),
   /** EMAIL-SETUP E2: an IMAP mailbox's server settings, for its owner only (else null). */
   server: CrmMailboxServerSchema.nullable(),
   /** EMAIL-SETUP E3: the synchronisation streams. */
@@ -390,7 +402,10 @@ export const CrmEmailOverviewResponseSchema = z.strictObject({
   mailboxes: z.array(CrmMailboxSchema),
   /** Synchronisation interval in seconds (0: the worker does not run in this deployment). */
   syncIntervalSeconds: z.number().int().nonnegative(),
-  /** Unlinked or suggested messages waiting in the caller's mailboxes (at most 100 counted). */
+  /**
+   * Unlinked or suggested messages waiting in the caller's mailboxes. DP-393: at most
+   * CRM_EMAIL_REVIEW_COUNT_MAX + 1 counted (more than the maximum: the console shows "100+").
+   */
   reviewCount: z.number().int().nonnegative(),
   /**
    * CRM R3: the deployment's set-up, told apart from the module switch: the module is on (this
@@ -421,7 +436,10 @@ export const CrmEmailOverviewResponseSchema = z.strictObject({
   }),
   /** CRM R3: the caller's sends that failed and wait for a retry (at most 100 counted). */
   failedSends: z.number().int().nonnegative(),
-  /** DP-391: unread received e-mails in the caller's mailboxes (at most 1000 counted). */
+  /**
+   * DP-391: unread received e-mails in the caller's mailboxes. DP-393: at most
+   * CRM_EMAIL_UNREAD_COUNT_MAX + 1 counted (the console shows "1000+").
+   */
   unreadCount: z.number().int().nonnegative(),
 });
 export type CrmEmailOverviewResponse = z.infer<typeof CrmEmailOverviewResponseSchema>;
@@ -435,6 +453,11 @@ export const CrmEmailConnectInputSchema = z.strictObject({
    * approving an existing mailbox again: its period is kept.
    */
   historyDays: CrmEmailHistoryDaysSchema.optional(),
+  /**
+   * DP-392: also ask for the permission to change the read state at the provider (Gmail
+   * gmail.modify, Microsoft Mail.ReadWrite). Never added to an existing consent without this.
+   */
+  readSync: z.boolean().optional(),
 });
 export const CrmEmailConnectResponseSchema = z.strictObject({
   /** The provider's consent page; the browser goes there and comes back to the callback page. */
@@ -481,8 +504,14 @@ export const CrmEmailMessageSummarySchema = z.strictObject({
   to: z.array(z.string()),
   cc: z.array(z.string()),
   sentAt: IsoDate,
-  /** As seen from the mailbox it was found in (received or sent). */
+  /**
+   * As seen from the mailbox it was found in (received or sent). DP-393: from the copy named by
+   * `mailboxId` — an e-mail sent from one of the caller's mailboxes to another is received in
+   * the Inbox and sent in Sent.
+   */
   direction: z.enum(["INBOUND", "OUTBOUND"]),
+  /** DP-393: the caller's mailbox whose copy this view is of (null: not in their mailboxes). */
+  mailboxId: UuidSchema.nullable(),
   snippet: z.string(),
   attachmentCount: z.number().int().nonnegative(),
   /** A possible repeat of an e-mail logged by hand (both are kept). */
@@ -503,6 +532,28 @@ export const CrmEmailLinkSchema = z.strictObject({
 });
 export type CrmEmailLink = z.infer<typeof CrmEmailLinkSchema>;
 
+/** DP-392 (ADR-032 D25): what became of a read change at the provider (null: nothing waits). */
+export const CrmEmailReadSyncSchema = z.enum(["PENDING", "FAILED", "NO_PERMISSION", "UNSUPPORTED"]);
+export type CrmEmailReadSync = z.infer<typeof CrmEmailReadSyncSchema>;
+
+/** DP-392 / DP-393: one copy of the e-mail in one of the caller's own mailboxes. */
+export const CrmEmailCopySchema = z.strictObject({
+  mailboxId: UuidSchema,
+  address: z.string(),
+  provider: CrmMailboxProviderSchema,
+  /** Received in this mailbox or sent from it. */
+  direction: z.enum(["INBOUND", "OUTBOUND"]),
+  /** Received copies: read in the CRM (null for sent copies). */
+  read: z.boolean().nullable(),
+  /** The last change of the CRM at the provider (null: nothing waits or failed). */
+  readSync: CrmEmailReadSyncSchema.nullable(),
+  /** A reason code of FAILED / NO_PERMISSION (`permission_denied`, `not_found`, …). */
+  readSyncError: z.string().nullable(),
+  /** The mailbox's consent covers the read state (see CrmMailbox.readScope). */
+  readScope: z.boolean(),
+});
+export type CrmEmailCopy = z.infer<typeof CrmEmailCopySchema>;
+
 export const CrmEmailMessageResponseSchema = z.strictObject({
   /** The message's site (links name people and companies of this site only). */
   siteId: UuidSchema,
@@ -522,6 +573,10 @@ export const CrmEmailMessageResponseSchema = z.strictObject({
   canLink: z.boolean(),
   /** The caller's own mailboxes the message was found in. */
   inMyMailboxes: z.array(z.strictObject({ id: UuidSchema, address: z.string() })),
+  /** DP-392 / DP-393: the copies in the caller's own mailboxes (received ones first). */
+  copies: z.array(CrmEmailCopySchema),
+  /** The copy this view is of (`message.mailboxId`; null: not in the caller's mailboxes). */
+  copy: CrmEmailCopySchema.nullable(),
 });
 export type CrmEmailMessageResponse = z.infer<typeof CrmEmailMessageResponseSchema>;
 
@@ -664,6 +719,24 @@ export const CrmEmailComposeResponseSchema = z.strictObject({
   replyTo: z
     .strictObject({ id: UuidSchema, subject: z.string(), mailboxId: UuidSchema })
     .nullable(),
+  /**
+   * DP-393: the e-mail answered is in several of the caller's own mailboxes and no copy was named
+   * (`mailboxId`): the author chooses which copy to answer (nothing is filled in until then).
+   * Empty otherwise.
+   */
+  replyCopies: z.array(
+    z.strictObject({
+      mailboxId: UuidSchema,
+      address: z.string(),
+      direction: z.enum(["INBOUND", "OUTBOUND"]),
+    }),
+  ),
+  /**
+   * DP-393: no recipient could be chosen safely — everyone the reply could go to is one of the
+   * caller's own addresses (an e-mail between their own mailboxes). "To" is left empty and these
+   * are offered for the author to choose (`own`: the caller's own address). Empty otherwise.
+   */
+  recipientChoices: z.array(z.strictObject({ address: z.string(), own: z.boolean() })),
   /** The record has no e-mail address to fill in (the author types one). */
   noAddress: z.boolean(),
   /** Sending is limited to an allow-list in this deployment (DP-391: `sendMode` TEST). */
@@ -745,10 +818,22 @@ export type CrmEmailPersonCreatedResponse = z.infer<typeof CrmEmailPersonCreated
 
 /**
  * `POST /api/v1/admin/crm/email/messages/:id/read`: the caller opened a received e-mail in the
- * CRM (its copies in the caller's own mailboxes become read). Nothing is changed at the provider.
+ * CRM, or marks it read / unread. DP-392 (ADR-032 D25): only the copy in `mailboxId` (one of the
+ * caller's own mailboxes) changes — never another mailbox's or another person's — and the change
+ * is sent to the provider when the mailbox's consent covers it (`copy.readSync`).
  */
+export const CrmEmailReadInputSchema = z.strictObject({
+  mailboxId: UuidSchema,
+  /** true: read (default); false: unread. */
+  read: z.boolean().default(true),
+});
+export type CrmEmailReadInput = z.input<typeof CrmEmailReadInputSchema>;
+
 export const CrmEmailReadResponseSchema = z.strictObject({
-  /** Copies marked read now (0: already read, or not in the caller's mailboxes). */
-  updated: z.number().int().nonnegative(),
+  /** unchanged: the copy already had that state (and nothing failed to retry). */
+  outcome: z.enum(["updated", "unchanged"]),
+  /** Copies changed now (0 or 1; kept for DP-391 callers). */
+  updated: z.number().int().min(0).max(1),
+  copy: CrmEmailCopySchema,
 });
 export type CrmEmailReadResponse = z.infer<typeof CrmEmailReadResponseSchema>;

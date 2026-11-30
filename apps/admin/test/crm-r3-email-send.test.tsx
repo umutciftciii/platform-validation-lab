@@ -13,6 +13,7 @@ import {
   type CrmEmailOutbound,
   type CrmEmailOverviewResponse,
   type CrmTimelineItem,
+  type CrmEmailCopy,
 } from "@dream/contracts";
 import { LocaleProvider } from "../components/i18n/locale-provider";
 import type { AdminLocale } from "../lib/i18n/config";
@@ -53,6 +54,17 @@ vi.mock("next/navigation", () => ({
 const ME = "0190f3a0-0000-7000-8000-000000009100";
 const BV = "0190f3a0-0000-7000-8000-000000000001";
 const BOX = "0190f3a0-0000-7000-8000-000000000a01";
+/** DP-392 / DP-393: the copy shown (received in the caller's sales mailbox). */
+const COPY: CrmEmailCopy = {
+  mailboxId: BOX,
+  address: "sales@dream.test",
+  provider: "GMAIL",
+  direction: "INBOUND",
+  read: true,
+  readSync: null,
+  readSyncError: null,
+  readScope: false,
+};
 const BOX2 = "0190f3a0-0000-7000-8000-000000000a02";
 const MSG = "0190f3a0-0000-7000-8000-000000000b01";
 const OUT = "0190f3a0-0000-7000-8000-000000000f01";
@@ -96,6 +108,7 @@ const mailbox = (over: Partial<CrmEmailOverviewResponse["mailboxes"][number]> = 
   disconnectedAt: null,
   canDisconnect: true,
   sendScope: true,
+  readScope: false,
   server: null,
   ...over,
 });
@@ -132,6 +145,7 @@ const summary = (over: Record<string, unknown> = {}) => ({
   cc: [],
   sentAt: AT,
   direction: "OUTBOUND" as const,
+  mailboxId: BOX as string | null,
   snippet: "Please find the quote",
   attachmentCount: 0,
   possibleDuplicateOf: null,
@@ -180,6 +194,8 @@ const COMPOSE: CrmEmailComposeResponse = {
   person: { id: PERSON, displayName: "Mira Kaya" },
   company: null,
   replyTo: null,
+  replyCopies: [],
+  recipientChoices: [],
   noAddress: false,
   sendRestricted: true,
   sendMode: "TEST",
@@ -356,10 +372,14 @@ describe("CRM R3 reply and timeline", () => {
       thread: [],
       canLink: false,
       inMyMailboxes: [{ id: BOX, address: "sales@dream.test" }],
+      copies: [COPY],
+      copy: COPY,
     });
     const out = html(await EmailMessagePage({ params: Promise.resolve({ id: MSG }) } as never));
-    expect(out).toContain(`href="/crm/email/compose?replyTo=${MSG}"`);
-    expect(out).toContain(`href="/crm/email/compose?replyTo=${MSG}&amp;all=1"`);
+    expect(out).toContain(`href="/crm/email/compose?replyTo=${MSG}&amp;mailboxId=${BOX}"`);
+    expect(out).toContain(
+      `href="/crm/email/compose?replyTo=${MSG}&amp;mailboxId=${BOX}&amp;all=1"`,
+    );
   });
 
   it("marks an e-mail sent from the CRM and one logged by hand differently", () => {

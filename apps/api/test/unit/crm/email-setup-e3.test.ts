@@ -501,11 +501,19 @@ describe("EMAIL-SETUP E3 helpers", () => {
     expect(openVerifier(JSON.stringify({ v: "VER", d: 30 }))).toEqual({
       verifier: "VER",
       historyDays: 30,
+      readSync: false,
     });
     expect(openVerifier(JSON.stringify({ v: "VER", d: 14 }))).toEqual({
       verifier: "VER",
       historyDays: null,
+      readSync: false,
     });
-    expect(openVerifier("plainVerifier")).toEqual({ verifier: "plainVerifier", historyDays: null });
+    expect(openVerifier("plainVerifier")).toEqual({
+      verifier: "plainVerifier",
+      historyDays: null,
+      readSync: false,
+    });
+    // DP-392: read synchronisation travels the same way.
+    expect(openVerifier(JSON.stringify({ v: "VER", d: 7, r: true })).readSync).toBe(true);
   });
 });

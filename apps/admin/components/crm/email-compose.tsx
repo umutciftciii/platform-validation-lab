@@ -83,7 +83,17 @@ export function composeBody(text: string, quote: string): string {
   return `${text.replace(/\s+$/, "")}${quote}`;
 }
 
-export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
+/**
+ * `replyId`: the e-mail answered (the page's `replyTo`), for the copy choice (DP-393), where the
+ * API names no copy yet.
+ */
+export function ComposeForm({
+  data,
+  replyId = "",
+}: {
+  data: CrmEmailComposeResponse;
+  replyId?: string;
+}) {
   const t = useT();
   const id = useId();
   const usable = data.senders.filter((s) => s.blocked === null);
@@ -148,6 +158,30 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
       return;
     }
     setResult(res.data);
+  }
+
+  // DP-393: the e-mail is in several of the author's mailboxes (received in one, sent from
+  // another): the author chooses the copy answered before anything is filled in.
+  if (data.replyCopies.length) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-ink">{t("crmEmail.compose.chooseCopy")}</p>
+        <ul className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+          {data.replyCopies.map((c) => (
+            <li key={c.mailboxId}>
+              <Link
+                href={`/crm/email/compose?replyTo=${encodeURIComponent(replyId)}&mailboxId=${encodeURIComponent(c.mailboxId)}`}
+                className={buttonStyles.secondary}
+              >
+                {c.direction === "INBOUND"
+                  ? t("crmEmail.message.copyReceived", { address: c.address })
+                  : t("crmEmail.message.copySent", { address: c.address })}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
   }
 
   if (data.senders.length === 0 || usable.length === 0) {
@@ -217,6 +251,33 @@ export function ComposeForm({ data }: { data: CrmEmailComposeResponse }) {
           ))}
         </select>
       </Field>
+      {data.recipientChoices.length ? (
+        <div
+          key="choose-recipient"
+          role="status"
+          className="space-y-2 rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-sm text-ink"
+        >
+          <p>{t("crmEmail.compose.chooseRecipient")}</p>
+          <ul className="flex flex-wrap gap-2">
+            {data.recipientChoices.map((c) => (
+              <li key={c.address}>
+                <button
+                  type="button"
+                  disabled={locked || splitAddresses(to).ok.includes(c.address)}
+                  onClick={() => setTo([...splitAddresses(to).ok, c.address].join(", "))}
+                  className={buttonStyles.secondary}
+                >
+                  <span className="break-all">
+                    {c.own
+                      ? t("crmEmail.compose.addOwnRecipient", { address: c.address })
+                      : t("crmEmail.compose.addRecipient", { address: c.address })}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <Field
         label={t("crmEmail.compose.to")}
         htmlFor={`${id}-to`}

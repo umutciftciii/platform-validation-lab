@@ -25,6 +25,9 @@ export const crmEmail = {
     list: "Messages",
     unread: "Unread",
     unreadCount: { one: "{count} unread", other: "{count} unread" },
+    /** DP-393: a counter at its maximum ("100+"). */
+    countMax: "{count}+",
+    unreadMany: "{count} unread",
     toPrefix: "To: {list}",
     selectMessage: "Select a message",
     selectMessageText: "Its text, its CRM records and its conversation appear here.",
@@ -116,6 +119,10 @@ export const crmEmail = {
     historyOption: "Last {days} days",
     historyHint:
       "New e-mail appears right after connecting; older e-mail of the chosen period is scanned behind it, at the pace the provider's rate limit allows.",
+    /** DP-392 (ADR-032 D25): ask for the read-state permission too. */
+    readSyncLabel: "Keep read / unread in step with the provider",
+    readSyncHint:
+      "Asks for one more permission (Gmail: modify e-mail; Microsoft 365: read and write mail). Without it, read and unread are kept in the CRM only. IMAP accounts are always kept in step.",
   },
   /** EMAIL-SETUP E1: "My accounts". */
   accounts: {
@@ -157,6 +164,12 @@ export const crmEmail = {
       "A temporary provider error. It will be tried again later; no new approval is needed.",
     reapproveHint:
       "This mailbox was approved for reading only. Approve it again to send from the CRM; its e-mails stay.",
+    /** DP-392: read synchronisation of one mailbox. */
+    readSyncOn: "Read sync on",
+    readSyncOff: "Read state in the CRM only",
+    enableReadSync: "Authorise read sync",
+    readSyncHint:
+      "Needs one more permission at the provider so that read and unread also change there. Your current approval is never widened on its own.",
   },
   sync: {
     title: "Synchronisation",
@@ -216,6 +229,7 @@ export const crmEmail = {
       "The mail server offers no secure connection (STARTTLS). Check the port and security setting.",
     server_not_allowed: "This server address is not allowed. Check the server settings.",
     connection_failed: "The connection to the mail server broke; it will be tried again later.",
+    not_found: "the message is no longer in this mailbox at the provider",
     other: "Synchronisation failed ({code}).",
   },
   review: {
@@ -290,6 +304,26 @@ export const crmEmail = {
     notLinked: "Not linked yet: only the mailbox owner sees this e-mail.",
     reply: "Reply",
     replyAll: "Reply all",
+    /** DP-393: the message page when the message does not exist or cannot be read. */
+    notFound: "Message not found",
+    notFoundText:
+      "The message does not exist, or it is not in one of your mailboxes and not linked to a record you can see.",
+    /** DP-392 / DP-393: the copy shown, read state and the provider. */
+    copyReceived: "Received in {address}",
+    copySent: "Sent from {address}",
+    otherCopies: "Also in your other mailboxes:",
+    markRead: "Mark as read",
+    markUnread: "Mark as unread",
+    marking: "Saving…",
+    readFailed: "The read state could not be saved. Try again.",
+    readSync: {
+      PENDING: "Being set at the provider; it changes there with the next synchronisation.",
+      FAILED: "Could not be changed at the provider ({reason}). Mark it again to try once more.",
+      NO_PERMISSION:
+        "Changed in the CRM only: this mailbox's approval does not cover the read state at the provider. Turn on read sync in the e-mail settings.",
+      UNSUPPORTED:
+        "Changed in the CRM only: this message cannot be found at the provider (it has no Message-ID).",
+    },
   },
   links: {
     title: "Linked to",
@@ -436,6 +470,13 @@ export const crmEmail = {
     failed: "Not sent.",
     existing: "This e-mail was already submitted; its current state is shown.",
     openSent: "Open the sent e-mail",
+    /** DP-393: the copy answered and recipients that could not be chosen safely. */
+    chooseCopy:
+      "This e-mail is in more than one of your mailboxes. Which copy are you replying to?",
+    chooseRecipient:
+      "No recipient was filled in: every address of this e-mail is one of yours. Choose a recipient or type one.",
+    addRecipient: "Add {address}",
+    addOwnRecipient: "Add {address} (your own address)",
     toOutbox: "Go to Sending",
   },
   outbox: {

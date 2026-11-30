@@ -96,11 +96,23 @@ describe("DP-391 the read state", () => {
   });
 
   it("the count's query asks the same per mailbox", () => {
+    // DP-392: DP-391's rule for copies never told, and the known state of the others.
     expect(unreadWhere([{ id: "box-a", connectedAt: connected.toISOString() }])).toEqual([
       {
         sentAt: { gte: connected },
         mailboxes: {
           some: { mailboxId: "box-a", direction: "INBOUND", readAt: null, detachedAt: null },
+        },
+      },
+      {
+        mailboxes: {
+          some: {
+            mailboxId: "box-a",
+            direction: "INBOUND",
+            readAt: null,
+            detachedAt: null,
+            OR: [{ providerSeen: { not: null } }, { readSync: { not: null } }],
+          },
         },
       },
     ]);

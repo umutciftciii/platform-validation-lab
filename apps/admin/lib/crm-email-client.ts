@@ -139,11 +139,14 @@ export const startConnect = (
   siteId: string,
   provider: CrmOAuthMailboxProvider,
   historyDays?: CrmEmailHistoryDays,
+  /** DP-392: also ask for the permission to change the read state at the provider. */
+  readSync?: boolean,
 ) =>
   call<CrmEmailConnectResponse>("POST", `${ADMIN_CRM_EMAIL_API}/connect`, {
     siteId,
     provider,
     ...(historyDays ? { historyDays } : {}),
+    ...(readSync ? { readSync: true } : {}),
   });
 
 export const finishConnect = (body: { state: string; code?: string; error?: string }) =>
@@ -214,9 +217,16 @@ export const imapConnect = (body: CrmImapSettingsInput) =>
 
 // --- DP-391 (ADR-032 D24): the mail client --------------------------------------------------------
 
-/** The caller opened a received e-mail: their own copies of it become read (nothing at the provider). */
-export const markEmailRead = (messageId: string) =>
-  call<CrmEmailReadResponse>("POST", `${ADMIN_CRM_EMAIL_API}/messages/${enc(messageId)}/read`);
+/**
+ * DP-391: the caller opened a received e-mail. DP-392 (ADR-032 D25): or marks it read / unread —
+ * only its copy in `mailboxId` (one of their own mailboxes); sent to the provider when that
+ * mailbox's consent covers the read state.
+ */
+export const markEmailRead = (messageId: string, mailboxId: string, read = true) =>
+  call<CrmEmailReadResponse>("POST", `${ADMIN_CRM_EMAIL_API}/messages/${enc(messageId)}/read`, {
+    mailboxId,
+    read,
+  });
 
 /**
  * DP-391: the recipients a send refused because of the TEST send mode, from the refusal's details

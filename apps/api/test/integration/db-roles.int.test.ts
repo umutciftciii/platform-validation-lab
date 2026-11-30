@@ -576,11 +576,17 @@ describe("DP-103: what can step around row-level security", () => {
       // the send, sent (the copy and its links: the recipients' people by their own or a live
       // lead's address), failed — and the worker's reconciliation of a lost answer.
       { f: "email_mailbox_grant", owner: "dp_owner", lead: false },
+      // DP-392 (ADR-032 D25): whether the consent covers the read state (and the changes that
+      // waited for it queued again).
+      { f: "email_mailbox_grant_read", owner: "dp_owner", lead: false },
       // EMAIL-SETUP E3 (ADR-032 D23): the history period of one's own mailbox before its first
       // run (staff session).
       { f: "email_mailbox_history_window", owner: "dp_owner", lead: false },
-      // DP-391 (ADR-032 D24): the caller's own received copies become read.
+      // DP-391 (ADR-032 D24): the caller's own received copies become read (no longer the API's).
       { f: "email_message_mark_read", owner: "dp_owner", lead: false },
+      // DP-392: one copy (one of the caller's own mailboxes) read or unread, queued for the
+      // provider.
+      { f: "email_message_set_read", owner: "dp_owner", lead: false },
       { f: "email_oauth_start", owner: "dp_owner", lead: false },
       { f: "email_oauth_take", owner: "dp_owner", lead: false },
       { f: "email_outbound_begin", owner: "dp_owner", lead: false },
@@ -600,6 +606,9 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "email_provider_remove", owner: "dp_owner", lead: false },
       { f: "email_provider_save", owner: "dp_owner", lead: false },
       { f: "email_provider_settings", owner: "dp_owner", lead: false },
+      // DP-392: the worker's read changes for the provider (claimed mailbox) and their outcomes.
+      { f: "email_read_sync_claim", owner: "dp_owner", lead: false },
+      { f: "email_read_sync_done", owner: "dp_owner", lead: false },
       { f: "email_rls_has_confirmed_link", owner: "dp_owner", lead: false },
       { f: "email_rls_in_own_mailbox", owner: "dp_owner", lead: false },
       { f: "email_rls_mailbox_is_mine", owner: "dp_owner", lead: false },
@@ -622,6 +631,8 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "email_sync_known", owner: "dp_owner", lead: false },
       { f: "email_sync_probe", owner: "dp_owner", lead: true },
       { f: "email_sync_store", owner: "dp_owner", lead: true },
+      // DP-392: the stream's store, then the provider's read states the page told.
+      { f: "email_sync_store_read", owner: "dp_owner", lead: false },
       { f: "email_sync_store_stream", owner: "dp_owner", lead: false },
       { f: "email_sync_tokens", owner: "dp_owner", lead: false },
       { f: "iam_audit_event_protected_stream", owner: "dp_owner", lead: false },
@@ -990,8 +1001,10 @@ describe("DP-103: what can step around row-level security", () => {
     // EMAIL-SETUP E1: email_provider_owner (is the session's user the system owner) likewise.
     // EMAIL-SETUP E3 (ADR-032 D23): the single-stream worker entry points are no longer the
     // API's (the stream functions call email_sync_store themselves), so nothing bypasses the
-    // stream bookkeeping or a quota wait.
+    // stream bookkeeping or a quota wait. DP-392 (ADR-032 D25): DP-391's email_message_mark_read
+    // (every own copy at once) is no longer the API's either (one copy: email_message_set_read).
     const INTERNAL = [
+      "email_message_mark_read",
       "email_outbound_link",
       "email_provider_owner",
       "email_rls_user_sites",

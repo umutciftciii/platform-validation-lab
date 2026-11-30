@@ -3,9 +3,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ADMIN_CRM_EMAIL_API, CrmEmailMessageResponseSchema } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../../../../components/catalog/parts";
-import { MarkRead } from "../../../../../../components/crm/email-client-actions";
+import { MarkRead, ReadState } from "../../../../../../components/crm/email-client-actions";
 import { EmailLinks } from "../../../../../../components/crm/email-links";
 import { MessageBody, MessageRow } from "../../../../../../components/crm/email-parts";
+import { replyLink } from "../../../../../../components/crm/email-screen";
 import {
   buttonStyles,
   EmptyState,
@@ -33,8 +34,15 @@ const KB = 1024;
  * CRM R3 (ADR-032 D18): Reply / Reply all from the owner's mailbox the e-mail is in.
  * DP-391 (ADR-032 D24): the full-page view of the mail client's message (links from profiles and
  * the timeline); opening a received e-mail marks it read for its owner.
+ * DP-392 / DP-393: as one copy (`?mailboxId=`, else the API's choice): reading, "Mark as unread"
+ * and Reply concern that copy only.
  */
-export default async function EmailMessagePage({ params }: PageProps<"/crm/email/messages/[id]">) {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export default async function EmailMessagePage({
+  params,
+  searchParams,
+}: PageProps<"/crm/email/messages/[id]">) {
   const session = await requireStaffSession();
   if (session.features?.emailTracking !== true) notFound();
   const t = await getTranslator();
@@ -48,8 +56,11 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
     timeZone: ADMIN_TIME_ZONE,
   });
   const { id } = await params;
+  const wanted = (await searchParams)?.["mailboxId"];
+  const mailboxId = typeof wanted === "string" && UUID.test(wanted) ? wanted.toLowerCase() : null;
   const res = await serverRead(
-    `${ADMIN_CRM_EMAIL_API}/messages/${encodeURIComponent(id)}`,
+    `${ADMIN_CRM_EMAIL_API}/messages/${encodeURIComponent(id)}` +
+      (mailboxId ? `?mailboxId=${encodeURIComponent(mailboxId)}` : ""),
     CrmEmailMessageResponseSchema,
   );
   const back = { href: "/crm/email/inbox", label: t("crmEmail.client.folder.inbox") };
@@ -59,8 +70,8 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
         <PageHeader icon="mail" title={t("crmEmail.message.title")} back={back} />
         <div className="rounded-2xl border border-dashed border-line-strong bg-surface">
           {res.status === 404 || res.status === 403 ? (
-            <EmptyState icon="mail" title={t("crm.detail.notFound")}>
-              {t("crm.detail.notFoundText")}
+            <EmptyState icon="mail" title={t("crmEmail.message.notFound")}>
+              {t("crmEmail.message.notFoundText")}
             </EmptyState>
           ) : (
             <ErrorState title={t("crmEmail.page.loadFailed")}>
@@ -71,7 +82,9 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
       </div>
     );
   }
-  const { message: m, links, thread, canLink, inMyMailboxes, siteId } = res.data;
+  const { message: m, links, thread, canLink, inMyMailboxes, siteId, copy, copies } = res.data;
+  const replyHref = (all: boolean) => replyLink(m.id, copy?.mailboxId ?? null, all);
+  const others = copies.filter((c) => c.mailboxId !== copy?.mailboxId);
   const size = (n: number) =>
     n >= KB * KB
       ? `${formatNumber(Math.round((n / KB / KB) * 10) / 10, locale)} MB`
@@ -79,7 +92,9 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
   const linked = links.some((l) => l.confirmed);
   return (
     <div className="space-y-6">
-      {m.direction === "INBOUND" && inMyMailboxes.length ? <MarkRead messageId={m.id} /> : null}
+      {copy && copy.direction === "INBOUND" && copy.read === false ? (
+        <MarkRead messageId={m.id} mailboxId={copy.mailboxId} />
+      ) : null}
       <PageHeader
         icon="mail"
         title={m.subject || t("crmEmail.message.noSubject")}
@@ -87,18 +102,11 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
         actions={
           inMyMailboxes.length ? (
             <span key="reply" className="flex flex-wrap gap-2">
-              <Link
-                href={`/crm/email/compose?replyTo=${encodeURIComponent(m.id)}`}
-                className={buttonStyles.primary}
-              >
+              <Link href={replyHref(false)} className={buttonStyles.primary}>
                 {t("crmEmail.message.reply")}
               </Link>
               {m.to.length + m.cc.length > 1 ? (
-                <Link
-                  key="all"
-                  href={`/crm/email/compose?replyTo=${encodeURIComponent(m.id)}&all=1`}
-                  className={buttonStyles.secondary}
-                >
+                <Link key="all" href={replyHref(true)} className={buttonStyles.secondary}>
                   {t("crmEmail.message.replyAll")}
                 </Link>
               ) : null}
@@ -113,14 +121,39 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
                 ? t("crmEmail.message.inbound")
                 : t("crmEmail.message.outbound")}
             </StatusPill>
-            {inMyMailboxes.map((b) => (
-              <span key={b.id} className="text-xs text-ink-3">
-                {t("crmEmail.message.inMyMailbox", { address: b.address })}
+            {copy ? (
+              <span key="copy" className="text-xs text-ink-3">
+                {copy.direction === "INBOUND"
+                  ? t("crmEmail.message.copyReceived", { address: copy.address })
+                  : t("crmEmail.message.copySent", { address: copy.address })}
               </span>
-            ))}
+            ) : null}
           </span>
         }
       />
+      {copy || others.length ? (
+        <div key="copies" className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-6">
+          {copy ? <ReadState key="read" messageId={m.id} copy={copy} /> : null}
+          {others.length ? (
+            <p key="others" className="text-xs text-ink-3">
+              <span>{t("crmEmail.message.otherCopies")} </span>
+              {others.map((c, i) => (
+                <span key={c.mailboxId}>
+                  {i > 0 ? <span key="sep">, </span> : null}
+                  <Link
+                    href={`/crm/email/messages/${encodeURIComponent(m.id)}?mailboxId=${encodeURIComponent(c.mailboxId)}`}
+                    className="font-medium text-petrol-strong underline underline-offset-2"
+                  >
+                    {c.direction === "INBOUND"
+                      ? t("crmEmail.message.copyReceived", { address: c.address })
+                      : t("crmEmail.message.copySent", { address: c.address })}
+                  </Link>
+                </span>
+              ))}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {m.possibleDuplicateOf ? (
         <p
           key="dup"

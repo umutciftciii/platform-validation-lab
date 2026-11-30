@@ -24,6 +24,11 @@
  *   callback records whether the consent granted sending; the owner's inbox and sent folders list
  *   their mailboxes' e-mails (linked or not). Writing and sending: CrmEmailSendService.
  *
+ * - DP-392 / DP-393 (ADR-032 D25): every view of an e-mail is of one copy — the copy in one of the
+ *   caller's own mailboxes (`mailboxId`): the Inbox shows received copies, Sent sent ones, and
+ *   reading or marking changes that copy only (queued for the provider when the mailbox's consent
+ *   covers it). A consent asked with read synchronisation records that it covers the read state.
+ *
  * Audit events carry ids, counts, providers, outcomes and reason codes — never an address, a
  * subject, a text or a token.
  */
@@ -35,17 +40,21 @@ import {
   CrmEmailPersonCreateInputSchema,
   type CrmEmailPersonCreatedResponse,
   CRM_EMAIL_FOLDER_PAGE_SIZE,
+  CRM_EMAIL_REVIEW_COUNT_MAX,
   CRM_EMAIL_REVIEW_PAGE_SIZE,
   CRM_EMAIL_SNIPPET_MAX,
+  CRM_EMAIL_UNREAD_COUNT_MAX,
   CRM_EMAIL_THREADS_PAGE_SIZE,
   CRM_MAILBOX_PROVIDERS,
   CrmEmailCallbackInputSchema,
   CrmEmailConnectInputSchema,
   CrmEmailLinkInputSchema,
+  CrmEmailReadInputSchema,
   CrmMailboxServerSchema,
   UuidSchema,
   type CrmEmailCallbackResponse,
   type CrmEmailConnectResponse,
+  type CrmEmailCopy,
   type CrmEmailFolder,
   type CrmEmailFolderResponse,
   type CrmEmailLink,
@@ -80,10 +89,11 @@ import {
 import {
   sqlMailboxConnect,
   sqlMailboxGrant,
+  sqlMailboxGrantRead,
   sqlMailboxDisconnect,
   sqlOauthStart,
   sqlMailboxHistoryWindow,
-  sqlMessageMarkRead,
+  sqlMessageSetRead,
   sqlOauthTake,
 } from "./email-sql.js";
 import { openTokens, sealTokens } from "./tokens.js";
@@ -162,17 +172,22 @@ export function syncOf(
 }
 
 /** EMAIL-SETUP E3: the sealed consent verifier and the chosen history period. */
-export function openVerifier(plain: string): { verifier: string; historyDays: number | null } {
+export function openVerifier(plain: string): {
+  verifier: string;
+  historyDays: number | null;
+  /** DP-392: the consent page asked for the read-state permission too. */
+  readSync: boolean;
+} {
   try {
-    const o = JSON.parse(plain) as { v?: unknown; d?: unknown };
+    const o = JSON.parse(plain) as { v?: unknown; d?: unknown; r?: unknown };
     if (o && typeof o.v === "string") {
       const d = o.d === 7 || o.d === 30 || o.d === 90 ? o.d : null;
-      return { verifier: o.v, historyDays: d };
+      return { verifier: o.v, historyDays: d, readSync: o.r === true };
     }
   } catch {
     // A consent started before E3: the verifier alone.
   }
-  return { verifier: plain, historyDays: null };
+  return { verifier: plain, historyDays: null, readSync: false };
 }
 
 const conflict = (rule: string, path = "email") => new ApiError("CONFLICT_STATE", [{ path, rule }]);
@@ -196,6 +211,7 @@ const MAILBOX_SELECT = {
   connectedAt: true,
   disconnectedAt: true,
   sendScope: true,
+  readScope: true,
   serverSettings: true,
   // EMAIL-SETUP E3: the two streams.
   historyState: true,
@@ -293,47 +309,112 @@ function serverOf(raw: unknown): CrmMailboxServer | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Keyset cursor of the review list: (sentAt, id) of the last row. */
 /**
  * DP-391: "unread" — a received copy in one of the caller's mailboxes, not opened in the CRM, not
- * detached, sent after that mailbox was connected (the history scan's older mail counts as read).
- * One condition per mailbox (each has its own connection time); OR them in a message query.
+ * detached. DP-392 (ADR-032 D25): read state per copy; a copy whose provider state or CRM change
+ * is known follows it; a copy never told (stored before DP-392) keeps DP-391's rule: unread only
+ * when sent after its mailbox was connected (the history scan's older mail counts as read). Two
+ * conditions per mailbox (each has its own connection time); OR them in a message query.
  */
-export function unreadWhere(mine: readonly { id: string; connectedAt: string | Date }[]): {
-  sentAt: { gte: Date };
-  mailboxes: {
-    some: { mailboxId: string; direction: "INBOUND"; readAt: null; detachedAt: null };
-  };
-}[] {
-  return mine.map((m) => ({
-    sentAt: { gte: new Date(m.connectedAt) },
-    mailboxes: {
-      some: { mailboxId: m.id, direction: "INBOUND", readAt: null, detachedAt: null },
+export function unreadWhere(mine: readonly { id: string; connectedAt: string | Date }[]): (
+  | {
+      sentAt: { gte: Date };
+      mailboxes: {
+        some: { mailboxId: string; direction: "INBOUND"; readAt: null; detachedAt: null };
+      };
+    }
+  | {
+      mailboxes: {
+        some: {
+          mailboxId: string;
+          direction: "INBOUND";
+          readAt: null;
+          detachedAt: null;
+          OR: [{ providerSeen: { not: null } }, { readSync: { not: null } }];
+        };
+      };
+    }
+)[] {
+  return mine.flatMap((m) => [
+    {
+      sentAt: { gte: new Date(m.connectedAt) },
+      mailboxes: {
+        some: {
+          mailboxId: m.id,
+          direction: "INBOUND" as const,
+          readAt: null,
+          detachedAt: null,
+        },
+      },
     },
-  }));
+    {
+      mailboxes: {
+        some: {
+          mailboxId: m.id,
+          direction: "INBOUND" as const,
+          readAt: null,
+          detachedAt: null,
+          OR: [{ providerSeen: { not: null } }, { readSync: { not: null } }] as [
+            { providerSeen: { not: null } },
+            { readSync: { not: null } },
+          ],
+        },
+      },
+    },
+  ]);
 }
 
-/** DP-391: the same rule for one listed message (its sightings already selected). */
+/** A copy as the read-state rule needs it. */
+export interface CopyState {
+  mailboxId: string;
+  direction: "INBOUND" | "OUTBOUND";
+  readAt: Date | null;
+  detachedAt: Date | null;
+  providerSeen?: boolean | null;
+  readSync?: string | null;
+}
+
+/** DP-392: the rule for one copy (`since`: its mailbox's connection time; undefined: not mine). */
+export function copyUnread(sentAt: Date, x: CopyState, since: Date | undefined): boolean {
+  return (
+    since !== undefined &&
+    x.direction === "INBOUND" &&
+    x.readAt === null &&
+    x.detachedAt === null &&
+    ((x.providerSeen ?? null) !== null ||
+      (x.readSync ?? null) !== null ||
+      sentAt.getTime() >= since.getTime())
+  );
+}
+
+/** DP-391: the same rule for one listed message (its sightings already selected): any copy. */
 export function isUnread(
   sentAt: Date,
-  sightings: readonly {
-    mailboxId: string;
-    direction: "INBOUND" | "OUTBOUND";
-    readAt: Date | null;
-    detachedAt: Date | null;
-  }[],
+  sightings: readonly CopyState[],
   connectedAt: ReadonlyMap<string, Date>,
 ): boolean {
-  return sightings.some((x) => {
-    const since = connectedAt.get(x.mailboxId);
-    return (
-      since !== undefined &&
-      x.direction === "INBOUND" &&
-      x.readAt === null &&
-      x.detachedAt === null &&
-      sentAt.getTime() >= since.getTime()
-    );
-  });
+  return sightings.some((x) => copyUnread(sentAt, x, connectedAt.get(x.mailboxId)));
+}
+
+/**
+ * DP-393: the copy a folder row is of — a copy of the folder's direction in the caller's
+ * mailboxes; for the Inbox an unread one first (so the row is unread exactly when the folder
+ * counts it, and opening it reads that copy), then the first by mailbox id (stable).
+ */
+export function folderCopy<T extends CopyState>(
+  sentAt: Date,
+  sightings: readonly T[],
+  connectedAt: ReadonlyMap<string, Date>,
+  direction: "INBOUND" | "OUTBOUND",
+): T | undefined {
+  const own = sightings
+    .filter((x) => connectedAt.has(x.mailboxId) && x.direction === direction && !x.detachedAt)
+    .sort((a, b) => a.mailboxId.localeCompare(b.mailboxId));
+  if (direction === "INBOUND") {
+    const unread = own.find((x) => copyUnread(sentAt, x, connectedAt.get(x.mailboxId)));
+    if (unread) return unread;
+  }
+  return own[0];
 }
 
 function encodeCursor(at: Date, id: string): string {
@@ -443,6 +524,8 @@ export class CrmEmailService {
         canDisconnect:
           r.status !== "DISCONNECTED" && ((mine && connect.has(r.siteId)) || manage.has(r.siteId)),
         sendScope: r.sendScope,
+        // DP-392: IMAP needs no consent for the read state (its password covers it).
+        readScope: r.provider === "IMAP" || r.readScope,
         // EMAIL-SETUP E2: an IMAP mailbox's servers, for its owner (who edits them) only.
         server: mine && r.provider === "IMAP" ? serverOf(r.serverSettings) : null,
         sync: syncOf(r, this.config.initialDays),
@@ -456,12 +539,19 @@ export class CrmEmailService {
     return mailbox;
   }
 
+  /**
+   * DP-393: `copy` names the caller's mailbox whose copy the view is of (a folder's copy, the
+   * message page's chosen copy); else the first of the caller's copies, as before.
+   */
   private summary(
     row: SummaryRow,
     access: StaffAccess,
     myMailboxes: ReadonlySet<string>,
+    copy?: string | null,
   ): CrmEmailMessageSummary {
-    const own = row.mailboxes.find((m) => myMailboxes.has(m.mailboxId)) ?? row.mailboxes[0];
+    const mine = row.mailboxes.filter((m) => myMailboxes.has(m.mailboxId));
+    const chosen = (copy ? mine.find((m) => m.mailboxId === copy) : undefined) ?? mine[0];
+    const own = chosen ?? row.mailboxes[0];
     return {
       id: row.id,
       siteKey: this.siteKey(access, row.siteId),
@@ -472,6 +562,7 @@ export class CrmEmailService {
       cc: row.ccAddresses,
       sentAt: row.sentAt.toISOString(),
       direction: own?.direction ?? "INBOUND",
+      mailboxId: chosen?.mailboxId ?? null,
       snippet: snippet(row.bodyText, CRM_EMAIL_SNIPPET_MAX),
       attachmentCount: attachmentsOf(row.attachments).length,
       possibleDuplicateOf: row.duplicateOfActivityId,
@@ -576,7 +667,8 @@ export class CrmEmailService {
               links: { none: { confirmed: true } },
             },
             select: { id: true },
-            take: 100,
+            // DP-393: one more than shown, so the console says "100+".
+            take: CRM_EMAIL_REVIEW_COUNT_MAX + 1,
           })
           .then((r) => r.length),
       );
@@ -589,7 +681,7 @@ export class CrmEmailService {
           .findMany({
             where: { siteId: { in: reviewSites }, OR: unreadWhere(mine) },
             select: { id: true },
-            take: 1000,
+            take: CRM_EMAIL_UNREAD_COUNT_MAX + 1,
           })
           .then((r) => r.length),
       );
@@ -689,9 +781,18 @@ export class CrmEmailService {
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const stateId = randomUUID();
     // EMAIL-SETUP E3: the chosen history period travels with the verifier (sealed, 10 minutes).
+    // DP-392: whether the consent page asks for the read-state permission travels the same way.
+    const readSync = input.readSync === true;
     const sealed = encryptSecret(
       this.config.keyring,
-      Buffer.from(JSON.stringify({ v: verifier, d: input.historyDays ?? null }), "utf8"),
+      Buffer.from(
+        JSON.stringify({
+          v: verifier,
+          d: input.historyDays ?? null,
+          ...(readSync ? { r: true } : {}),
+        }),
+        "utf8",
+      ),
       oauthVerifierAad(stateId),
     );
     const ok = await access.staffData((tx) =>
@@ -710,13 +811,14 @@ export class CrmEmailService {
       resourceId: null,
       siteId,
       permission: MAILBOX_CONNECT,
-      metadata: { provider: input.provider, stateId },
+      metadata: { provider: input.provider, stateId, readSync },
     });
     return {
       authorizeUrl: adapter.authorizeUrl({
         state,
         codeChallenge: challenge,
         redirectUri: this.config.redirectUri,
+        ...(readSync ? { readSync } : {}),
       }),
     };
   }
@@ -753,7 +855,7 @@ export class CrmEmailService {
     if (!adapter || !this.config.keyring || !providerConfigured(this.config, taken.provider)) {
       return fail("provider_not_configured");
     }
-    const { verifier, historyDays } = openVerifier(
+    const { verifier, historyDays, readSync } = openVerifier(
       decryptSecret(this.config.keyring, taken.verifier, oauthVerifierAad(taken.stateId)).toString(
         "utf8",
       ),
@@ -762,12 +864,24 @@ export class CrmEmailService {
     let address: string;
     let sealed: string;
     let canSend = false;
+    let canMarkRead = false;
     try {
-      const { canSend: granted, ...tokens } = await adapter.exchangeCode(
-        { code: input.code, codeVerifier: verifier, redirectUri: this.config.redirectUri },
+      const {
+        canSend: granted,
+        canMarkRead: readGranted,
+        ...tokens
+      } = await adapter.exchangeCode(
+        {
+          code: input.code,
+          codeVerifier: verifier,
+          redirectUri: this.config.redirectUri,
+          ...(readSync ? { readSync } : {}),
+        },
         { signal },
       );
       canSend = granted;
+      // DP-392: only a consent the owner asked for with read synchronisation counts.
+      canMarkRead = readSync && readGranted;
       address = (await adapter.account(tokens.accessToken, { signal })).toLowerCase();
       sealed = sealTokens(
         this.config,
@@ -788,6 +902,11 @@ export class CrmEmailService {
       });
       if (r.mailboxId && (r.outcome === "connected" || r.outcome === "reconnected")) {
         await sqlMailboxGrant(tx, { stateId: taken.stateId, mailboxId: r.mailboxId, canSend });
+        await sqlMailboxGrantRead(tx, {
+          stateId: taken.stateId,
+          mailboxId: r.mailboxId,
+          canMarkRead,
+        });
         // EMAIL-SETUP E3: the period applies only before the mailbox's first run (a mailbox
         // approved again keeps its position and its period).
         // A new mailbox without a choice: 7 days (CRM_EMAIL_DEFAULT_HISTORY_DAYS).
@@ -806,7 +925,13 @@ export class CrmEmailService {
       resourceId: mailboxId,
       siteId: taken.siteId,
       permission: MAILBOX_CONNECT,
-      metadata: { provider: taken.provider, outcome: result.outcome, sendScope: canSend },
+      metadata: {
+        provider: taken.provider,
+        outcome: result.outcome,
+        sendScope: canSend,
+        readSyncAsked: readSync,
+        readScope: canMarkRead,
+      },
     });
     const [mailbox] = await this.mailboxes(access, { id: mailboxId });
     if (!mailbox) throw new ApiError("NOT_FOUND");
@@ -929,24 +1054,111 @@ export class CrmEmailService {
   }
 
   /**
-   * DP-391: the caller opened a received e-mail — its copies in the caller's own mailboxes become
-   * read (email_message_mark_read checks ownership, site and direction). Nothing at the provider.
-   * Not audited per message (opening it is: email.message_viewed).
+   * DP-391: the caller opened a received e-mail. DP-392 (ADR-032 D25): or marks it read / unread —
+   * only the copy in the named mailbox (one of the caller's own; email_message_set_read checks
+   * ownership, site and direction) changes, and the change is queued for the provider when the
+   * mailbox's consent covers it. Not audited per message (opening it is: email.message_viewed).
    */
-  async markRead(ctx: RequestContext, rawId: string): Promise<CrmEmailReadResponse> {
+  async markRead(ctx: RequestContext, rawId: string, body: unknown): Promise<CrmEmailReadResponse> {
     const access = await this.access.begin(ctx);
     if (access.sitesWith(MAILBOX_CONNECT).length === 0) {
       await access.require(MAILBOX_CONNECT, { scope: "platform" }, { type: "crm_email", id: null });
     }
     const id = this.people.id(rawId);
-    const updated = await access.staffData((tx) => sqlMessageMarkRead(tx, id));
-    return { updated };
+    const input = parseBody(CrmEmailReadInputSchema, body ?? {});
+    const mailboxId = input.mailboxId.toLowerCase();
+    const result = await access.staffData((tx) =>
+      sqlMessageSetRead(tx, { messageId: id, mailboxId, read: input.read }),
+    );
+    if (result.outcome === "not_found") {
+      await access.denied(MAILBOX_CONNECT, { type: "crm_email_message", id }, "copy_not_found");
+      throw new ApiError("NOT_FOUND");
+    }
+    const siteIds = access.sitesWith(MAILBOX_CONNECT);
+    const [copy] = await access.crmData({ siteIds, includePlatform: false }, (tx) =>
+      this.copies(tx, id, new Set([mailboxId])),
+    );
+    if (!copy) throw new ApiError("NOT_FOUND");
+    return {
+      outcome: result.outcome,
+      updated: result.outcome === "updated" ? 1 : 0,
+      copy,
+    };
   }
 
-  async message(ctx: RequestContext, rawId: string): Promise<CrmEmailMessageResponse> {
+  /**
+   * DP-392 / DP-393: the copies of one e-mail in the given mailboxes of the caller (not
+   * detached), received ones first, each with its read state and what became of its last change
+   * at the provider.
+   */
+  private async copies(
+    tx: SiteScopedClient,
+    messageId: string,
+    mine: ReadonlySet<string>,
+  ): Promise<CrmEmailCopy[]> {
+    if (mine.size === 0) return [];
+    // Two plain reads (the site scope refuses to-one relations into site-bound models).
+    const rows: (CopyState & {
+      providerSeen: boolean | null;
+      readSync: string | null;
+      readSyncError: string | null;
+    })[] = await tx.crmEmailMailboxMessage.findMany({
+      where: { messageId, mailboxId: { in: [...mine] }, detachedAt: null },
+      select: {
+        mailboxId: true,
+        direction: true,
+        readAt: true,
+        detachedAt: true,
+        providerSeen: true,
+        readSync: true,
+        readSyncError: true,
+      },
+    });
+    if (rows.length === 0) return [];
+    const [message, boxes] = await Promise.all([
+      tx.crmEmailMessage.findFirst({ where: { id: messageId }, select: { sentAt: true } }),
+      tx.crmMailbox.findMany({
+        where: { id: { in: rows.map((r) => r.mailboxId) } },
+        select: { id: true, address: true, provider: true, readScope: true, connectedAt: true },
+      }),
+    ]);
+    if (!message) return [];
+    const byId = new Map(boxes.map((b) => [b.id, b]));
+    return rows
+      .filter((r) => byId.has(r.mailboxId))
+      .map((r) => {
+        const b = byId.get(r.mailboxId)!;
+        return {
+          mailboxId: r.mailboxId,
+          address: b.address,
+          provider: b.provider,
+          direction: r.direction,
+          read: r.direction === "INBOUND" ? !copyUnread(message.sentAt, r, b.connectedAt) : null,
+          readSync: (r.readSync as CrmEmailCopy["readSync"]) ?? null,
+          readSyncError: r.readSyncError,
+          readScope: b.provider === "IMAP" || b.readScope,
+        } satisfies CrmEmailCopy;
+      })
+      .sort(
+        (a, b) =>
+          Number(b.direction === "INBOUND") - Number(a.direction === "INBOUND") ||
+          a.mailboxId.localeCompare(b.mailboxId),
+      );
+  }
+
+  /**
+   * One e-mail. DP-393: as the copy in `mailboxId` (one of the caller's mailboxes) when named;
+   * else an unread received copy, a received one, or the first of the caller's copies.
+   */
+  async message(
+    ctx: RequestContext,
+    rawId: string,
+    query: { mailboxId?: string | undefined } = {},
+  ): Promise<CrmEmailMessageResponse> {
     const access = await this.access.begin(ctx);
     await this.anyAccess(access);
     const id = this.people.id(rawId);
+    const wanted = query.mailboxId ? this.people.id(query.mailboxId) : null;
     const siteIds = this.messageSites(access);
     const mine = await this.myMailboxIds(access, siteIds);
     const found = siteIds.length
@@ -962,14 +1174,13 @@ export class CrmEmailService {
             take: THREAD_MESSAGES_MAX,
             select: SUMMARY_SELECT,
           });
-          const mailboxIds = row.mailboxes.map((m) => m.mailboxId).filter((m) => mine.has(m));
-          const own = mailboxIds.length
-            ? await tx.crmMailbox.findMany({
-                where: { id: { in: mailboxIds } },
-                select: { id: true, address: true },
-              })
-            : [];
-          return { row, thread, links: await this.links(tx, access, row.siteId, row.links), own };
+          const copies = await this.copies(tx, row.id, mine);
+          return {
+            row,
+            thread,
+            links: await this.links(tx, access, row.siteId, row.links),
+            copies,
+          };
         })
       : null;
     if (!found) {
@@ -986,14 +1197,19 @@ export class CrmEmailService {
       metadata: {
         links: found.links.filter((l) => l.confirmed).length,
         suggestions: found.links.filter((l) => !l.confirmed).length,
-        ownMailbox: found.own.length > 0,
+        ownMailbox: found.copies.length > 0,
         accessAssignmentIds: access.grantRefs(EMAIL_READ, [row.siteId]),
       },
     });
+    const copy =
+      (wanted ? found.copies.find((c) => c.mailboxId === wanted) : undefined) ??
+      found.copies.find((c) => c.direction === "INBOUND" && c.read === false) ??
+      found.copies[0] ??
+      null;
     return {
       siteId: row.siteId,
       message: {
-        ...this.summary(row, access, mine),
+        ...this.summary(row, access, mine, copy?.mailboxId),
         bodyText: row.bodyText,
         bodyHtml: row.bodyHtml ? neutralizeHtml(row.bodyHtml) : null,
         attachments: attachmentsOf(row.attachments),
@@ -1001,7 +1217,9 @@ export class CrmEmailService {
       links: found.links,
       thread: found.thread.map((t) => this.summary(t, access, mine)),
       canLink: this.canLink(access, row.siteId),
-      inMyMailboxes: found.own.map((m) => ({ id: m.id, address: m.address })),
+      inMyMailboxes: found.copies.map((c) => ({ id: c.mailboxId, address: c.address })),
+      copies: found.copies,
+      copy,
     };
   }
 
@@ -1044,6 +1262,8 @@ export class CrmEmailService {
               mailboxId: string;
               readAt: Date | null;
               detachedAt: Date | null;
+              providerSeen: boolean | null;
+              readSync: string | null;
             }[];
             links: { confirmed: boolean }[];
             sentFromCrm: boolean;
@@ -1065,7 +1285,14 @@ export class CrmEmailService {
             select: {
               ...SUMMARY_SELECT,
               mailboxes: {
-                select: { direction: true, mailboxId: true, readAt: true, detachedAt: true },
+                select: {
+                  direction: true,
+                  mailboxId: true,
+                  readAt: true,
+                  detachedAt: true,
+                  providerSeen: true,
+                  readSync: true,
+                },
               },
               links: { select: { confirmed: true } },
               sentFromCrm: true,
@@ -1073,13 +1300,21 @@ export class CrmEmailService {
           });
           const last = rows[CRM_EMAIL_FOLDER_PAGE_SIZE - 1];
           return {
-            items: rows.slice(0, CRM_EMAIL_FOLDER_PAGE_SIZE).map((r) => ({
-              message: this.summary(r, access, mine),
-              linked: r.links.some((l) => l.confirmed),
-              suggestions: r.links.filter((l) => !l.confirmed).length,
-              sentFromCrm: r.sentFromCrm,
-              unread: folder === "inbox" && isUnread(r.sentAt, r.mailboxes, since),
-            })),
+            items: rows.slice(0, CRM_EMAIL_FOLDER_PAGE_SIZE).map((r) => {
+              // DP-393: the row is the copy of the folder's direction (the Inbox: a received
+              // copy, its real sender; Sent: a sent copy, its real recipients).
+              const copy = folderCopy(r.sentAt, r.mailboxes, since, direction);
+              return {
+                message: this.summary(r, access, mine, copy?.mailboxId),
+                linked: r.links.some((l) => l.confirmed),
+                suggestions: r.links.filter((l) => !l.confirmed).length,
+                sentFromCrm: r.sentFromCrm,
+                unread:
+                  folder === "inbox" &&
+                  copy !== undefined &&
+                  copyUnread(r.sentAt, copy, since.get(copy.mailboxId)),
+              };
+            }),
             nextCursor:
               rows.length > CRM_EMAIL_FOLDER_PAGE_SIZE && last
                 ? encodeCursor(last.sentAt, last.id)
