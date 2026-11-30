@@ -14408,6 +14408,100 @@ describe("DP-392 / DP-393 read state per copy, CRM ⇄ provider, the copy answer
     expect(ext.senders.map((x) => x.id).sort()).toEqual([box.G, box.G2].sort());
   });
 
+  it("DP-401: a copy marked unread stays unread — views, lists and refreshes never read it again; marking read works again", async () => {
+    const mail = incoming([G, G2]);
+    fake.deliver(G, mail);
+    fake.deliver(G2, mail);
+    await run();
+    const { id } = await messageOf(mail.subject);
+    // 1. Opening (the console's one read on opening) reads the chosen copy only.
+    expect(CrmEmailReadResponseSchema.parse((await read(s, id, box.G2)).body).outcome).toBe(
+      "updated",
+    );
+    // 2. Marked unread: stays unread in the database.
+    expect(
+      CrmEmailReadResponseSchema.parse((await read(s, id, box.G2, false)).body).copy,
+    ).toMatchObject({ read: false });
+    // 3. What a refresh does on the server: the message view, the folders, the overview — and
+    //    the worker's runs — never mark it read.
+    for (let i = 0; i < 3; i++) {
+      await crm(s, "GET", `/email/messages/${id}?mailboxId=${box.G2}`);
+      await crm(s, "GET", `/email/folders/inbox?mailboxId=${box.G2}`);
+      await crm(s, "GET", "/email");
+    }
+    await run(2);
+    expect((await copyRow(box.G2, id)).readAt).toBeNull();
+    const view = CrmEmailMessageResponseSchema.parse(
+      (await crm(s, "GET", `/email/messages/${id}?mailboxId=${box.G2}`)).body,
+    );
+    expect(view.copy).toMatchObject({ mailboxId: box.G2, read: false });
+    // 5. Marked read by hand: read again.
+    expect(CrmEmailReadResponseSchema.parse((await read(s, id, box.G2)).body).copy.read).toBe(true);
+    // 6. The other mailbox's copy was never touched.
+    expect((await copyRow(box.G, id)).readAt).toBeNull();
+  });
+
+  it("DP-402: the conversation is listed as seen from the shown copy's mailbox", async () => {
+    // A conversation between s's own mailboxes: G2 wrote to G, G answered G2.
+    const thread = `p402-${randomUUID()}`;
+    const first = {
+      providerThreadId: thread,
+      internetMessageId: `${thread}-1@dream.test`,
+      subject: "DP-402 first",
+      from: { address: G2, name: null },
+      to: [G],
+      cc: [],
+      sentAt: new Date(Date.now() - 60_000),
+      bodyText: "First",
+      bodyHtml: null,
+      attachments: [],
+    };
+    const answer = {
+      ...first,
+      internetMessageId: `${thread}-2@dream.test`,
+      subject: "Re: DP-402 first",
+      from: { address: G, name: null },
+      to: [G2],
+      sentAt: new Date(),
+      bodyText: "Answer",
+    };
+    fake.deliver(G, { ...first, sent: null, seen: true });
+    fake.deliver(G2, { ...answer, sent: null, seen: true });
+    await run();
+    fake.deliver(G2, { ...first, sent: true });
+    fake.deliver(G, { ...answer, sent: true });
+    await run();
+    const { id: firstId } = await messageOf(first.subject);
+    const { id: answerId } = await messageOf(answer.subject);
+    expect(await owner.crmEmailMailboxMessage.count({ where: { messageId: firstId } })).toBe(2);
+    expect(await owner.crmEmailMailboxMessage.count({ where: { messageId: answerId } })).toBe(2);
+    const seen = async (mailboxId: string) =>
+      CrmEmailMessageResponseSchema.parse(
+        (await crm(s, "GET", `/email/messages/${answerId}?mailboxId=${mailboxId}`)).body,
+      );
+    // From G2 (the answer received there): the first e-mail was sent from G2 — its recipient.
+    const inG2 = await seen(box.G2);
+    expect(inG2.message).toMatchObject({ direction: "INBOUND", mailboxId: box.G2 });
+    expect(inG2.thread.find((x) => x.id === firstId)).toMatchObject({
+      direction: "OUTBOUND",
+      mailboxId: box.G2,
+    });
+    // From G (the answer sent from there): the first e-mail was received in G — its sender.
+    const inG = await seen(box.G);
+    expect(inG.message).toMatchObject({ direction: "OUTBOUND", mailboxId: box.G });
+    expect(inG.thread.find((x) => x.id === firstId)).toMatchObject({
+      direction: "INBOUND",
+      mailboxId: box.G,
+      from: { address: G2 },
+    });
+    // The reply to the shown copy still guesses no own address (DP-393 unchanged).
+    const reply = CrmEmailComposeResponseSchema.parse(
+      (await crm(s, "GET", `/email/compose?replyTo=${answerId}&mailboxId=${box.G2}`)).body,
+    );
+    expect(reply).toMatchObject({ to: [], replyTo: { mailboxId: box.G2 } });
+    expect(reply.recipientChoices.every((c) => c.own)).toBe(true);
+  });
+
   it("DP-393: a missing message is 404 and the review counter counts one more than it shows", async () => {
     expect((await crm(s, "GET", `/email/messages/${randomUUID()}`)).status).toBe(404);
     const view = CrmEmailOverviewResponseSchema.parse((await crm(s, "GET", "/email")).body);

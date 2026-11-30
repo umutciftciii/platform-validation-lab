@@ -303,7 +303,7 @@ describe("DP-391 the mail client", () => {
     expect(out).toMatch(/<section aria-label="Inbox" class="min-w-0 hidden xl:block">/);
     expect(out).not.toContain("-mx-1 flex gap-1 overflow-x-auto");
     expect(out).toMatch(/<a[^>]*aria-current="true"[^>]*href="\/crm\/email\/inbox\?m=/);
-    expect(out).toContain(`href="/crm/email/inbox?m=${MSG2}"`);
+    expect(out).toContain(`href="/crm/email/inbox?m=${MSG2}&amp;mb=${BOX}"`);
   });
 
   it("without a message: the list shows everywhere, the mailboxes as a row on narrow screens", async () => {

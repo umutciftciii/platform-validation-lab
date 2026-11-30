@@ -1215,7 +1215,9 @@ export class CrmEmailService {
         attachments: attachmentsOf(row.attachments),
       },
       links: found.links,
-      thread: found.thread.map((t) => this.summary(t, access, mine)),
+      // DP-402: the conversation as seen from the shown copy's mailbox (its own copy of each
+      // e-mail there: received → its sender, sent → its recipients); else the first own copy.
+      thread: found.thread.map((t) => this.summary(t, access, mine, copy?.mailboxId)),
       canLink: this.canLink(access, row.siteId),
       inMyMailboxes: found.copies.map((c) => ({ id: c.mailboxId, address: c.address })),
       copies: found.copies,

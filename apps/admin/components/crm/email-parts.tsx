@@ -20,8 +20,10 @@ import { frameDocument } from "../../lib/crm-email-frame";
 import { Icon } from "../icons";
 import { buttonStyles, cx, StatusPill } from "../ui";
 
-export function messageHref(id: string): string {
-  return `/crm/email/messages/${encodeURIComponent(id)}`;
+/** The full-page view of an e-mail; DP-402: as the copy in `mailboxId` when given. */
+export function messageHref(id: string, mailboxId?: string | null): string {
+  const base = `/crm/email/messages/${encodeURIComponent(id)}`;
+  return mailboxId ? `${base}?${new URLSearchParams({ mailboxId }).toString()}` : base;
 }
 
 function Direction({ m, t }: { m: CrmEmailMessageSummary; t: Translate }) {
@@ -69,7 +71,7 @@ export function MessageRow({
         ) : (
           <Link
             key="link"
-            href={messageHref(m.id)}
+            href={messageHref(m.id, m.mailboxId)}
             className="text-petrol-strong underline-offset-2 hover:underline"
           >
             {m.subject || t("crmEmail.message.noSubject")}

@@ -7,7 +7,7 @@
  */
 import type { CrmEmailCopy } from "@dream/contracts";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { markEmailRead } from "../../lib/crm-email-client";
 import { useT } from "../i18n/locale-provider";
 import { Icon } from "../icons";
@@ -33,20 +33,51 @@ export function RefreshButton() {
 }
 
 /**
- * Marks the shown copy of a received e-mail read for its owner (rendered only when that copy may
- * be unread). DP-392: the copy in `mailboxId` only; the list is refreshed when something changed.
+ * DP-401: which copy this page session last opened. Opening is a navigation to a copy (another
+ * message, another copy, or the same one again after looking at a different one, or a new page
+ * load) — not a re-render: `router.refresh()` after "Mark as unread", the Refresh button or any
+ * other data refresh keeps the same copy open and must not read it again.
  */
-export function MarkRead({ messageId, mailboxId }: { messageId: string; mailboxId: string }) {
+const lastOpened: { key: string | null } = { key: null };
+
+/**
+ * DP-401: whether showing this copy is an opening that marks it read: true only the first time
+ * the copy is shown after another one (or after the page loaded) and only while it is unread.
+ * Records the copy either way, so a later re-render of the same copy never reads it.
+ */
+export function openingMarksRead(
+  key: string,
+  unread: boolean,
+  state: { key: string | null } = lastOpened,
+): boolean {
+  if (state.key === key) return false;
+  state.key = key;
+  return unread;
+}
+
+/**
+ * Marks the shown copy of a received e-mail read when it is opened (DP-391; DP-392: that copy
+ * only). Rendered for every received copy shown, read or not, so the opening is recorded even
+ * when the copy is already read. DP-401: before, it was rendered only while the copy was unread;
+ * "Mark as unread" refreshed the view, mounted it again with an empty guard and the copy was read
+ * again at once (≈200 ms later). Now a re-render of the same copy never reads it again.
+ */
+export function MarkRead({
+  messageId,
+  mailboxId,
+  unread,
+}: {
+  messageId: string;
+  mailboxId: string;
+  unread: boolean;
+}) {
   const router = useRouter();
-  const done = useRef<string | null>(null);
   useEffect(() => {
-    const key = `${messageId}:${mailboxId}`;
-    if (done.current === key) return;
-    done.current = key;
+    if (!openingMarksRead(`${messageId}:${mailboxId}`, unread)) return;
     void markEmailRead(messageId, mailboxId).then((res) => {
       if (res.ok && res.data.outcome === "updated") router.refresh();
     });
-  }, [messageId, mailboxId, router]);
+  }, [messageId, mailboxId, unread, router]);
   return null;
 }
 

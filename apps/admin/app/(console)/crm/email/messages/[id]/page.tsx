@@ -92,8 +92,8 @@ export default async function EmailMessagePage({
   const linked = links.some((l) => l.confirmed);
   return (
     <div className="space-y-6">
-      {copy && copy.direction === "INBOUND" && copy.read === false ? (
-        <MarkRead messageId={m.id} mailboxId={copy.mailboxId} />
+      {copy && copy.direction === "INBOUND" ? (
+        <MarkRead messageId={m.id} mailboxId={copy.mailboxId} unread={copy.read === false} />
       ) : null}
       <PageHeader
         icon="mail"
