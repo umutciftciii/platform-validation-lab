@@ -151,7 +151,34 @@ export interface ProviderMessage {
    * its content cannot prove it equal to another copy. Absent: complete.
    */
   truncated?: boolean;
+  /**
+   * DP-392 (ADR-032 D25): the provider's read state of a received copy when it was listed (Gmail
+   * no UNREAD label, Graph isRead, IMAP \Seen). Absent: not told (sent mail, an old cursor).
+   */
+  seen?: boolean;
 }
+
+/** DP-392: the provider's read state of one copy this mailbox holds (a change, or a snapshot). */
+export interface ReadState {
+  providerMessageId: string;
+  seen: boolean;
+}
+
+/** DP-392: a read state the CRM asks the provider to set on one copy of this mailbox. */
+export interface ReadPush {
+  providerMessageId: string;
+  /** The e-mail's Message-ID (IMAP finds its copy by it); null when it has none. */
+  internetMessageId: string | null;
+  seen: boolean;
+}
+
+/**
+ * DP-392: what became of one ReadPush. `done`: set (or already so); `gone`: the copy is no longer
+ * at the provider; `unsupported`: this copy cannot be addressed (IMAP without a Message-ID);
+ * otherwise the MailErrorCode (`permission_denied`: the consent does not cover it; a transient
+ * code: tried again later).
+ */
+export type ReadPushOutcome = "done" | "gone" | "unsupported" | MailErrorCode;
 
 export interface ChangePage {
   messages: ProviderMessage[];
@@ -242,6 +269,12 @@ export interface HistoryStart {
 export interface CurrentPage extends ChangePage {
   /** Set when this call fixed the position (first run, an old single-stream cursor). */
   history?: HistoryStart;
+  /**
+   * DP-392: read states of copies the mailbox may already hold (Gmail history label changes,
+   * Graph delta updates, IMAP flags of the newest Inbox messages). Applied only where they differ
+   * from the state last known, and never over a change the CRM is still sending (no loop).
+   */
+  reads?: ReadState[];
 }
 
 /** EMAIL-SETUP E3: one page of the history stream. */
@@ -309,17 +342,33 @@ export interface SentMail {
 export interface GrantedAccess {
   /** The consent covers sending (gmail.send / Mail.Send). */
   canSend: boolean;
+  /**
+   * DP-392: the consent covers changing the read state (gmail.modify / Mail.ReadWrite). Asked for
+   * only when the owner chose it (never added to an existing consent silently).
+   */
+  canMarkRead: boolean;
+}
+
+/** DP-392: what the consent page asks for. */
+export interface AuthorizeInput {
+  state: string;
+  codeChallenge: string;
+  redirectUri: string;
+  /** Ask for the permission to change the read state too (gmail.modify / Mail.ReadWrite). */
+  readSync?: boolean;
 }
 
 export interface MailProviderAdapter {
   readonly provider: CrmMailboxProvider;
   /** The consent page for this state and PKCE challenge (S256). */
-  authorizeUrl(input: { state: string; codeChallenge: string; redirectUri: string }): string;
+  authorizeUrl(input: AuthorizeInput): string;
+  /** DP-392: `readSync` — the consent page asked for the read-state permission too. */
   exchangeCode(
-    input: { code: string; codeVerifier: string; redirectUri: string },
+    input: { code: string; codeVerifier: string; redirectUri: string; readSync?: boolean },
     opts: CallOptions,
   ): Promise<TokenSet & GrantedAccess>;
-  refresh(refreshToken: string, opts: CallOptions): Promise<TokenSet>;
+  /** DP-392: `readSync` — the mailbox's consent covers the read state (Graph asks for it). */
+  refresh(refreshToken: string, opts: CallOptions & { readSync?: boolean }): Promise<TokenSet>;
   /** The mailbox's own address (lower case). */
   account(accessToken: string, opts: CallOptions): Promise<string>;
   /**
@@ -355,4 +404,10 @@ export interface MailProviderAdapter {
     mail: OutgoingMail,
     opts: CallOptions & { prepared?: (internetMessageId: string) => Promise<void> },
   ): Promise<SentMail>;
+  /**
+   * DP-392 (ADR-032 D25): sets the read state of copies in this mailbox, one outcome per item (a
+   * failure of one does not stop the others; a failure of the whole call throws). Called by the
+   * sync worker only, for changes the mailbox's owner made in the CRM.
+   */
+  setRead(accessToken: string, items: ReadPush[], opts: CallOptions): Promise<ReadPushOutcome[]>;
 }

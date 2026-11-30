@@ -25,6 +25,9 @@ export const crmEmail: Messages["crmEmail"] = {
     list: "İletiler",
     unread: "Okunmadı",
     unreadCount: { one: "{count} okunmamış", other: "{count} okunmamış" },
+    /** DP-393: sınırına ulaşmış sayaç ("100+"). */
+    countMax: "{count}+",
+    unreadMany: "{count} okunmamış",
     toPrefix: "Kime: {list}",
     selectMessage: "Bir ileti seçin",
     selectMessageText: "Metni, CRM kayıtları ve yazışma geçmişi burada görünür.",
@@ -112,6 +115,10 @@ export const crmEmail: Messages["crmEmail"] = {
     historyOption: "Son {days} gün",
     historyHint:
       "Yeni gelen e-postalar bağlantıdan hemen sonra görünür; seçilen aralıktaki eski e-postalar arkada, sağlayıcının hız sınırına göre taranır.",
+    /** DP-392 (ADR-032 D25): okundu durumu izni de istenir. */
+    readSyncLabel: "Okundu / okunmadı durumunu sağlayıcıyla eşitle",
+    readSyncHint:
+      "Bir izin daha ister (Gmail: e-postaları düzenleme; Microsoft 365: posta okuma ve yazma). İzin verilmezse okundu bilgisi yalnız CRM'de tutulur. IMAP hesapları her zaman eşitlenir.",
   },
   accounts: {
     title: "Hesaplarım",
@@ -151,6 +158,12 @@ export const crmEmail: Messages["crmEmail"] = {
       "Geçici bir sağlayıcı hatası. Bir süre sonra tekrar denenecek; yeniden onay gerekmez.",
     reapproveHint:
       "Bu posta kutusu yalnız okuma için onaylandı. CRM'den göndermek için yeniden yetkilendirin; e-postaları korunur.",
+    /** DP-392: bir posta kutusunun okundu eşitlemesi. */
+    readSyncOn: "Okundu eşitlemesi açık",
+    readSyncOff: "Okundu durumu yalnız CRM'de",
+    enableReadSync: "Okundu eşitlemesi için yetkilendir",
+    readSyncHint:
+      "Okundu / okunmadı değişikliklerinin sağlayıcıda da görünmesi için bir izin daha gerekir. Mevcut onayınız kendiliğinden genişletilmez.",
   },
   sync: {
     title: "Senkronizasyon",
@@ -209,6 +222,7 @@ export const crmEmail: Messages["crmEmail"] = {
       "E-posta sunucusu güvenli bağlantı (STARTTLS) sunmuyor. Port ve güvenlik ayarını kontrol edin.",
     server_not_allowed: "Bu sunucu adresine izin verilmiyor. Sunucu ayarlarını kontrol edin.",
     connection_failed: "E-posta sunucusuyla bağlantı koptu; daha sonra yeniden denenecek.",
+    not_found: "ileti sağlayıcıda bu posta kutusunda artık yok",
     other: "Senkronizasyon başarısız oldu ({code}).",
   },
   review: {
@@ -284,6 +298,25 @@ export const crmEmail: Messages["crmEmail"] = {
     notLinked: "Henüz ilişkilendirilmedi: bu e-postayı yalnız posta kutusunun sahibi görür.",
     reply: "Yanıtla",
     replyAll: "Tümünü yanıtla",
+    /** DP-393: ileti yok ya da okunamıyor. */
+    notFound: "İleti bulunamadı",
+    notFoundText:
+      "İleti yok ya da posta kutularınızdan birinde değil ve görebildiğiniz bir kayda ilişkilendirilmemiş.",
+    /** DP-392 / DP-393: gösterilen kopya, okundu durumu ve sağlayıcı. */
+    copyReceived: "{address} kutusuna gelen",
+    copySent: "{address} kutusundan gönderilen",
+    otherCopies: "Diğer posta kutularınızda da var:",
+    markRead: "Okundu olarak işaretle",
+    markUnread: "Okunmadı olarak işaretle",
+    marking: "Kaydediliyor…",
+    readFailed: "Okundu durumu kaydedilemedi. Yeniden deneyin.",
+    readSync: {
+      PENDING: "Sağlayıcıya iletiliyor; bir sonraki senkronizasyonda orada da değişir.",
+      FAILED: "Sağlayıcıda değiştirilemedi ({reason}). Yeniden denemek için tekrar işaretleyin.",
+      NO_PERMISSION:
+        "Yalnız CRM'de değişti: bu posta kutusunun onayı sağlayıcıda okundu durumunu değiştirmeyi kapsamıyor. E-posta ayarlarından okundu eşitlemesini açın.",
+      UNSUPPORTED: "Yalnız CRM'de değişti: bu ileti sağlayıcıda bulunamıyor (Message-ID yok).",
+    },
   },
   links: {
     title: "İlişkili kayıtlar",
@@ -430,6 +463,12 @@ export const crmEmail: Messages["crmEmail"] = {
     failed: "Gönderilemedi.",
     existing: "Bu e-posta zaten gönderilmek üzere iletildi; güncel durumu gösteriliyor.",
     openSent: "Gönderilen e-postayı aç",
+    /** DP-393: yanıtlanan kopya ve güvenle seçilemeyen alıcı. */
+    chooseCopy: "Bu e-posta birden fazla posta kutunuzda var. Hangi kopyayı yanıtlıyorsunuz?",
+    chooseRecipient:
+      "Alıcı otomatik doldurulmadı: bu e-postadaki adreslerin hepsi sizin. Alıcıyı seçin veya yazın.",
+    addRecipient: "{address} ekle",
+    addOwnRecipient: "{address} ekle (kendi adresiniz)",
     toOutbox: "Gönderim durumuna git",
   },
   outbox: {

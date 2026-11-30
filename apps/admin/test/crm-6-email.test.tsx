@@ -14,6 +14,7 @@ import {
   type CrmEmailReviewResponse,
   type CrmEmailThreadsResponse,
   type CrmTimelineItem,
+  type CrmEmailCopy,
 } from "@dream/contracts";
 import { LocaleProvider } from "../components/i18n/locale-provider";
 import type { AdminLocale } from "../lib/i18n/config";
@@ -59,6 +60,17 @@ const ME = "0190f3a0-0000-7000-8000-000000009100";
 const OTHER = "0190f3a0-0000-7000-8000-000000009200";
 const BV = "0190f3a0-0000-7000-8000-000000000001";
 const BOX = "0190f3a0-0000-7000-8000-000000000a01";
+/** DP-392 / DP-393: the copy shown (received in the caller's sales mailbox). */
+const COPY: CrmEmailCopy = {
+  mailboxId: BOX,
+  address: "sales@dream.test",
+  provider: "GMAIL",
+  direction: "INBOUND",
+  read: true,
+  readSync: null,
+  readSyncError: null,
+  readScope: false,
+};
 const BOX2 = "0190f3a0-0000-7000-8000-000000000a02";
 const MSG = "0190f3a0-0000-7000-8000-000000000b01";
 const MSG2 = "0190f3a0-0000-7000-8000-000000000b02";
@@ -104,6 +116,7 @@ const mailbox = (over: Partial<CrmEmailOverviewResponse["mailboxes"][number]> = 
   disconnectedAt: null,
   canDisconnect: true,
   sendScope: true,
+  readScope: false,
   server: null,
   ...over,
 });
@@ -158,6 +171,7 @@ const summary = (over: Record<string, unknown> = {}) => ({
   cc: [],
   sentAt: AT,
   direction: "INBOUND" as const,
+  mailboxId: BOX as string | null,
   snippet: "Please send samples",
   attachmentCount: 1,
   possibleDuplicateOf: null,
@@ -218,6 +232,8 @@ const MESSAGE: CrmEmailMessageResponse = {
   thread: [summary({ id: MSG2, subject: "Re: Base oil samples", direction: "OUTBOUND" })],
   canLink: true,
   inMyMailboxes: [{ id: BOX, address: "sales@dream.test" }],
+  copies: [COPY],
+  copy: COPY,
 };
 
 const THREADS: CrmEmailThreadsResponse = {
@@ -343,7 +359,7 @@ describe("CRM-6 a synchronised message", () => {
     expect(out).toContain("Acme Lubes");
     expect(out).toContain("Same domain as the company&#x27;s website");
     expect(out).toContain("Re: Base oil samples");
-    expect(out).toContain("In your mailbox sales@dream.test");
+    expect(out).toContain("Received in sales@dream.test");
     expect(out).toContain("Link to another record");
   });
 

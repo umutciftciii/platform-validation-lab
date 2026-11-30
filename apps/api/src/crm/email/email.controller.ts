@@ -154,6 +154,7 @@ export class AdminCrmEmailController {
       replyTo: single(query["replyTo"]),
       all: single(query["all"]),
       siteId: single(query["siteId"]),
+      mailboxId: single(query["mailboxId"]),
     });
   }
 
@@ -175,14 +176,22 @@ export class AdminCrmEmailController {
   }
 
   @Get("email/messages/:id")
-  message(@Ctx() ctx: RequestContext, @Param("id") id: string): Promise<CrmEmailMessageResponse> {
-    return this.email.message(ctx, id);
+  message(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<CrmEmailMessageResponse> {
+    return this.email.message(ctx, id, { mailboxId: single(query["mailboxId"]) });
   }
 
   @Post("email/messages/:id/read")
   @HttpCode(200)
-  markRead(@Ctx() ctx: RequestContext, @Param("id") id: string): Promise<CrmEmailReadResponse> {
-    return this.email.markRead(ctx, id);
+  markRead(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<CrmEmailReadResponse> {
+    return this.email.markRead(ctx, id, body);
   }
 
   @Post("email/messages/:id/links")

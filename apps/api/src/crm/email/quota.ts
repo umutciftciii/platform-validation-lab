@@ -28,6 +28,8 @@ export const GMAIL_UNITS = {
   history: 2,
   metadata: 20,
   full: 60,
+  /** DP-392: messages.modify (the UNREAD label). */
+  modify: 5,
 } as const;
 
 /** Gmail: per user and project per minute (the provider's limit). */

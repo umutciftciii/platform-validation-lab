@@ -28,6 +28,7 @@
  */
 import {
   MailProviderError,
+  type AuthorizeInput,
   type CallOptions,
   type CurrentInput,
   type CurrentPage,
@@ -39,6 +40,9 @@ import {
   type MailProviderAdapter,
   type OutgoingMail,
   type ProviderMessage,
+  type ReadPush,
+  type ReadPushOutcome,
+  type ReadState,
   type SentMail,
   type TokenSet,
 } from "./types.js";
@@ -48,11 +52,19 @@ import type { OAuthClient } from "../config.js";
 
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const SCOPES = "offline_access User.Read Mail.Read Mail.Send";
+/**
+ * DP-392 (ADR-032 D25): changing the read state (isRead) needs Mail.ReadWrite, asked for only when
+ * the owner turns read synchronisation on. Graph tokens carry the scopes asked for, so every token
+ * request of such a mailbox asks for it again (a refresh token covers every scope consented).
+ */
+const READ_WRITE = "Mail.ReadWrite";
+const scopesFor = (readSync: boolean | undefined) =>
+  readSync ? `${SCOPES} ${READ_WRITE}` : SCOPES;
 const IMMUTABLE = { prefer: 'IdType="ImmutableId"' };
 const FOLDERS = ["inbox", "sentitems"] as const;
 type Folder = (typeof FOLDERS)[number];
 const SELECT =
-  "id,conversationId,internetMessageId,subject,from,toRecipients,ccRecipients,sentDateTime,receivedDateTime,body,hasAttachments,isDraft";
+  "id,conversationId,internetMessageId,subject,from,toRecipients,ccRecipients,sentDateTime,receivedDateTime,body,hasAttachments,isDraft,isRead";
 
 interface Cursor {
   /** 1: before EMAIL-SETUP E3 (its first round may still read the whole period); 2: since. */
@@ -165,6 +177,7 @@ export function graphMessage(
     receivedDateTime?: string;
     body?: { contentType?: string; content?: string };
     isDraft?: boolean;
+    isRead?: boolean;
     "@removed"?: unknown;
   };
   if (m?.["@removed"] !== undefined) return null;
@@ -188,6 +201,8 @@ export function graphMessage(
       .map((a) => a.address),
     sentAt: new Date(Number.isNaN(at) ? Date.now() : at),
     sent: folder === "sentitems",
+    // DP-392: a delta link from before DP-392 does not select isRead (then not told).
+    ...(folder === "inbox" && typeof m.isRead === "boolean" ? { seen: m.isRead } : {}),
     bodyText: html ? null : (m.body?.content ?? null),
     bodyHtml: html ? (m.body?.content ?? null) : null,
     attachments,
@@ -204,13 +219,13 @@ export class MicrosoftAdapter implements MailProviderAdapter {
     this.authority = `https://login.microsoftonline.com/${encodeURIComponent(client.tenant)}/oauth2/v2.0`;
   }
 
-  authorizeUrl(input: { state: string; codeChallenge: string; redirectUri: string }): string {
+  authorizeUrl(input: AuthorizeInput): string {
     const q = new URLSearchParams({
       client_id: this.client.clientId,
       response_type: "code",
       redirect_uri: input.redirectUri,
       response_mode: "query",
-      scope: SCOPES,
+      scope: scopesFor(input.readSync),
       state: input.state,
       code_challenge: input.codeChallenge,
       code_challenge_method: "S256",
@@ -220,7 +235,7 @@ export class MicrosoftAdapter implements MailProviderAdapter {
   }
 
   async exchangeCode(
-    input: { code: string; codeVerifier: string; redirectUri: string },
+    input: { code: string; codeVerifier: string; redirectUri: string; readSync?: boolean },
     opts: CallOptions,
   ): Promise<TokenSet & GrantedAccess> {
     const { body } = await postForm(
@@ -233,7 +248,7 @@ export class MicrosoftAdapter implements MailProviderAdapter {
         code: input.code,
         code_verifier: input.codeVerifier,
         redirect_uri: input.redirectUri,
-        scope: SCOPES,
+        scope: scopesFor(input.readSync),
       },
       opts.signal,
     );
@@ -243,10 +258,17 @@ export class MicrosoftAdapter implements MailProviderAdapter {
     if (!scopes.some((s) => s.endsWith("mail.read"))) {
       throw new MailProviderError("permission_denied");
     }
-    return { ...tokenSet(body, null), canSend: scopes.some((s) => s.endsWith("mail.send")) };
+    return {
+      ...tokenSet(body, null),
+      canSend: scopes.some((s) => s.endsWith("mail.send")),
+      canMarkRead: scopes.some((s) => s.endsWith("mail.readwrite")),
+    };
   }
 
-  async refresh(refreshToken: string, opts: CallOptions): Promise<TokenSet> {
+  async refresh(
+    refreshToken: string,
+    opts: CallOptions & { readSync?: boolean },
+  ): Promise<TokenSet> {
     const { body } = await postForm(
       this.fetchImpl,
       `${this.authority}/token`,
@@ -255,7 +277,7 @@ export class MicrosoftAdapter implements MailProviderAdapter {
         client_id: this.client.clientId,
         client_secret: this.client.clientSecret,
         refresh_token: refreshToken,
-        scope: SCOPES,
+        scope: scopesFor(opts.readSync),
       },
       opts.signal,
     );
@@ -316,11 +338,14 @@ export class MicrosoftAdapter implements MailProviderAdapter {
     position: string | null,
     read: ProviderMessage[],
     opts: CallOptions,
+    /** DP-392: the read state of received copies already held (delta: a changed isRead). */
+    reads?: ReadState[],
   ): Promise<{ processed: number; reachedAt: Date | null }> {
     const rows = values as {
       id?: string;
       hasAttachments?: boolean;
       receivedDateTime?: string;
+      isRead?: boolean;
       "@removed"?: unknown;
     }[];
     const ids = rows.filter((r) => r?.id && r["@removed"] === undefined).map((r) => r.id as string);
@@ -333,7 +358,12 @@ export class MicrosoftAdapter implements MailProviderAdapter {
         processed++;
         const at = Date.parse(raw?.receivedDateTime ?? "");
         if (!Number.isNaN(at) && (!reachedAt || at > reachedAt.getTime())) reachedAt = new Date(at);
-        if (raw?.id && known.has(raw.id)) continue;
+        if (raw?.id && known.has(raw.id)) {
+          if (reads && folder === "inbox" && typeof raw.isRead === "boolean") {
+            reads.push({ providerMessageId: raw.id, seen: raw.isRead });
+          }
+          continue;
+        }
         if (opts.meter) opts.meter.fullReads++;
         const att =
           raw?.hasAttachments && raw.id ? await this.attachments(accessToken, raw.id, opts) : [];
@@ -418,6 +448,7 @@ export class MicrosoftAdapter implements MailProviderAdapter {
       };
     }
     const messages: ProviderMessage[] = [];
+    const reads: ReadState[] = [];
     const links: Cursor["links"] = {};
     let more = false;
     for (const folder of FOLDERS) {
@@ -448,6 +479,7 @@ export class MicrosoftAdapter implements MailProviderAdapter {
         JSON.stringify({ ...old, v: 2 }),
         messages,
         opts,
+        reads,
       );
       const next = page?.["@odata.nextLink"];
       const delta = page?.["@odata.deltaLink"];
@@ -460,7 +492,7 @@ export class MicrosoftAdapter implements MailProviderAdapter {
         throw new MailProviderError("bad_response");
       }
     }
-    return { messages, cursor: JSON.stringify({ v: 2, links } satisfies Cursor), more };
+    return { messages, cursor: JSON.stringify({ v: 2, links } satisfies Cursor), more, reads };
   }
 
   async history(
@@ -593,6 +625,38 @@ export class MicrosoftAdapter implements MailProviderAdapter {
       providerThreadId: draft.conversationId ?? mail.reply?.providerThreadId ?? null,
       internetMessageId,
     };
+  }
+
+  /**
+   * DP-392: `isRead` set on each copy (PATCH, one request each). A copy deleted or moved away is
+   * `gone` (404); a consent without Mail.ReadWrite is `permission_denied` (403).
+   */
+  async setRead(
+    accessToken: string,
+    items: ReadPush[],
+    opts: CallOptions,
+  ): Promise<ReadPushOutcome[]> {
+    const out: ReadPushOutcome[] = [];
+    for (const item of items) {
+      try {
+        if (opts.meter) opts.meter.requests++;
+        await sendJson(
+          this.fetchImpl,
+          "PATCH",
+          `${GRAPH}/me/messages/${encodeURIComponent(item.providerMessageId)}`,
+          accessToken,
+          { isRead: item.seen },
+          opts.signal,
+          IMMUTABLE,
+        );
+        out.push("done");
+      } catch (error) {
+        if (!(error instanceof MailProviderError)) throw error;
+        if (error.code === "token_revoked" || error.code === "rate_limited") throw error;
+        out.push(error.code === "cursor_expired" ? "gone" : error.code);
+      }
+    }
+    return out;
   }
 
   /** Graph has no revocation of one refresh token for a confidential client: false. */

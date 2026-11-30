@@ -239,7 +239,7 @@ export const owner = {
       GMAIL:
         "OAuth client of type “Web application” in Google Cloud Console with the Gmail API enabled.",
       MICROSOFT:
-        "App registration in Microsoft Entra with a client secret and the Mail.Read and Mail.Send delegated permissions.",
+        "App registration in Microsoft Entra with a client secret and the Mail.Read and Mail.Send delegated permissions (Mail.ReadWrite too, for staff who turn on read sync).",
     },
     source: {
       database: "Saved here",

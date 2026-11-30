@@ -9,7 +9,11 @@
  * certificate verified for the host name (Node's trust store; never `rejectUnauthorized: false`),
  * TLS ≥ 1.2, deadlines on connect, greeting and inactivity, one IMAP connection per page (logout
  * at the end), no IDLE, no compression; the mailbox is opened read-only (EXAMINE) and bodies are
- * read with BODY.PEEK, so the sync never changes a flag in the owner's mailbox.
+ * read with BODY.PEEK, so the sync never changes a flag in the owner's mailbox. DP-392 (ADR-032
+ * D25): the one exception is `setRead` — a read state the owner changed in the CRM — which opens
+ * the Inbox read-write and adds or removes \Seen on that copy (found by its Message-ID) only. The
+ * read state comes back the other way as \Seen of new messages and of the newest
+ * READ_WINDOW Inbox messages on every current run (applied only where it changed).
  *
  * Synchronisation (EMAIL-SETUP E3, ADR-032 D23): the Inbox and the Sent folder (special-use
  * \Sent, else a usual name), in two streams with their own cursors (JSON, on the mailbox):
@@ -66,6 +70,9 @@ import {
   type MailProviderAdapter,
   type OutgoingMail,
   type ProviderMessage,
+  type ReadPush,
+  type ReadPushOutcome,
+  type ReadState,
   type SentMail,
   type TokenSet,
 } from "../providers/types.js";
@@ -80,6 +87,8 @@ export const SOCKET_TIMEOUT_MS = 30_000;
 export const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 /** UIDs taken from one SEARCH answer (a page never needs more). */
 const SEARCH_CAP = 5_000;
+/** DP-392: the newest Inbox messages whose \Seen flag every current run reports. */
+export const READ_WINDOW = 200;
 
 const SENT_NAMES =
   /^(?:(?:inbox[./])?(?:sent|sent items|sent messages|sent mail|gesendet|gesendete elemente|gönderilmiş|gönderilmiş öğeler|gönderilenler|gönderilen|envoyés|éléments envoyés|enviados|inviata|posta inviata|verzonden|verzonden items))$/i;
@@ -219,6 +228,14 @@ function idsOf(raw: string | undefined | null): string[] {
 /** The thread id (`t:<root Message-ID>`, or `h:<hash>` when that is too long for the column). */
 export function threadIdOf(root: string): string {
   return root.length <= 390 ? `t:${root}` : `h:${sha(root)}`;
+}
+
+/** The Message-ID header of a fetched header section (folded lines joined), as a bare id. */
+function headerMessageId(headers: Buffer | undefined): string | null {
+  const v = /^message-id:[ \t]*([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im.exec(
+    headers?.toString("latin1") ?? "",
+  );
+  return bareId(v?.[1]?.replace(/\r?\n[ \t]+/g, " "));
 }
 
 /** The message id within the mailbox: independent of the UID (UIDVALIDITY may change). */
@@ -604,6 +621,7 @@ export class ImapAdapter implements MailProviderAdapter {
       }
       const cursor = parsed;
       const messages: ProviderMessage[] = [];
+      const reads: ReadState[] = [];
       let more = false;
       const kept: CurrentFolder[] = [];
       for (const folder of cursor.f) {
@@ -646,11 +664,15 @@ export class ImapAdapter implements MailProviderAdapter {
             folder.last = Math.max(folder.last, box.uidNext - 1);
           }
         }
+        if (folder.r === "inbox" && !folder.cu && folder.last > 0) {
+          reads.push(...(await this.readStates(client, folder.last)));
+        }
       }
       return {
         messages,
         cursor: JSON.stringify({ v: 2, f: kept, t: now.toISOString() } satisfies CurrentCursor),
         more,
+        reads,
       };
     });
   }
@@ -712,6 +734,73 @@ export class ImapAdapter implements MailProviderAdapter {
     });
   }
 
+  /** DP-392: \Seen of the newest READ_WINDOW Inbox messages up to `last` (open folder). */
+  private async readStates(client: ImapFlow, last: number): Promise<ReadState[]> {
+    const from = Math.max(1, last - READ_WINDOW + 1);
+    const rows = await client.fetchAll(
+      `${from}:${last}`,
+      { uid: true, flags: true, headers: ["message-id"] },
+      { uid: true },
+    );
+    const out: ReadState[] = [];
+    for (const r of rows) {
+      const imid = headerMessageId(r.headers);
+      if (!imid || !r.flags) continue;
+      out.push({ providerMessageId: messageIdOf(imid, ""), seen: r.flags.has("\\Seen") });
+    }
+    return out;
+  }
+
+  /**
+   * DP-392: sets \Seen on the owner's copies in the Inbox, each found by its Message-ID (the
+   * search matches part of the header; only a copy whose own id is that copy's is changed). The
+   * only place the platform changes the owner's IMAP mailbox apart from saving a sent copy.
+   */
+  async setRead(
+    accessToken: string,
+    items: ReadPush[],
+    opts: CallOptions,
+  ): Promise<ReadPushOutcome[]> {
+    return this.withClient(accessToken, opts, async (client) => {
+      const { inbox } = await folders(client);
+      await client.mailboxOpen(inbox, { readOnly: false });
+      const out: ReadPushOutcome[] = [];
+      for (const item of items) {
+        if (!item.internetMessageId || !item.providerMessageId.startsWith("imap:m:")) {
+          out.push("unsupported");
+          continue;
+        }
+        if (opts.meter) opts.meter.requests++;
+        const found = await client.search(
+          { header: { "message-id": item.internetMessageId } },
+          { uid: true },
+        );
+        const uids = found || [];
+        const heads = uids.length
+          ? await client.fetchAll(
+              uids.join(","),
+              { uid: true, headers: ["message-id"] },
+              { uid: true },
+            )
+          : [];
+        const match = heads
+          .filter((h) => {
+            const imid = headerMessageId(h.headers);
+            return imid !== null && messageIdOf(imid, "") === item.providerMessageId;
+          })
+          .map((h) => h.uid);
+        if (!match.length) {
+          out.push("gone");
+          continue;
+        }
+        if (item.seen) await client.messageFlagsAdd(match.join(","), ["\\Seen"], { uid: true });
+        else await client.messageFlagsRemove(match.join(","), ["\\Seen"], { uid: true });
+        out.push("done");
+      }
+      return out;
+    });
+  }
+
   private async fetch(
     client: ImapFlow,
     allUids: number[],
@@ -726,10 +815,7 @@ export class ImapAdapter implements MailProviderAdapter {
     );
     const idOf = new Map<number, string>();
     for (const h of heads) {
-      const v = /^message-id:[ \t]*([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im.exec(
-        h.headers?.toString("latin1") ?? "",
-      );
-      const imid = bareId(v?.[1]?.replace(/\r?\n[ \t]+/g, " "));
+      const imid = headerMessageId(h.headers);
       if (imid) idOf.set(h.uid, messageIdOf(imid, ""));
     }
     const known = idOf.size ? await lookups.known([...new Set(idOf.values())]) : new Set<string>();
@@ -743,7 +829,7 @@ export class ImapAdapter implements MailProviderAdapter {
     if (small.length) {
       for (const m of await client.fetchAll(
         small.join(","),
-        { uid: true, size: true, internalDate: true, source: true },
+        { uid: true, size: true, internalDate: true, source: true, flags: true },
         { uid: true },
       )) {
         rows.push({ m, truncated: false });
@@ -757,6 +843,7 @@ export class ImapAdapter implements MailProviderAdapter {
           size: true,
           internalDate: true,
           bodyStructure: true,
+          flags: true,
           source: { start: 0, maxLength: MAX_SOURCE_BYTES },
         },
         { uid: true },
@@ -778,6 +865,8 @@ export class ImapAdapter implements MailProviderAdapter {
         role,
         truncated,
       );
+      // DP-392: the read state of a received copy (\Seen); BODY.PEEK left it as it was.
+      if (pm && role === "inbox" && m.flags) pm.seen = m.flags.has("\\Seen");
       if (pm) out.push(pm);
     }
     return out;

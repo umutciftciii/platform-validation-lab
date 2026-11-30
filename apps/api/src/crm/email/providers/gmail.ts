@@ -25,6 +25,7 @@
  */
 import {
   MailProviderError,
+  type AuthorizeInput,
   type CallOptions,
   type CurrentInput,
   type CurrentPage,
@@ -37,6 +38,8 @@ import {
   type MailProviderAdapter,
   type OutgoingMail,
   type ProviderMessage,
+  type ReadPush,
+  type ReadPushOutcome,
   type SentMail,
   type TokenSet,
 } from "./types.js";
@@ -47,6 +50,11 @@ import type { OAuthClient } from "../config.js";
 
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 export const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+/**
+ * DP-392 (ADR-032 D25): changing labels (UNREAD only). Asked for only when the owner turns read
+ * synchronisation on (a restricted Google scope; never added to an existing consent silently).
+ */
+export const GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
 const AUTH = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN = "https://oauth2.googleapis.com/token";
 const REVOKE = "https://oauth2.googleapis.com/revoke";
@@ -131,6 +139,12 @@ const SCAN_SETS = [
 /** Sent and bulk mail: read in full only when the store could keep it. */
 const CHECKED_LABELS = new Set(["SENT", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"]);
 const METADATA_HEADERS = ["From", "To", "Cc", "Message-ID", "Subject", "Date"] as const;
+
+/** DP-392: one entry of Gmail history's labelsAdded / labelsRemoved. */
+interface LabelChange {
+  message?: { id?: string };
+  labelIds?: string[];
+}
 
 interface Part {
   mimeType?: string;
@@ -242,6 +256,8 @@ export function gmailMessage(raw: unknown): ProviderMessage | null {
     sentAt,
     sent: labels.includes("SENT"),
     bulk: labels.includes("CATEGORY_PROMOTIONS") || labels.includes("CATEGORY_SOCIAL"),
+    // DP-392: Gmail's read state is the absence of the UNREAD label.
+    seen: !labels.includes("UNREAD"),
     bodyText: parts.text,
     bodyHtml: parts.html,
     attachments: parts.attachments,
@@ -255,13 +271,16 @@ export class GmailAdapter implements MailProviderAdapter {
     private readonly fetchImpl: FetchLike = fetch,
   ) {}
 
-  authorizeUrl(input: { state: string; codeChallenge: string; redirectUri: string }): string {
+  authorizeUrl(input: AuthorizeInput): string {
     const q = new URLSearchParams({
       client_id: this.client.clientId,
       redirect_uri: input.redirectUri,
       response_type: "code",
-      // Reading (sync) and sending (CRM R3); the address comes from the Gmail profile.
-      scope: `${GMAIL_SCOPE} ${GMAIL_SEND_SCOPE}`,
+      // Reading (sync) and sending (CRM R3); the address comes from the Gmail profile. DP-392:
+      // changing the read state only when the owner asked for it.
+      scope: [GMAIL_SCOPE, GMAIL_SEND_SCOPE, ...(input.readSync ? [GMAIL_MODIFY_SCOPE] : [])].join(
+        " ",
+      ),
       state: input.state,
       code_challenge: input.codeChallenge,
       code_challenge_method: "S256",
@@ -291,7 +310,11 @@ export class GmailAdapter implements MailProviderAdapter {
     );
     const scopes = String((body as Record<string, unknown> | null)?.["scope"] ?? "").split(/\s+/);
     if (!scopes.includes(GMAIL_SCOPE)) throw new MailProviderError("permission_denied");
-    return { ...tokenSet(body, null), canSend: scopes.includes(GMAIL_SEND_SCOPE) };
+    return {
+      ...tokenSet(body, null),
+      canSend: scopes.includes(GMAIL_SEND_SCOPE),
+      canMarkRead: scopes.includes(GMAIL_MODIFY_SCOPE),
+    };
   }
 
   async refresh(refreshToken: string, opts: CallOptions): Promise<TokenSet> {
@@ -498,22 +521,39 @@ export class GmailAdapter implements MailProviderAdapter {
     }
     const q = new URLSearchParams({
       startHistoryId: cursor.h,
-      historyTypes: "messageAdded",
       maxResults: String(input.pageSize),
       ...(cursor.p ? { pageToken: cursor.p } : {}),
     });
+    // DP-392: label changes too — UNREAD added / removed is the read state of a held copy.
+    for (const type of ["messageAdded", "labelAdded", "labelRemoved"]) {
+      q.append("historyTypes", type);
+    }
     const hist = (await this.get(
       accessToken,
       `${API}/history?${q.toString()}`,
       GMAIL_UNITS.history,
       opts,
     )) as {
-      history?: { messagesAdded?: { message?: { id?: string; labelIds?: string[] } }[] }[];
+      history?: {
+        messagesAdded?: { message?: { id?: string; labelIds?: string[] } }[];
+        labelsAdded?: LabelChange[];
+        labelsRemoved?: LabelChange[];
+      }[];
       historyId?: string;
       nextPageToken?: string;
     };
     const direct: string[] = [];
     const checked: string[] = [];
+    // The last change of a message in this page wins (history is in order).
+    const reads = new Map<string, boolean>();
+    for (const h of hist?.history ?? []) {
+      for (const c of h.labelsAdded ?? []) {
+        if (c.message?.id && c.labelIds?.includes("UNREAD")) reads.set(c.message.id, false);
+      }
+      for (const c of h.labelsRemoved ?? []) {
+        if (c.message?.id && c.labelIds?.includes("UNREAD")) reads.set(c.message.id, true);
+      }
+    }
     for (const h of hist?.history ?? []) {
       for (const a of h.messagesAdded ?? []) {
         const labels = a.message?.labelIds ?? [];
@@ -534,7 +574,12 @@ export class GmailAdapter implements MailProviderAdapter {
     const next: Cursor = hist?.nextPageToken
       ? { v: 1, phase: "history", h: cursor.h, p: hist.nextPageToken }
       : { v: 1, phase: "history", h: /^\d{1,30}$/.test(latest) ? latest : cursor.h };
-    return { messages, cursor: JSON.stringify(next), more: !!hist?.nextPageToken };
+    return {
+      messages,
+      cursor: JSON.stringify(next),
+      more: !!hist?.nextPageToken,
+      reads: [...reads].map(([providerMessageId, seen]) => ({ providerMessageId, seen })),
+    };
   }
 
   async history(
@@ -610,6 +655,41 @@ export class GmailAdapter implements MailProviderAdapter {
       providerThreadId: res.threadId ?? mail.reply?.providerThreadId ?? null,
       internetMessageId,
     };
+  }
+
+  /**
+   * DP-392: the UNREAD label added or removed, one `messages.modify` per copy (5 units). A copy
+   * deleted meanwhile is `gone`; a consent without gmail.modify is `permission_denied`.
+   */
+  async setRead(
+    accessToken: string,
+    items: ReadPush[],
+    opts: CallOptions,
+  ): Promise<ReadPushOutcome[]> {
+    const out: ReadPushOutcome[] = [];
+    for (const item of items) {
+      try {
+        if (opts.meter) {
+          opts.meter.requests++;
+          opts.meter.units += GMAIL_UNITS.modify;
+        }
+        await sendJson(
+          this.fetchImpl,
+          "POST",
+          `${API}/messages/${encodeURIComponent(item.providerMessageId)}/modify`,
+          accessToken,
+          item.seen ? { removeLabelIds: ["UNREAD"] } : { addLabelIds: ["UNREAD"] },
+          opts.signal,
+        );
+        out.push("done");
+      } catch (error) {
+        if (!(error instanceof MailProviderError)) throw error;
+        // A refused token or a quota answer concerns every item: the worker decides.
+        if (error.code === "token_revoked" || error.code === "rate_limited") throw error;
+        out.push(error.code === "cursor_expired" ? "gone" : error.code);
+      }
+    }
+    return out;
   }
 
   async revoke(token: string, opts: CallOptions): Promise<boolean> {

@@ -35,6 +35,13 @@
  * down by one per good page (never reset by one page). A forgotten current position starts again
  * "now" and the gap since the last good run is scanned by the history stream.
  *
+ * DP-392 (ADR-032 D25): read state. Before its page, a run sends the read changes the mailbox's
+ * owner made in the CRM (queued on the copy; at most 50 a run, under the lease, so one mailbox is
+ * never written twice at once). A refused permission, a copy gone and a temporary failure are
+ * recorded per copy and never fail the run. The page then stores the provider's read states it
+ * was told (new copies, and changes of held ones); the store applies only those that differ and
+ * none over a change still waiting for the provider, so nothing loops.
+ *
  * Switching the module off aborts the provider calls in flight (listener) and every later claim
  * and store refuses (the database), so nothing new is stored after the switch-off COMMIT.
  */
@@ -54,6 +61,8 @@ import type { EmailConfig } from "./config.js";
 import { openTokens, sealTokens } from "./tokens.js";
 import {
   sqlOutboundReconcile,
+  sqlReadSyncClaim,
+  sqlReadSyncDone,
   sqlSyncClaim,
   sqlSyncFail,
   sqlSyncKnown,
@@ -61,6 +70,7 @@ import {
   sqlSyncStore,
   sqlSyncTokens,
   type ClaimedMailbox,
+  type ReadSyncResult,
   type StoreResult,
   type StreamState,
 } from "./email-sql.js";
@@ -68,11 +78,15 @@ import { toStoreMessage } from "./normalize.js";
 import { EmailProviderClients } from "./provider-settings.js";
 import { EMAIL_CONFIG, MAIL_ADAPTERS, type MailAdapters } from "./providers/registry.js";
 import {
+  isTransient,
   MailProviderError,
   needsReauth,
   newMeter,
   type ChangePage,
+  type MailErrorCode,
+  type MailProviderAdapter,
   type ProbeItem,
+  type ReadState,
   type SyncLookups,
   type UsageMeter,
 } from "./providers/types.js";
@@ -84,6 +98,8 @@ export { RETRY_SECONDS, retrySecondsFor } from "./sync-retry.js";
 export const LEASE_SECONDS = 300;
 export const CALL_TIMEOUT_MS = 60_000;
 export const MAX_PAGES_PER_RUN = 20;
+/** DP-392: read changes sent to the provider per mailbox run. */
+export const READ_PUSH_BATCH = 50;
 export interface SyncRunSummary {
   pages: number;
   stored: number;
@@ -109,6 +125,29 @@ export function historyFromOf(
     return new Date(Math.max(period, m.historyGapSince.getTime()));
   }
   return new Date(period);
+}
+
+/**
+ * DP-392: the read states a page tells, one per copy (the last one wins): the changes the
+ * provider reported, then the state of each received copy the page listed (read with it, so
+ * newer). Sent copies have no read state.
+ */
+export function readsOf(
+  changes: readonly ReadState[],
+  raw: ChangePage["messages"],
+  stored: readonly ({ providerMessageId: string; direction: "INBOUND" | "OUTBOUND" } | null)[],
+): ReadState[] {
+  const inbound = new Set(
+    stored.filter((x) => x !== null && x.direction === "INBOUND").map((x) => x!.providerMessageId),
+  );
+  const out = new Map<string, boolean>();
+  for (const c of changes) out.set(c.providerMessageId, c.seen);
+  for (const pm of raw) {
+    if (typeof pm.seen === "boolean" && inbound.has(pm.providerMessageId.trim())) {
+      out.set(pm.providerMessageId.trim(), pm.seen);
+    }
+  }
+  return [...out].map(([providerMessageId, seen]) => ({ providerMessageId, seen }));
 }
 
 @Injectable()
@@ -237,8 +276,11 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
       if (!m.ciphertext) throw new MailProviderError("token_revoked");
       let tokens = openTokens(this.config, ref, m.ciphertext);
       let refreshed = false;
-      const refresh = async () => {
-        tokens = await adapter.refresh(tokens.refreshToken, { signal: controller.signal });
+      const refresh = async (readSync = false) => {
+        tokens = await adapter.refresh(tokens.refreshToken, {
+          signal: controller.signal,
+          ...(readSync ? { readSync } : {}),
+        });
         refreshed = true;
         const sealed = sealTokens(this.config, ref, tokens);
         await this.prisma.$transaction((tx) => sqlSyncTokens(tx, m.mailboxId, m.lease, sealed), {
@@ -262,7 +304,11 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
         }
       };
 
+      // DP-392: the owner's read changes first (never fails the page).
+      await this.pushReads(m, adapter, () => tokens.accessToken, refresh, opts);
+
       let messages: ChangePage["messages"];
+      let reads: ReadState[] = [];
       let state: StreamState;
       if (m.stream === "current") {
         const historyFrom = historyFromOf(m, this.config.initialDays);
@@ -295,6 +341,7 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
           throw error;
         }
         messages = page.messages;
+        reads = page.reads ?? [];
         state = { cursor: page.cursor, more: page.more, nextSeconds };
         if (page.history) {
           state.historyCursor = page.history.cursor;
@@ -342,7 +389,7 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
         };
       }
       if (controller.signal.aborted) throw new MailProviderError("timeout");
-      return await this.finish(m, messages, state, summary, meter, null);
+      return await this.finish(m, messages, state, summary, meter, null, reads);
     } catch (error) {
       // EMAIL-SETUP E3: a quota answer — store what the page read, then wait.
       const kind = error instanceof MailProviderError ? quotaKindOf(error) : null;
@@ -451,12 +498,13 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
     summary: SyncRunSummary,
     meter: UsageMeter,
     quota: Record<string, unknown> | null,
+    changes: readonly ReadState[] = [],
   ): Promise<"ok" | "failed" | "module_off"> {
     // Oldest first within the page: a conversation's first message is stored (and linked)
     // before its replies (the THREAD rule); the sort is stable for equal times.
     const ordered = [...raw].sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
     const messages = ordered.map((pm) => toStoreMessage(pm, m.address)).filter((x) => x !== null);
-    const r = await this.store(m, messages, state);
+    const r = await this.store(m, messages, state, readsOf(changes, raw, messages));
     this.add(summary.usage, meter);
     summary.pages++;
     if (m.stream === "current") summary.currentPages++;
@@ -515,6 +563,7 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
     m: ClaimedMailbox,
     messages: ReturnType<typeof toStoreMessage>[],
     state: StreamState,
+    reads: readonly ReadState[] = [],
   ): Promise<StoreResult> {
     return this.prisma.$transaction(
       (tx) =>
@@ -524,9 +573,93 @@ export class EmailSyncService implements OnApplicationBootstrap, OnModuleDestroy
           stream: m.stream,
           messages: messages.filter((x) => x !== null),
           state,
+          reads,
         }),
       { timeout: 30_000, maxWait: 10_000 },
     );
+  }
+
+  /**
+   * DP-392: sends the mailbox's waiting read changes to the provider and records each outcome.
+   * Graph tokens carry the scopes asked for: a mailbox whose consent covers the read state gets a
+   * token that includes it first. A refused token is refreshed once; a quota answer or outage
+   * leaves every change for a later run (counted); a refused permission marks the changes and
+   * clears the mailbox's read permission (the owner approves again). Never throws.
+   */
+  private async pushReads(
+    m: ClaimedMailbox,
+    adapter: MailProviderAdapter,
+    token: () => string,
+    refresh: (readSync?: boolean) => Promise<void>,
+    opts: { signal: AbortSignal; meter: UsageMeter },
+  ): Promise<void> {
+    try {
+      const claim = await this.prisma.$transaction(
+        (tx) =>
+          sqlReadSyncClaim(tx, { mailboxId: m.mailboxId, lease: m.lease, limit: READ_PUSH_BATCH }),
+        { timeout: 10_000 },
+      );
+      if (claim.items.length === 0) return;
+      // Per change: a ReadPushOutcome, or the code that failed the whole call.
+      let outcomes: readonly string[];
+      if (!claim.readScope) {
+        outcomes = claim.items.map(() => "permission_denied");
+      } else {
+        try {
+          if (m.provider === "MICROSOFT") await refresh(true);
+          try {
+            outcomes = await adapter.setRead(token(), claim.items, opts);
+          } catch (error) {
+            if (!(error instanceof MailProviderError) || error.code !== "token_revoked")
+              throw error;
+            await refresh(true);
+            outcomes = await adapter.setRead(token(), claim.items, opts);
+          }
+        } catch (error) {
+          const code = error instanceof MailProviderError ? error.code : "failed";
+          outcomes = claim.items.map(() => code);
+        }
+      }
+      const results: ReadSyncResult[] = claim.items.map((item, i) => {
+        const o = outcomes[i] ?? "failed";
+        const outcome: ReadSyncResult["outcome"] =
+          o === "done" || o === "gone" || o === "unsupported"
+            ? o
+            : o === "permission_denied" || o === "scope_missing"
+              ? "no_permission"
+              : o === "provider_refused" || isTransient(o as MailErrorCode)
+                ? "retry"
+                : "failed";
+        return {
+          providerMessageId: item.providerMessageId,
+          seen: item.seen,
+          outcome,
+          code: outcome === "done" ? null : String(o),
+        };
+      });
+      const updated = await this.prisma.$transaction(
+        (tx) => sqlReadSyncDone(tx, { mailboxId: m.mailboxId, lease: m.lease, results }),
+        { timeout: 10_000 },
+      );
+      const count = (k: ReadSyncResult["outcome"]) => results.filter((r) => r.outcome === k).length;
+      await this.audit(
+        m,
+        "email.read_sync_sent",
+        results.every((r) => r.outcome === "done") ? "SUCCESS" : "FAILURE",
+        results.every((r) => r.outcome === "done") ? null : "read_sync_incomplete",
+        {
+          changes: results.length,
+          updated,
+          done: count("done"),
+          retry: count("retry"),
+          failed: count("failed") + count("gone"),
+          noPermission: count("no_permission"),
+          unsupported: count("unsupported"),
+        },
+      );
+    } catch (error) {
+      this.logger.error(`read sync failed: ${(error as Error).name ?? "Error"}`);
+    }
   }
 
   /** A system audit event: ids, counts and reason codes only. */

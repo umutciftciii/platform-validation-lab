@@ -8,7 +8,7 @@
 import type { CrmMailboxProvider } from "@dream/contracts";
 import type { Db } from "../../iam/db.js";
 import type { StoreMessage } from "./normalize.js";
-import type { ProbeItem } from "./providers/types.js";
+import type { ProbeItem, ReadPush, ReadState } from "./providers/types.js";
 
 export async function sqlOauthStart(
   tx: Db,
@@ -251,6 +251,8 @@ export interface StoreResult {
   suggested?: number;
   /** EMAIL-SETUP E1: received e-mails kept without a link (no record matched). */
   unlinked?: number;
+  /** DP-392: copies whose read state the page changed. */
+  reads?: number;
 }
 
 /** EMAIL-SETUP E3: the stream's state stored with a page (email_sync_store_stream). */
@@ -279,11 +281,14 @@ export async function sqlSyncStore(
     stream: "current" | "history";
     messages: readonly StoreMessage[];
     state: StreamState;
+    /** DP-392: read states the page told (one per copy). */
+    reads?: readonly ReadState[];
   },
 ): Promise<StoreResult> {
   const rows = await tx.$queryRaw<{ r: StoreResult | null }[]>`
-    SELECT email_sync_store_stream(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.stream},
-      ${JSON.stringify(input.messages)}::jsonb, ${JSON.stringify(input.state)}::jsonb) AS "r"`;
+    SELECT email_sync_store_read(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.stream},
+      ${JSON.stringify(input.messages)}::jsonb, ${JSON.stringify(input.state)}::jsonb,
+      ${JSON.stringify(input.reads ?? [])}::jsonb) AS "r"`;
   return rows[0]?.r ?? { outcome: "lease_lost" };
 }
 
@@ -688,8 +693,72 @@ export async function sqlSendAllowRemove(
 }
 
 /** Marks the caller's own copies of a received e-mail read (the staff session context). */
-export async function sqlMessageMarkRead(tx: Db, messageId: string): Promise<number> {
-  const rows = await tx.$queryRaw<{ n: number }[]>`
-    SELECT email_message_mark_read(${messageId}::uuid) AS "n"`;
+/** DP-392 read-state codes of a copy (see the migration). */
+export type ReadSyncState = "PENDING" | "FAILED" | "NO_PERMISSION" | "UNSUPPORTED";
+
+/**
+ * DP-392 (ADR-032 D25): the session's user marks their copy of an e-mail in one of their own
+ * mailboxes read or unread (queued for the provider when it differs there).
+ */
+export async function sqlMessageSetRead(
+  tx: Db,
+  input: { messageId: string; mailboxId: string; read: boolean },
+): Promise<{
+  outcome: "not_found" | "unchanged" | "updated";
+  readSync: ReadSyncState | null;
+  providerSeen: boolean | null;
+}> {
+  const rows = await tx.$queryRaw<{ r: Record<string, unknown> | null }[]>`
+    SELECT email_message_set_read(${input.messageId}::uuid, ${input.mailboxId}::uuid,
+      ${input.read}) AS "r"`;
+  const r = rows[0]?.r ?? {};
+  const outcome =
+    r["outcome"] === "updated" || r["outcome"] === "unchanged" ? r["outcome"] : "not_found";
+  return {
+    outcome,
+    readSync: (r["readSync"] as ReadSyncState | null | undefined) ?? null,
+    providerSeen: typeof r["providerSeen"] === "boolean" ? r["providerSeen"] : null,
+  };
+}
+
+/** DP-392: whether the consent that just (re)connected the mailbox covers the read state. */
+export async function sqlMailboxGrantRead(
+  tx: Db,
+  input: { stateId: string; mailboxId: string; canMarkRead: boolean },
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_mailbox_grant_read(${input.stateId}::uuid, ${input.mailboxId}::uuid,
+      ${input.canMarkRead}) AS "ok"`;
+  return rows[0]?.ok === true;
+}
+
+/** DP-392: the claimed mailbox's changes waiting for the provider (worker, under the lease). */
+export async function sqlReadSyncClaim(
+  tx: Db,
+  input: { mailboxId: string; lease: string; limit: number },
+): Promise<{ readScope: boolean; items: ReadPush[] }> {
+  const rows = await tx.$queryRaw<{ r: Record<string, unknown> | null }[]>`
+    SELECT email_read_sync_claim(${input.mailboxId}::uuid, ${input.lease}::uuid,
+      ${input.limit}::int) AS "r"`;
+  const r = rows[0]?.r ?? {};
+  const items = Array.isArray(r["items"]) ? (r["items"] as ReadPush[]) : [];
+  return { readScope: r["readScope"] === true, items };
+}
+
+export type ReadSyncResult = {
+  providerMessageId: string;
+  seen: boolean;
+  outcome: "done" | "gone" | "unsupported" | "no_permission" | "retry" | "failed";
+  code: string | null;
+};
+
+/** DP-392: what the provider answered for those changes (worker, under the lease). */
+export async function sqlReadSyncDone(
+  tx: Db,
+  input: { mailboxId: string; lease: string; results: readonly ReadSyncResult[] },
+): Promise<number> {
+  const rows = await tx.$queryRaw<{ n: number | null }[]>`
+    SELECT email_read_sync_done(${input.mailboxId}::uuid, ${input.lease}::uuid,
+      ${JSON.stringify(input.results)}::jsonb) AS "n"`;
   return Number(rows[0]?.n ?? 0);
 }

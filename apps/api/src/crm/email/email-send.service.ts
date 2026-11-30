@@ -145,35 +145,45 @@ const MAILBOX_SELECT = {
 } as const;
 
 /**
- * EMAIL-SETUP E1: who a reply goes to. A received e-mail: its sender. A sent one: its recipients
- * (To, else Cc). Never the caller's own mailboxes — unless nobody else took part (an e-mail sent
- * to oneself), when the original recipients are proposed rather than leaving "To" empty.
- * "Reply all" adds the other participants as Cc.
+ * EMAIL-SETUP E1: who a reply goes to, from the copy answered (DP-393: the copy in the mailbox the
+ * author answers from — received there or sent from there). A received copy: its sender. A sent
+ * one: its recipients (To, else Cc). Never the caller's own addresses. DP-393: when that leaves
+ * nobody — the sender of a received copy is one of the caller's own addresses (an e-mail between
+ * their own mailboxes), or a sent copy went only to their own addresses — nothing is guessed:
+ * "To" stays empty and the participants are offered as `choices` (`own` marks the caller's own).
+ * "Reply all" adds the other participants as Cc (none while the author still chooses).
  */
 export function replyRecipients(
   m: { fromAddress: string; toAddresses: readonly string[]; ccAddresses: readonly string[] },
   outbound: boolean,
   own: ReadonlySet<string>,
   all: boolean,
-): { to: string[]; cc: string[] } {
+): { to: string[]; cc: string[]; choices: { address: string; own: boolean }[] } {
   const uniq = (list: readonly string[]) => [...new Set(list.filter(Boolean))];
   const others = (list: readonly string[]) => uniq(list).filter((a) => !own.has(a));
-  let to = outbound
+  const to = outbound
     ? others(m.toAddresses).length
       ? others(m.toAddresses)
       : others(m.ccAddresses)
     : others([m.fromAddress]);
   if (to.length === 0) {
-    // Nobody but the caller: the received e-mail's other recipients, else the original ones.
-    to = outbound
-      ? uniq(m.toAddresses.length ? m.toAddresses : m.ccAddresses)
-      : others([...m.toAddresses, ...m.ccAddresses]);
-    if (to.length === 0) to = uniq(outbound ? [] : [m.fromAddress]);
+    const everyone = uniq([
+      ...(outbound ? [] : [m.fromAddress]),
+      ...m.toAddresses,
+      ...m.ccAddresses,
+    ]);
+    return {
+      to: [],
+      cc: [],
+      choices: everyone
+        .map((address) => ({ address, own: own.has(address) }))
+        .sort((a, b) => Number(a.own) - Number(b.own)),
+    };
   }
   const cc = all
     ? others([m.fromAddress, ...m.toAddresses, ...m.ccAddresses]).filter((a) => !to.includes(a))
     : [];
-  return { to, cc };
+  return { to, cc, choices: [] };
 }
 
 function quoteOf(m: { fromAddress: string; sentAt: Date; bodyText: string }): string {
@@ -347,6 +357,8 @@ export class CrmEmailSendService {
       replyTo?: string | undefined;
       all?: string | undefined;
       siteId?: string | undefined;
+      /** DP-393: the copy answered — the caller's mailbox it was received in or sent from. */
+      mailboxId?: string | undefined;
     },
   ): Promise<CrmEmailComposeResponse> {
     const access = await this.access.begin(ctx);
@@ -361,6 +373,8 @@ export class CrmEmailSendService {
     const companyId = uuid(query.companyId, "companyId");
     const replyTo = uuid(query.replyTo, "replyTo");
     const wanted = uuid(query.siteId, "siteId");
+    const copyOf = uuid(query.mailboxId, "mailboxId");
+    if (copyOf && !replyTo) throw invalid("mailboxId", "reply_only");
     if ([personId, companyId, replyTo].filter(Boolean).length > 1) throw invalid("replyTo", "one");
     const out = await access.crmData({ siteIds: sites, includePlatform: false }, async (tx) => {
       let siteId = wanted && sites.includes(wanted) ? wanted : (sites[0] as string);
@@ -372,6 +386,8 @@ export class CrmEmailSendService {
       let company: CrmEmailComposeResponse["company"] = null;
       let reply: CrmEmailComposeResponse["replyTo"] = null;
       let replyMailboxes: Set<string> | null = null;
+      let replyCopies: CrmEmailComposeResponse["replyCopies"] = [];
+      let recipientChoices: CrmEmailComposeResponse["recipientChoices"] = [];
       if (replyTo) {
         const mineAll = await tx.crmMailbox.findMany({
           where: { siteId: { in: sites }, ownerUserId: access.userId },
@@ -399,17 +415,39 @@ export class CrmEmailSendService {
         siteId = m.siteId;
         const own = await this.ownMailboxes(tx, access, siteId);
         const ownAddresses = new Set(own.map((b) => b.address));
-        const inMine = m.mailboxes.filter((x) => own.some((b) => b.id === x.mailboxId));
-        replyMailboxes = new Set(inMine.map((x) => x.mailboxId));
-        const outbound = inMine.some((x) => x.direction === "OUTBOUND");
-        const r = replyRecipients(m, outbound, ownAddresses, query.all === "1");
-        to = r.to;
-        cc = r.cc;
+        const inMine = m.mailboxes
+          .filter((x) => own.some((b) => b.id === x.mailboxId))
+          .sort((a, b) => a.mailboxId.localeCompare(b.mailboxId));
+        if (inMine.length === 0) return null;
         subject = replySubject(m.subject);
         quote = quoteOf(m);
-        const first = inMine[0];
-        reply = first ? { id: m.id, subject: m.subject, mailboxId: first.mailboxId } : null;
-        if (!reply) return null;
+        // DP-393: the copy answered. Named: that one (or not found). Not named: the only copy,
+        // or copies all received / all sent (the same recipients; the author picks the sender
+        // among those mailboxes). Received in one of the caller's mailboxes and sent from another:
+        // the author chooses first — nothing is filled in from a guess.
+        const chosen = copyOf ? inMine.filter((x) => x.mailboxId === copyOf) : inMine;
+        if (chosen.length === 0) return null;
+        if (new Set(chosen.map((x) => x.direction)).size > 1) {
+          replyCopies = chosen.map((x) => ({
+            mailboxId: x.mailboxId,
+            address: own.find((b) => b.id === x.mailboxId)?.address ?? "",
+            direction: x.direction,
+          }));
+          replyMailboxes = new Set();
+        } else {
+          const first = chosen[0]!;
+          replyMailboxes = new Set(chosen.map((x) => x.mailboxId));
+          const r = replyRecipients(
+            m,
+            first.direction === "OUTBOUND",
+            ownAddresses,
+            query.all === "1",
+          );
+          to = r.to;
+          cc = r.cc;
+          recipientChoices = r.choices;
+          reply = { id: m.id, subject: m.subject, mailboxId: first.mailboxId };
+        }
       } else if (personId) {
         const p = await tx.crmPerson.findFirst({
           where: { id: personId, siteId: { in: sites } },
@@ -446,7 +484,9 @@ export class CrmEmailSendService {
         person,
         company,
         replyTo: reply,
-        noAddress: to.length === 0,
+        replyCopies,
+        recipientChoices,
+        noAddress: to.length === 0 && recipientChoices.length === 0 && replyCopies.length === 0,
         sendRestricted: mode === "TEST",
         sendMode: mode,
       } satisfies CrmEmailComposeResponse;
@@ -470,6 +510,9 @@ export class CrmEmailSendService {
         kind: replyTo ? "reply" : personId ? "person" : companyId ? "company" : "new",
         senders: out.senders.length,
         prefilled: out.to.length + out.cc.length,
+        // DP-393: the author had to choose the copy / the recipient (counts only).
+        replyCopies: out.replyCopies.length,
+        recipientChoices: out.recipientChoices.length,
       },
     });
     return out;

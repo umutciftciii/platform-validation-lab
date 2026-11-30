@@ -64,6 +64,7 @@ const box = (s: CrmMailboxSync, over: Partial<CrmMailbox> = {}): CrmMailbox => (
   disconnectedAt: null,
   canDisconnect: true,
   sendScope: true,
+  readScope: false,
   server: null,
   sync: s,
   ...over,

@@ -244,7 +244,7 @@ export const owner: Messages["owner"] = {
       GMAIL:
         "Google Cloud Console'da Gmail API'si etkin, “Web uygulaması” türünde bir OAuth istemcisi.",
       MICROSOFT:
-        "Microsoft Entra'da gizli anahtarı ve Mail.Read ile Mail.Send temsilci izinleri olan bir uygulama kaydı.",
+        "Microsoft Entra'da gizli anahtarı ve Mail.Read ile Mail.Send temsilci izinleri olan bir uygulama kaydı (okundu eşitlemesini açan personel için Mail.ReadWrite da).",
     },
     source: {
       database: "Burada kaydedildi",

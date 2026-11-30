@@ -23,6 +23,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
 import {
+  CRM_EMAIL_REVIEW_COUNT_MAX,
   AssignRoleResponseSchema,
   CrmCompanyDetailResponseSchema,
   CrmCompanyLeadsResponseSchema,
@@ -9854,7 +9855,7 @@ describe("EMAIL-SETUP E1 central e-mail set-up, the real Inbox, isolation, reply
     expect(await owner.crmPerson.count({ where: { firstName: "X" } })).toBe(0);
   });
 
-  it("a sent e-mail is listed once, never in the Inbox; its reply proposes the original recipient", async () => {
+  it("a sent e-mail is listed once, never in the Inbox; its reply to oneself guesses no recipient (DP-393)", async () => {
     fake.copyMode = "same";
     const send = await crm(a, "POST", "/email/send", {
       clientKey: randomUUID(),
@@ -9874,11 +9875,12 @@ describe("EMAIL-SETUP E1 central e-mail set-up, the real Inbox, isolation, reply
       (await crm(a, "GET", "/email/folders/sent")).body,
     );
     expect(sentList.items.filter((i) => i.message.subject === "E1 note to self")).toHaveLength(1);
-    // Replying to it: "To" is not empty (the original recipient, here the mailbox itself).
+    // Replying to it (DP-393): one's own address is never filled in; it is offered to choose.
     const compose = CrmEmailComposeResponseSchema.parse(
       (await crm(a, "GET", `/email/compose?replyTo=${id}`)).body,
     );
-    expect(compose.to).toEqual([A]);
+    expect(compose.to).toEqual([]);
+    expect(compose.recipientChoices).toEqual([{ address: A, own: true }]);
     expect(compose.subject).toBe("Re: E1 note to self");
     expect(compose.quote).toContain("Remember the samples.");
     // A received e-mail: its sender.
@@ -13909,23 +13911,506 @@ describe("DP-391 the e-mail client: send policy TEST / LIVE for every provider, 
     expect(await unreadOf()).toBe(1);
 
     const id = fresh!.message.id;
-    const foreign = await crm(other, "POST", `/email/messages/${id}/read`);
-    expect(foreign.status).toBe(200);
-    expect(CrmEmailReadResponseSchema.parse(foreign.body).updated).toBe(0);
+    // DP-392: the copy is named (one of the caller's own mailboxes); another seller's request
+    // for it finds nothing.
+    const copyOf = { mailboxId: boxes.GMAIL };
+    const foreign = await crm(other, "POST", `/email/messages/${id}/read`, copyOf);
+    expect(foreign.status).toBe(404);
     expect((await list()).find((x) => x.message.id === id)?.unread).toBe(true);
-    const mine = await crm(s, "POST", `/email/messages/${id}/read`);
-    expect(CrmEmailReadResponseSchema.parse(mine.body).updated).toBe(1);
+    const mine = await crm(s, "POST", `/email/messages/${id}/read`, copyOf);
+    expect(mine.status, JSON.stringify(mine.body)).toBe(200);
+    const marked = CrmEmailReadResponseSchema.parse(mine.body);
+    expect(marked).toMatchObject({ outcome: "updated", updated: 1 });
+    // No read permission at the provider (connected without read sync): the CRM only.
+    expect(marked.copy).toMatchObject({ read: true, readSync: "NO_PERMISSION", readScope: false });
     expect((await list()).find((x) => x.message.id === id)?.unread).toBe(false);
     expect(await unreadOf()).toBe(0);
     expect(
-      CrmEmailReadResponseSchema.parse((await crm(s, "POST", `/email/messages/${id}/read`)).body)
-        .updated,
-    ).toBe(0);
-    // dp_app writes the read state only through email_message_mark_read.
+      CrmEmailReadResponseSchema.parse(
+        (await crm(s, "POST", `/email/messages/${id}/read`, copyOf)).body,
+      ),
+    ).toMatchObject({ outcome: "unchanged", updated: 0 });
+    // dp_app writes the read state only through email_message_set_read (DP-392).
     await expect(
       asApp.$executeRaw`UPDATE "CrmEmailMailboxMessage" SET "readAt" = NULL`,
     ).rejects.toThrow(/permission denied/);
     // The site admin (no mailbox:connect) cannot mark anything.
-    expect((await crm(siteAdmin, "POST", `/email/messages/${id}/read`)).status).toBe(403);
+    expect((await crm(siteAdmin, "POST", `/email/messages/${id}/read`, copyOf)).status).toBe(403);
+  });
+});
+
+describe("DP-392 / DP-393 read state per copy, CRM ⇄ provider, the copy answered (ADR-032 D25)", () => {
+  interface ReadChange {
+    address: string;
+    providerMessageId: string;
+    seen: boolean;
+  }
+  interface FakeServer {
+    nextAccount(
+      provider: "GMAIL" | "MICROSOFT",
+      address: string,
+      grant?: { send?: boolean; read?: boolean },
+    ): void;
+    deliver(address: string, message: Record<string, unknown>): string;
+    setSeenAtProvider(address: string, providerMessageId: string, seen: boolean): void;
+    seenAtProvider(address: string, providerMessageId: string): boolean | undefined;
+    failNext(address: string, code: string, detail?: Record<string, unknown>): void;
+    readWrites: ReadChange[];
+  }
+  interface SyncService {
+    runOnce(): Promise<{ pages: number; stored: number; failed: number; reauth: number }>;
+  }
+  let fake: FakeServer;
+  let sync: SyncService;
+  let s: Staff; // sales_crm_user @ BV: Gmail (read sync), Microsoft (no read sync), IMAP, Gmail 2
+  let other: Staff; // sales_crm_user @ BV: their own Gmail
+  const box = { G: "", M: "", I: "", G2: "", O: "" };
+  const G = "p392.g@dream.test";
+  const G2 = "p392.g2@dream.test";
+  const M = "p392.m@dream.test";
+  const I = "satis@firma-392.example";
+  const O = "p392.other@dream.test";
+  const PASS = ["p392", "app", "password", String(9)].join("-");
+  const plain = (_k: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v);
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const due = async () => {
+    await owner.crmMailbox.updateMany({
+      data: { nextSyncAt: new Date(Date.now() - 1000), historyNextAt: new Date(Date.now() - 1000) },
+    });
+  };
+  const run = async (times = 3) => {
+    for (let i = 0; i < times; i++) {
+      await due();
+      await sync.runOnce();
+    }
+  };
+  const connect = async (
+    who: Staff,
+    provider: "GMAIL" | "MICROSOFT",
+    address: string,
+    readSync: boolean,
+    grant: { read?: boolean } = {},
+  ) => {
+    fake.nextAccount(provider, address, { send: true, ...grant });
+    const start = await crm(who, "POST", "/email/connect", {
+      siteId: BV,
+      provider,
+      ...(readSync ? { readSync: true } : {}),
+    });
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    const url = new URL(CrmEmailConnectResponseSchema.parse(start.body).authorizeUrl);
+    const back = await crm(who, "POST", "/email/callback", {
+      state: url.searchParams.get("state"),
+      code: url.searchParams.get("code"),
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    return CrmEmailCallbackResponseSchema.parse(back.body).mailbox;
+  };
+  let n = 0;
+  /** A received e-mail from outside (unread at the provider unless `seen`). */
+  const incoming = (to: string[], extra: Record<string, unknown> = {}) => {
+    n++;
+    return {
+      providerThreadId: null,
+      internetMessageId: `p392-${n}-${randomUUID()}@sender-392.example`,
+      subject: `DP-392 #${n}`,
+      from: { address: "mira@sender-392.example", name: "Mira" },
+      to,
+      cc: [],
+      sentAt: new Date(),
+      sent: null,
+      seen: false,
+      bodyText: `Body ${n}`,
+      bodyHtml: null,
+      attachments: [],
+      ...extra,
+    };
+  };
+  const messageOf = async (subject: string) =>
+    owner.crmEmailMessage.findFirstOrThrow({ where: { subject }, select: { id: true } });
+  const copyRow = (mailboxId: string, messageId: string) =>
+    owner.crmEmailMailboxMessage.findFirstOrThrow({ where: { mailboxId, messageId } });
+  const read = (who: Staff, id: string, mailboxId: string, readIt = true) =>
+    crm(who, "POST", `/email/messages/${id}/read`, { mailboxId, read: readIt });
+  const inbox = async (who: Staff, mailboxId?: string) =>
+    CrmEmailFolderResponseSchema.parse(
+      (await crm(who, "GET", `/email/folders/inbox${mailboxId ? `?mailboxId=${mailboxId}` : ""}`))
+        .body,
+    ).items;
+  const writesFor = (address: string, pid: string) =>
+    fake.readWrites.filter((w) => w.address === address && w.providerMessageId === pid);
+
+  beforeAll(async () => {
+    const adapters = app.get("DP_MAIL_ADAPTERS") as { fake: FakeServer | null };
+    fake = adapters.fake as FakeServer;
+    const mod = (await import(
+      pathToFileURL(path.join(API_DIR, "dist/crm/email/email-sync.service.js")).href
+    )) as { EmailSyncService: unknown };
+    sync = (app as unknown as { get(t: unknown): SyncService }).get(mod.EmailSyncService);
+    s = await staff("p392-s", [], root.userId, undefined, { memberships: [BV] });
+    other = await staff("p392-other", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(s, "sales_crm_user", BV);
+    await assignRole(other, "sales_crm_user", BV);
+    await owner.$executeRaw`UPDATE "PlatformModuleState"
+      SET "enabled" = true, "version" = "version" + 1, "reason" = 'DP-392 integration test'
+      WHERE "moduleKey" = 'email_tracking'`;
+    box.G = (await connect(s, "GMAIL", G, true)).id;
+    box.M = (await connect(s, "MICROSOFT", M, false)).id;
+    box.G2 = (await connect(s, "GMAIL", G2, false)).id;
+    box.O = (await connect(other, "GMAIL", O, true)).id;
+    const imap = await crm(s, "POST", "/email/imap/connect", {
+      siteId: BV,
+      address: I,
+      username: I,
+      password: PASS,
+      imap: { host: "mail.firma-e2.com", port: 993, security: "tls" },
+      smtp: { host: "mail.firma-e2.com", port: 465, security: "tls" },
+      senderName: "Satış",
+      sentCopy: "append",
+      source: "known",
+    });
+    expect(imap.status, JSON.stringify(imap.body)).toBe(200);
+    box.I = CrmImapConnectResponseSchema.parse(imap.body).mailbox.id;
+    // First runs fix every mailbox's position (new mail is read from here on).
+    await run(4);
+  });
+
+  afterAll(async () => {
+    await owner.$executeRaw`UPDATE "PlatformModuleState"
+      SET "enabled" = false, "version" = "version" + 1, "reason" = 'DP-392 integration test'
+      WHERE "moduleKey" = 'email_tracking'`;
+  });
+
+  it("asks for the read permission only when chosen, and records what the provider granted", async () => {
+    const view = CrmEmailOverviewResponseSchema.parse((await crm(s, "GET", "/email")).body);
+    const scope = Object.fromEntries(view.mailboxes.map((m) => [m.address, m.readScope]));
+    expect(scope).toMatchObject({ [G]: true, [M]: false, [G2]: false, [I]: true });
+    // Asked for, but declined at the provider: not recorded.
+    const declined = await connect(s, "MICROSOFT", "p392.m2@dream.test", true, { read: false });
+    expect(declined.readScope).toBe(false);
+    const event = await owner.auditEvent.findFirst({
+      where: { action: "email.mailbox_connected", resourceId: box.G },
+    });
+    expect(event?.metadata).toMatchObject({ readSyncAsked: true, readScope: true });
+    expect(JSON.stringify(event, plain)).not.toContain(G);
+  });
+
+  it("CRM → provider: opening reads the chosen copy only, sent once (Gmail, IMAP); no permission stays in the CRM (Microsoft)", async () => {
+    const gm = incoming([G]);
+    const gPid = fake.deliver(G, gm);
+    const mm = incoming([M]);
+    fake.deliver(M, mm);
+    const im = incoming([I]);
+    const iPid = fake.deliver(I, im);
+    await run();
+    for (const [mail, mailbox] of [
+      [gm, box.G],
+      [mm, box.M],
+      [im, box.I],
+    ] as const) {
+      const row = (await inbox(s, mailbox)).find((x) => x.message.subject === mail.subject);
+      expect(row?.unread, `${mail.subject}`).toBe(true);
+      expect(row?.message.mailboxId).toBe(mailbox);
+    }
+    const g = await messageOf(gm.subject);
+    const marked = CrmEmailReadResponseSchema.parse((await read(s, g.id, box.G)).body);
+    expect(marked.copy).toMatchObject({ read: true, readSync: "PENDING", readScope: true });
+    expect(writesFor(G, gPid)).toHaveLength(0); // the request does not wait for the provider
+    await run(2);
+    expect(writesFor(G, gPid)).toEqual([{ address: G, providerMessageId: gPid, seen: true }]);
+    expect(fake.seenAtProvider(G, gPid)).toBe(true);
+    expect(await copyRow(box.G, g.id)).toMatchObject({ readSync: null, providerSeen: true });
+    // The provider reports its own change back: nothing is written again, nothing loops.
+    const before = (await copyRow(box.G, g.id)).readAt;
+    await run(3);
+    expect(writesFor(G, gPid)).toHaveLength(1);
+    expect((await copyRow(box.G, g.id)).readAt).toEqual(before);
+
+    const i = await messageOf(im.subject);
+    expect(CrmEmailReadResponseSchema.parse((await read(s, i.id, box.I)).body).copy.readSync).toBe(
+      "PENDING",
+    );
+    await run(2);
+    expect(writesFor(I, iPid)).toEqual([{ address: I, providerMessageId: iPid, seen: true }]);
+
+    const m = await messageOf(mm.subject);
+    const local = CrmEmailReadResponseSchema.parse((await read(s, m.id, box.M)).body);
+    expect(local.copy).toMatchObject({ read: true, readSync: "NO_PERMISSION", readScope: false });
+    await run(2);
+    expect(fake.readWrites.some((w) => w.address === M)).toBe(false);
+    const sent = await owner.auditEvent.findFirst({
+      where: { action: "email.read_sync_sent", resourceId: box.G },
+      orderBy: { occurredAt: "desc" },
+    });
+    expect(sent?.metadata).toMatchObject({ changes: 1, done: 1 });
+    expect(JSON.stringify(sent, plain)).not.toContain(G);
+  });
+
+  it("provider → CRM: read and unread at the provider follow in the CRM, for each provider", async () => {
+    for (const [address, mailbox] of [
+      [G, box.G],
+      [M, box.M],
+      [I, box.I],
+    ] as const) {
+      const mail = incoming([address]);
+      const pid = fake.deliver(address, mail);
+      const seenMail = incoming([address], { seen: true });
+      fake.deliver(address, seenMail);
+      await run();
+      const rows = await inbox(s, mailbox);
+      expect(rows.find((x) => x.message.subject === mail.subject)?.unread).toBe(true);
+      // Read at the provider before the CRM saw it: stored read.
+      expect(rows.find((x) => x.message.subject === seenMail.subject)?.unread).toBe(false);
+      fake.setSeenAtProvider(address, pid, true);
+      await run();
+      expect(
+        (await inbox(s, mailbox)).find((x) => x.message.subject === mail.subject)?.unread,
+        address,
+      ).toBe(false);
+      fake.setSeenAtProvider(address, pid, false);
+      await run();
+      expect(
+        (await inbox(s, mailbox)).find((x) => x.message.subject === mail.subject)?.unread,
+        address,
+      ).toBe(true);
+      // Nothing of this went back to the provider.
+      expect(writesFor(address, pid)).toHaveLength(0);
+    }
+  });
+
+  it("marks unread (copy and provider), and a change made meanwhile wins over a stale report", async () => {
+    const mail = incoming([G]);
+    const pid = fake.deliver(G, mail);
+    await run();
+    const { id } = await messageOf(mail.subject);
+    await read(s, id, box.G);
+    await run(2);
+    const unread = CrmEmailReadResponseSchema.parse((await read(s, id, box.G, false)).body);
+    expect(unread).toMatchObject({
+      outcome: "updated",
+      copy: { read: false, readSync: "PENDING" },
+    });
+    // A stale "read" report arrives before the change is sent: the owner's change is kept.
+    fake.setSeenAtProvider(G, pid, true);
+    await run(2);
+    expect(writesFor(G, pid).map((w) => w.seen)).toEqual([true, false]);
+    expect(fake.seenAtProvider(G, pid)).toBe(false);
+    expect((await inbox(s, box.G)).find((x) => x.message.id === id)?.unread).toBe(true);
+    expect(await copyRow(box.G, id)).toMatchObject({ readSync: null, providerSeen: false });
+  });
+
+  it("the same e-mail in two of one's own mailboxes: only the chosen copy changes", async () => {
+    const mail = incoming([G, G2]);
+    fake.deliver(G, mail);
+    fake.deliver(G2, mail);
+    await run();
+    const { id } = await messageOf(mail.subject);
+    expect(await owner.crmEmailMailboxMessage.count({ where: { messageId: id } })).toBe(2);
+    await read(s, id, box.G2);
+    expect((await copyRow(box.G2, id)).readAt).not.toBeNull();
+    expect((await copyRow(box.G, id)).readAt).toBeNull();
+    // All accounts: the row is the copy still unread (and the count says so).
+    const row = (await inbox(s)).find((x) => x.message.id === id);
+    expect(row).toMatchObject({ unread: true, message: { mailboxId: box.G } });
+    const view = CrmEmailMessageResponseSchema.parse(
+      (await crm(s, "GET", `/email/messages/${id}`)).body,
+    );
+    expect(view.copy).toMatchObject({ mailboxId: box.G, read: false });
+    expect(view.copies.map((c) => [c.mailboxId, c.read]).sort()).toEqual(
+      [
+        [box.G, false],
+        [box.G2, true],
+      ].sort(),
+    );
+  });
+
+  it("permission refused by the provider, a temporary failure, and the approval given again", async () => {
+    const mail = incoming([G]);
+    const pid = fake.deliver(G, mail);
+    const mail2 = incoming([G]);
+    const pid2 = fake.deliver(G, mail2);
+    await run();
+    const { id } = await messageOf(mail.subject);
+    const { id: id2 } = await messageOf(mail2.subject);
+    // Temporary: kept, counted, retried later.
+    fake.failNext(G, "rate_limited", { stream: "read", status: 429 });
+    await read(s, id, box.G);
+    await run(1);
+    expect(await copyRow(box.G, id)).toMatchObject({
+      readSync: "PENDING",
+      readSyncAttempts: 1,
+      readSyncError: "rate_limited",
+    });
+    expect((await copyRow(box.G, id)).readSyncAt!.getTime()).toBeGreaterThan(Date.now());
+    await owner.crmEmailMailboxMessage.updateMany({
+      where: { mailboxId: box.G, messageId: id },
+      data: { readSyncAt: new Date(Date.now() - 1000) },
+    });
+    await run(1);
+    expect(await copyRow(box.G, id)).toMatchObject({ readSync: null, providerSeen: true });
+    expect(writesFor(G, pid)).toHaveLength(1);
+    // The fifth temporary failure ends it as FAILED; marking again tries once more.
+    await owner.crmEmailMailboxMessage.updateMany({
+      where: { mailboxId: box.G, messageId: id2 },
+      data: {
+        readAt: new Date(),
+        readSync: "PENDING",
+        readSyncWanted: true,
+        readSyncAttempts: 4,
+        readSyncAt: new Date(Date.now() - 1000),
+      },
+    });
+    fake.failNext(G, "provider_unavailable", { stream: "read", status: 503 });
+    await run(1);
+    expect(await copyRow(box.G, id2)).toMatchObject({
+      readSync: "FAILED",
+      readSyncError: "provider_unavailable",
+    });
+    const view = CrmEmailMessageResponseSchema.parse(
+      (await crm(s, "GET", `/email/messages/${id2}?mailboxId=${box.G}`)).body,
+    );
+    expect(view.copy).toMatchObject({ readSync: "FAILED", readSyncError: "provider_unavailable" });
+    const again = CrmEmailReadResponseSchema.parse((await read(s, id2, box.G)).body);
+    expect(again).toMatchObject({ outcome: "updated", copy: { readSync: "PENDING" } });
+    // The provider refuses the permission: the change waits, the mailbox needs a new approval.
+    fake.failNext(G, "permission_denied", { stream: "read", status: 403 });
+    await run(1);
+    expect(await copyRow(box.G, id2)).toMatchObject({ readSync: "NO_PERMISSION" });
+    expect((await owner.crmMailbox.findUniqueOrThrow({ where: { id: box.G } })).readScope).toBe(
+      false,
+    );
+    expect(writesFor(G, pid2)).toHaveLength(0);
+    // The sync itself is not affected (no new consent for reading).
+    expect((await owner.crmMailbox.findUniqueOrThrow({ where: { id: box.G } })).status).toBe(
+      "CONNECTED",
+    );
+    // Approved again with read sync: the waiting change is sent.
+    await connect(s, "GMAIL", G, true);
+    expect(await copyRow(box.G, id2)).toMatchObject({ readSync: "PENDING" });
+    await run(2);
+    expect(writesFor(G, pid2)).toEqual([{ address: G, providerMessageId: pid2, seen: true }]);
+  });
+
+  it("isolation: another seller, another mailbox, a detached copy, the old entry point (DP-381)", async () => {
+    const mail = incoming([G, O]);
+    fake.deliver(G, mail);
+    const oPid = fake.deliver(O, mail);
+    await run();
+    const { id } = await messageOf(mail.subject);
+    // The other seller's own copy of the same e-mail: theirs to mark, never via s's mailbox.
+    expect((await read(other, id, box.G)).status).toBe(404);
+    expect((await read(s, id, box.O)).status).toBe(404);
+    expect((await read(s, id, box.M)).status).toBe(404); // not in that mailbox
+    await read(s, id, box.G);
+    await run(2);
+    expect((await copyRow(box.O, id)).readAt).toBeNull();
+    expect(writesFor(O, oPid)).toHaveLength(0);
+    expect((await inbox(other)).find((x) => x.message.id === id)?.unread).toBe(true);
+    // The other seller never sees s's copies.
+    const theirs = CrmEmailMessageResponseSchema.parse(
+      (await crm(other, "GET", `/email/messages/${id}`)).body,
+    );
+    expect(theirs.copies.map((c) => c.mailboxId)).toEqual([box.O]);
+    // A copy the operator detached (DP-381) cannot be marked.
+    await owner.crmEmailMailboxMessage.updateMany({
+      where: { mailboxId: box.O, messageId: id },
+      data: { detachedAt: new Date() },
+    });
+    expect((await read(other, id, box.O)).status).toBe(404);
+    // dp_app: no direct write, and the DP-391 entry point (every own copy) is gone.
+    await expect(asApp.$queryRaw`SELECT email_message_mark_read(${id}::uuid)`).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(
+      asApp.$executeRaw`UPDATE "CrmEmailMailboxMessage" SET "readSync" = NULL`,
+    ).rejects.toThrow(/permission denied/);
+    // Without the lease, the worker's functions do nothing.
+    const none = await asApp.$queryRaw<{ r: { outcome: string } }[]>`
+      SELECT email_read_sync_claim(${box.G}::uuid, ${randomUUID()}::uuid, 50) AS r`;
+    expect(none[0]?.r.outcome).toBe("lease_lost");
+  });
+
+  it("DP-393: the Inbox shows the received copy (real sender), Sent the sent one; Reply asks the copy and never guesses one's own address", async () => {
+    // Sent from G2 to G: the same e-mail is sent in G2 and received in G.
+    const base = {
+      providerThreadId: null,
+      internetMessageId: `p393-own-${randomUUID()}@dream.test`,
+      subject: "DP-393 own to own",
+      from: { address: G2, name: null },
+      to: [G],
+      cc: [],
+      sentAt: new Date(),
+      bodyText: "Between my mailboxes",
+      bodyHtml: null,
+      attachments: [],
+    };
+    // Received in G first (kept unlinked), then its sent copy in G2 joins it (DP-381): a sent
+    // e-mail that concerns no record is only kept as a copy of one already stored.
+    fake.deliver(G, { ...base, sent: null, seen: false });
+    await run();
+    fake.deliver(G2, { ...base, sent: true });
+    await run();
+    const { id } = await messageOf(base.subject);
+    expect(await owner.crmEmailMailboxMessage.count({ where: { messageId: id } })).toBe(2);
+    const inRow = (await inbox(s)).find((x) => x.message.id === id);
+    expect(inRow?.message).toMatchObject({ direction: "INBOUND", mailboxId: box.G });
+    expect(inRow?.message.from.address).toBe(G2);
+    const sentRow = CrmEmailFolderResponseSchema.parse(
+      (await crm(s, "GET", "/email/folders/sent")).body,
+    ).items.find((x) => x.message.id === id);
+    expect(sentRow?.message).toMatchObject({ direction: "OUTBOUND", mailboxId: box.G2 });
+    const compose = (q: string) =>
+      crm(s, "GET", `/email/compose?replyTo=${id}${q}`).then((r) =>
+        CrmEmailComposeResponseSchema.parse(r.body),
+      );
+    const ask = await compose("");
+    expect(ask.replyCopies.map((c) => [c.mailboxId, c.direction]).sort()).toEqual(
+      [
+        [box.G, "INBOUND"],
+        [box.G2, "OUTBOUND"],
+      ].sort(),
+    );
+    expect(ask).toMatchObject({ to: [], senders: [], replyTo: null });
+    const fromInbox = await compose(`&mailboxId=${box.G}`);
+    expect(fromInbox.replyTo?.mailboxId).toBe(box.G);
+    expect(fromInbox.senders.map((x) => x.id)).toEqual([box.G]);
+    expect(fromInbox.to).toEqual([]);
+    // Every participant is one of s's own addresses: offered, none filled in.
+    expect(fromInbox.recipientChoices).toEqual([
+      { address: G2, own: true },
+      { address: G, own: true },
+    ]);
+    const fromSent = await compose(`&mailboxId=${box.G2}`);
+    expect(fromSent.senders.map((x) => x.id)).toEqual([box.G2]);
+    expect(fromSent.to).toEqual([]);
+    expect(fromSent.recipientChoices).toEqual([{ address: G, own: true }]);
+    // A copy that is not the caller's: not found.
+    expect((await crm(s, "GET", `/email/compose?replyTo=${id}&mailboxId=${box.O}`)).status).toBe(
+      404,
+    );
+    expect((await crm(other, "GET", `/email/compose?replyTo=${id}`)).status).toBe(404);
+    // From outside, received in two own mailboxes: the sender; either mailbox answers.
+    const both = incoming([G, G2]);
+    fake.deliver(G, both);
+    fake.deliver(G2, both);
+    await run();
+    const { id: bothId } = await messageOf(both.subject);
+    const ext = CrmEmailComposeResponseSchema.parse(
+      (await crm(s, "GET", `/email/compose?replyTo=${bothId}`)).body,
+    );
+    expect(ext).toMatchObject({
+      to: ["mira@sender-392.example"],
+      replyCopies: [],
+      recipientChoices: [],
+    });
+    expect(ext.senders.map((x) => x.id).sort()).toEqual([box.G, box.G2].sort());
+  });
+
+  it("DP-393: a missing message is 404 and the review counter counts one more than it shows", async () => {
+    expect((await crm(s, "GET", `/email/messages/${randomUUID()}`)).status).toBe(404);
+    const view = CrmEmailOverviewResponseSchema.parse((await crm(s, "GET", "/email")).body);
+    expect(view.reviewCount).toBeLessThanOrEqual(CRM_EMAIL_REVIEW_COUNT_MAX + 1);
   });
 });

@@ -363,10 +363,15 @@ describe("EMAIL-SETUP E1: who a reply goes to", () => {
       toAddresses: ["sales@dream.test", "lab@acme.example"],
       ccAddresses: ["boss@acme.example"],
     };
-    expect(replyRecipients(m, false, own, false)).toEqual({ to: ["mira@acme.example"], cc: [] });
+    expect(replyRecipients(m, false, own, false)).toEqual({
+      to: ["mira@acme.example"],
+      cc: [],
+      choices: [],
+    });
     expect(replyRecipients(m, false, own, true)).toEqual({
       to: ["mira@acme.example"],
       cc: ["lab@acme.example", "boss@acme.example"],
+      choices: [],
     });
   });
 
@@ -391,15 +396,23 @@ describe("EMAIL-SETUP E1: who a reply goes to", () => {
     ).toEqual(["x@acme.example"]);
   });
 
-  it("an e-mail sent to oneself proposes the original recipient instead of leaving To empty", () => {
+  it("an e-mail sent to oneself: nothing is guessed — To stays empty and the author chooses (DP-393)", () => {
     const self = {
       fromAddress: "sales@dream.test",
       toAddresses: ["sales@dream.test"],
       ccAddresses: [],
     };
-    expect(replyRecipients(self, true, own, false)).toEqual({ to: ["sales@dream.test"], cc: [] });
+    expect(replyRecipients(self, true, own, false)).toEqual({
+      to: [],
+      cc: [],
+      choices: [{ address: "sales@dream.test", own: true }],
+    });
     // Received from oneself (no SENT label): the sender is the only participant.
-    expect(replyRecipients(self, false, own, false).to).toEqual(["sales@dream.test"]);
+    expect(replyRecipients(self, false, own, false)).toEqual({
+      to: [],
+      cc: [],
+      choices: [{ address: "sales@dream.test", own: true }],
+    });
   });
 });
 
