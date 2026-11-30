@@ -41,6 +41,7 @@ import {
   CrmEmailCallbackInputSchema,
   CrmEmailConnectInputSchema,
   CrmEmailLinkInputSchema,
+  CrmMailboxServerSchema,
   UuidSchema,
   type CrmEmailCallbackResponse,
   type CrmEmailConnectResponse,
@@ -57,6 +58,7 @@ import {
   type CrmMailbox,
   type CrmMailboxProvider,
   type CrmMailboxResponse,
+  type CrmMailboxServer,
 } from "@dream/contracts";
 import { decryptSecret, encryptSecret } from "../../iam/auth/secret-box.js";
 import { ApiError, parseBody } from "../../iam/http/api-error.js";
@@ -117,6 +119,7 @@ const MAILBOX_SELECT = {
   connectedAt: true,
   disconnectedAt: true,
   sendScope: true,
+  serverSettings: true,
 } as const;
 
 const SUMMARY_SELECT = {
@@ -186,6 +189,20 @@ function attachmentsOf(raw: unknown): { name: string; contentType: string; size:
 }
 
 const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
+
+/** EMAIL-SETUP E2: the stored server settings of an IMAP mailbox (null when unreadable). */
+function serverOf(raw: unknown): CrmMailboxServer | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const parsed = CrmMailboxServerSchema.safeParse({
+    imap: r["imap"],
+    smtp: r["smtp"],
+    username: r["username"],
+    senderName: r["senderName"] ?? null,
+    sentCopy: r["sentCopy"] ?? "append",
+  });
+  return parsed.success ? parsed.data : null;
+}
 
 /** Keyset cursor of the review list: (sentAt, id) of the last row. */
 function encodeCursor(at: Date, id: string): string {
@@ -294,8 +311,16 @@ export class CrmEmailService {
         canDisconnect:
           r.status !== "DISCONNECTED" && ((mine && connect.has(r.siteId)) || manage.has(r.siteId)),
         sendScope: r.sendScope,
+        // EMAIL-SETUP E2: an IMAP mailbox's servers, for its owner (who edits them) only.
+        server: mine && r.provider === "IMAP" ? serverOf(r.serverSettings) : null,
       } satisfies CrmMailbox;
     });
+  }
+
+  /** EMAIL-SETUP E2: one mailbox as the caller sees it (undefined: not visible to them). */
+  async mailboxOf(access: StaffAccess, id: string): Promise<CrmMailbox | undefined> {
+    const [mailbox] = await this.mailboxes(access, { id });
+    return mailbox;
   }
 
   private summary(

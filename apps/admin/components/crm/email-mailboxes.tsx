@@ -10,10 +10,19 @@
  * EMAIL-SETUP E1: "My accounts" — a button per provider ("Connect with Gmail", "Connect with
  * Microsoft 365"), the connected accounts, "Authorise again" on each of one's own (also when it
  * works) and "Disconnect". Staff never see the platform's OAuth set-up here.
+ *
+ * EMAIL-SETUP E2: a third choice, "Other e-mail account (IMAP / SMTP)", opens the settings wizard
+ * (email-imap.tsx) instead of a consent page; an IMAP account shows its servers to its owner and
+ * "Change settings" / "Enter the password again" / "Connect again" open the same wizard.
  */
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
-import type { CrmEmailOverviewResponse, CrmMailbox, CrmMailboxProvider } from "@dream/contracts";
+import type {
+  CrmEmailOverviewResponse,
+  CrmImapConnectResponse,
+  CrmMailbox,
+  CrmMailboxProvider,
+} from "@dream/contracts";
 import { disconnectMailbox, startConnect } from "../../lib/crm-email-client";
 import { ADMIN_TIME_ZONE } from "../../lib/i18n/config";
 import { dateTimeFormat } from "../../lib/i18n/format";
@@ -22,6 +31,7 @@ import { Field, FIELD, FormMessage, SITE_SHORT } from "../catalog/parts";
 import { ConfirmDialog } from "../dialog";
 import { useAdminLocale, useT } from "../i18n/locale-provider";
 import { buttonStyles, cx, Spinner, StatusPill, type PillTone } from "../ui";
+import { endpointText, ImapAccountForm } from "./email-imap";
 
 const STATUS_TONE: Record<CrmMailbox["status"], PillTone> = {
   CONNECTED: "success",
@@ -45,7 +55,24 @@ const KNOWN_CODES = [
   "owner_no_access",
   "token_unreadable",
   "sync_failed",
+  // EMAIL-SETUP E2 (IMAP / SMTP)
+  "auth_failed",
+  "connection_refused",
+  "host_not_found",
+  "certificate_invalid",
+  "tls_required",
+  "server_not_allowed",
+  "connection_failed",
 ] as const;
+
+/** EMAIL-SETUP E2: the success text of the IMAP wizard. */
+function imapDoneText(outcome: CrmImapConnectResponse["outcome"], t: Translate): string {
+  return outcome === "connected"
+    ? t("crmEmail.imap.connected")
+    : outcome === "updated"
+      ? t("crmEmail.imap.updated")
+      : t("crmEmail.imap.reconnected");
+}
 
 /**
  * DP-366: the label of the approve-again button. A mailbox that needs a new consent says why:
@@ -69,6 +96,13 @@ export function reapproveLabel(
     : t("crmEmail.mailboxes.reapproveConsent");
 }
 
+/** EMAIL-SETUP E2: the action on one's own IMAP mailbox (the settings wizard). */
+export function imapActionLabel(m: Pick<CrmMailbox, "status">, t: Translate): string {
+  if (m.status === "DISCONNECTED") return t("crmEmail.mailboxes.reconnect");
+  if (m.status === "REAUTH_REQUIRED") return t("crmEmail.imap.reenter");
+  return t("crmEmail.imap.edit");
+}
+
 export function errorCodeText(code: string, t: Translate): string {
   return (KNOWN_CODES as readonly string[]).includes(code)
     ? t(`crmEmail.errorCodes.${code as (typeof KNOWN_CODES)[number]}`)
@@ -87,10 +121,20 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
   const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
   const [busy, setBusy] = useState<CrmMailboxProvider | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [imapOpen, setImapOpen] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const router = useRouter();
 
   async function connect(e: FormEvent, provider: CrmMailboxProvider) {
     e.preventDefault();
     if (!siteId) return;
+    setDone(null);
+    // EMAIL-SETUP E2: IMAP / SMTP is set up with its settings, not on a consent page.
+    if (provider === "IMAP") {
+      setError(null);
+      setImapOpen(true);
+      return;
+    }
     setBusy(provider);
     setError(null);
     const res = await startConnect(siteId, provider);
@@ -132,6 +176,7 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
             className={cx(
               "flex flex-col gap-3 rounded-xl border p-4",
               p.configured ? "border-line-strong bg-surface" : "border-line bg-surface-2/60",
+              p.provider === "IMAP" && "sm:col-span-2",
             )}
           >
             <div className="min-w-0">
@@ -148,11 +193,19 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
                   {t("crmEmail.setup.missingVars", { variables: p.missing.join(", ") })}
                 </code>
               ) : null}
+              {p.provider === "IMAP" && p.configured ? (
+                <p key="for" className="mt-1 text-xs text-ink-3">
+                  {t("crmEmail.connect.imapFor")}
+                </p>
+              ) : null}
             </div>
             <form onSubmit={(e) => void connect(e, p.provider)} className="mt-auto">
               <button
                 type="submit"
-                disabled={!p.configured || busy !== null || !siteId}
+                aria-expanded={p.provider === "IMAP" ? imapOpen : undefined}
+                disabled={
+                  !p.configured || busy !== null || !siteId || (p.provider === "IMAP" && imapOpen)
+                }
                 className={cx(buttonStyles.primary, "w-full justify-center sm:w-auto")}
               >
                 {busy === p.provider ? <Spinner size={14} /> : null}
@@ -166,6 +219,23 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
           </li>
         ))}
       </ul>
+      {imapOpen && siteId ? (
+        <ImapAccountForm
+          key={`imap-${siteId}`}
+          siteId={siteId}
+          onClose={() => setImapOpen(false)}
+          onDone={(outcome) => {
+            setImapOpen(false);
+            setDone(imapDoneText(outcome, t));
+            router.refresh();
+          }}
+        />
+      ) : null}
+      {done ? (
+        <FormMessage key="done" kind="success">
+          <span>{done}</span>
+        </FormMessage>
+      ) : null}
       <p className="text-xs text-ink-3">{t("crmEmail.connect.hint")}</p>
       {error ? (
         <FormMessage key="error" kind="error">
@@ -189,6 +259,8 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
   });
   const [confirm, setConfirm] = useState<CrmMailbox | null>(null);
   const [approving, setApproving] = useState<string | null>(null);
+  /** EMAIL-SETUP E2: the IMAP mailbox whose settings form is open. */
+  const [editing, setEditing] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -211,10 +283,16 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
 
   /** CRM R3: the same consent again (send scope); the provider comes back to the callback page. */
   async function reapprove(m: CrmMailbox) {
+    if (m.provider === "IMAP") {
+      setError(null);
+      setDone(null);
+      setEditing(m.id);
+      return;
+    }
     setApproving(m.id);
     setError(null);
     setDone(null);
-    const res = await startConnect(m.siteId, m.provider);
+    const res = await startConnect(m.siteId, m.provider as "GMAIL" | "MICROSOFT");
     if (!res.ok) {
       setApproving(null);
       setError(res.message || t("crmEmail.connect.failed"));
@@ -309,6 +387,17 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                   <dd className="text-ink">{when(m.lastErrorAt)}</dd>
                 </div>
               ) : null}
+              {m.server ? (
+                <div key="servers" className="flex gap-2 sm:col-span-2">
+                  <dt className="sr-only">{t("crmEmail.imap.editTitle")}</dt>
+                  <dd className="break-all text-ink-2">
+                    {t("crmEmail.imap.servers", {
+                      imap: endpointText(m.server.imap, t),
+                      smtp: endpointText(m.server.smtp, t),
+                    })}
+                  </dd>
+                </div>
+              ) : null}
               {m.lastErrorCode ? (
                 <div key="error" className="flex gap-2 sm:col-span-2">
                   <dt className="shrink-0 text-ink-3">{t("crmEmail.mailboxes.error")}:</dt>
@@ -332,13 +421,32 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                   className={buttonStyles.secondary}
                 >
                   {approving === m.id ? <Spinner size={14} /> : null}
-                  <span>{reapproveLabel(m, t)}</span>
+                  <span>
+                    {m.provider === "IMAP" ? imapActionLabel(m, t) : reapproveLabel(m, t)}
+                  </span>
                 </button>
-                {!m.sendScope && m.status !== "REAUTH_REQUIRED" && m.status !== "DISCONNECTED" ? (
+                {m.provider !== "IMAP" &&
+                !m.sendScope &&
+                m.status !== "REAUTH_REQUIRED" &&
+                m.status !== "DISCONNECTED" ? (
                   <span key="why" className="text-xs text-ink-3">
                     {t("crmEmail.mailboxes.reapproveHint")}
                   </span>
                 ) : null}
+              </div>
+            ) : null}
+            {editing === m.id ? (
+              <div key="imap-form" className="mt-3">
+                <ImapAccountForm
+                  siteId={m.siteId}
+                  mailbox={m}
+                  onClose={() => setEditing(null)}
+                  onDone={(outcome) => {
+                    setEditing(null);
+                    setDone(imapDoneText(outcome, t));
+                    router.refresh();
+                  }}
+                />
               </div>
             ) : null}
             {m.status === "DISCONNECTED" || m.status === "REAUTH_REQUIRED" ? (

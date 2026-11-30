@@ -88,6 +88,7 @@ const mailbox = (over: Partial<CrmEmailOverviewResponse["mailboxes"][number]> = 
   disconnectedAt: null,
   canDisconnect: true,
   sendScope: true,
+  server: null,
   ...over,
 });
 
@@ -260,7 +261,8 @@ describe("CRM-6 the e-mail integration page", () => {
     );
     expect(buttons.find((b) => b.includes("Connect with Microsoft 365"))).toContain('disabled=""');
     expect(buttons.find((b) => b.includes("Connect with Gmail"))).not.toContain('disabled=""');
-    expect(out).toContain("Dream Petroleum never asks for your mailbox password.");
+    // EMAIL-SETUP E2: no password for Gmail / Microsoft 365; an IMAP password is stored encrypted.
+    expect(out).toContain("no password is asked for");
     expect(out).not.toMatch(/type="password"/);
     expect(out).toContain("sales@dream.test");
     expect(out).toContain("My mailbox");

@@ -64,6 +64,59 @@ export async function sqlMailboxConnect(
   };
 }
 
+/**
+ * EMAIL-SETUP E2: connects, reconnects or updates an IMAP mailbox (staff session; migration
+ * 20270104090100_email_setup_e2_imap_smtp). `mailboxId`: change one's own IMAP mailbox.
+ */
+export async function sqlMailboxConnectImap(
+  tx: Db,
+  input: {
+    siteId: string;
+    newId: string;
+    address: string;
+    ciphertext: string;
+    settings: Record<string, unknown>;
+    mailboxId: string | null;
+  },
+): Promise<{
+  mailboxId: string | null;
+  outcome: "connected" | "reconnected" | "updated" | "taken" | "refused";
+}> {
+  const rows = await tx.$queryRaw<{ mailbox_id: string | null; outcome: string }[]>`
+    SELECT mailbox_id, outcome FROM email_mailbox_connect_imap(${input.siteId}::uuid,
+      ${input.newId}::uuid, ${input.address}, ${input.ciphertext},
+      ${JSON.stringify(input.settings)}::jsonb, ${input.mailboxId}::uuid)`;
+  const r = rows[0];
+  const outcome = r?.outcome;
+  return {
+    mailboxId: r?.mailbox_id ?? null,
+    outcome:
+      outcome === "connected" ||
+      outcome === "reconnected" ||
+      outcome === "updated" ||
+      outcome === "taken"
+        ? outcome
+        : "refused",
+  };
+}
+
+/**
+ * EMAIL-SETUP E2: one's own IMAP mailbox's site, address and sealed credentials, to check changed
+ * settings with the stored password (never returned to the console).
+ */
+export async function sqlMailboxCredentials(
+  tx: Db,
+  mailboxId: string,
+): Promise<{ siteId: string; address: string; ciphertext: string } | null> {
+  const rows = await tx.$queryRaw<
+    { site_id: string; address: string; token_ciphertext: string | null }[]
+  >`SELECT site_id, address, token_ciphertext FROM email_mailbox_credentials(${mailboxId}::uuid)`;
+  const r = rows[0];
+  return r?.token_ciphertext
+    ? { siteId: r.site_id, address: r.address, ciphertext: r.token_ciphertext }
+    : null;
+}
+
 export async function sqlMailboxDisconnect(
   tx: Db,
   mailboxId: string,
@@ -328,6 +381,13 @@ export async function sqlOutboundPrepared(
   return rows[0]?.ok === true;
 }
 
+/** DP-381: the content key of the author's send in progress (the reconciliation compares it). */
+export async function sqlOutboundContent(tx: Db, id: string, contentKey: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_outbound_content(${id}::uuid, ${contentKey}) AS "ok"`;
+  return rows[0]?.ok === true;
+}
+
 export async function sqlOutboundSent(
   tx: Db,
   input: {
@@ -336,11 +396,15 @@ export async function sqlOutboundSent(
     providerThreadId: string | null;
     internetMessageId: string | null;
     sentAt: Date;
+    /** DP-381: contentKeyOf what was sent (copies elsewhere match by content, not by id). */
+    contentKey: string;
+    contentShareable: boolean;
   },
 ): Promise<string | null> {
   const rows = await tx.$queryRaw<{ id: string | null }[]>`
     SELECT email_outbound_sent(${input.id}::uuid, ${input.providerMessageId},
-      ${input.providerThreadId}, ${input.internetMessageId}, ${input.sentAt}::timestamptz) AS "id"`;
+      ${input.providerThreadId}, ${input.internetMessageId}, ${input.sentAt}::timestamptz,
+      ${input.contentKey}, ${input.contentShareable}) AS "id"`;
   return rows[0]?.id ?? null;
 }
 

@@ -19,6 +19,7 @@ import { EmailIntegrationsService } from "./email/email-integrations.service.js"
 import { EmailProviderClients } from "./email/provider-settings.js";
 import { CrmEmailService } from "./email/email.service.js";
 import { CrmEmailSendService } from "./email/email-send.service.js";
+import { CrmEmailImapService } from "./email/email-imap.service.js";
 import { EmailSyncService } from "./email/email-sync.service.js";
 import { createMailAdapters, EMAIL_CONFIG, MAIL_ADAPTERS } from "./email/providers/registry.js";
 import { AdminCrmController } from "./crm.controller.js";
@@ -91,6 +92,8 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     EmailIntegrationsService,
     CrmEmailService,
     CrmEmailSendService,
+    // EMAIL-SETUP E2 (ADR-032 D21): IMAP / SMTP mailboxes (settings form).
+    CrmEmailImapService,
     EmailSyncService,
     EmailGateGuard,
     {

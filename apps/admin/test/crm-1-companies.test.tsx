@@ -1533,7 +1533,8 @@ describe("CRM-1 static rules", () => {
     // actions, the notifications list, profile tasks, the agenda and the tasks client (+12).
     // DP-365: the two callback pages moved to the (oauth-return) group (still scanned) and the
     // shared OAuth return helper (+1).
-    expect(files.length).toBe(62);
+    // EMAIL-SETUP E2: the IMAP / SMTP account wizard (+1).
+    expect(files.length).toBe(63);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });

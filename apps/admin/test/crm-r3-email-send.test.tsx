@@ -80,6 +80,7 @@ const mailbox = (over: Partial<CrmEmailOverviewResponse["mailboxes"][number]> = 
   disconnectedAt: null,
   canDisconnect: true,
   sendScope: true,
+  server: null,
   ...over,
 });
 

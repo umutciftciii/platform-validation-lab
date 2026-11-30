@@ -17,7 +17,11 @@ import {
   type CrmEmailPersonCreatedResponse,
   type CrmEmailSendInput,
   type CrmEmailSendResponse,
-  type CrmMailboxProvider,
+  type CrmImapConnectResponse,
+  type CrmImapDiscoverResponse,
+  type CrmImapSettingsInput,
+  type CrmImapTestResponse,
+  type CrmOAuthMailboxProvider,
   type CrmMailboxResponse,
   type CrmPeopleListResponse,
 } from "@dream/contracts";
@@ -47,12 +51,22 @@ const RULES = [
   // EMAIL-SETUP E1 (a new person from an e-mail)
   "possible_duplicate",
   "no_counterpart",
+  // EMAIL-SETUP E2 (IMAP / SMTP)
+  "server_not_allowed",
 ] as const;
 type EmailRule = (typeof RULES)[number];
 const isRule = (r: string): r is EmailRule => (RULES as readonly string[]).includes(r);
 
 export type EmailCall<T> =
-  { ok: true; data: T } | { ok: false; status: number; message: string; rule: string | null };
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      status: number;
+      message: string;
+      rule: string | null;
+      /** EMAIL-SETUP E2: every refusal detail (the IMAP and SMTP checks name their own). */
+      details?: { path: string; rule: string }[];
+    };
 
 /** The message of a refused call, from the error envelope. */
 export function emailErrorMessage(
@@ -96,16 +110,26 @@ async function call<T>(
   }
   const json: unknown = await res.json().catch(() => null);
   if (res.ok) return { ok: true, data: json as T };
+  const parsed = ErrorBodySchema.safeParse(json);
+  const details = parsed.success
+    ? parsed.data.error.details
+        .filter(
+          (d): d is { path: string; rule: string } =>
+            typeof d === "object" && d !== null && "path" in d && "rule" in d,
+        )
+        .map((d) => ({ path: String(d.path), rule: String(d.rule) }))
+    : [];
   return {
     ok: false,
     status: res.status,
     ...emailErrorMessage(json, t, fallback ?? t("crmEmail.rules.other")),
+    details,
   };
 }
 
 const enc = encodeURIComponent;
 
-export const startConnect = (siteId: string, provider: CrmMailboxProvider) =>
+export const startConnect = (siteId: string, provider: CrmOAuthMailboxProvider) =>
   call<CrmEmailConnectResponse>("POST", `${ADMIN_CRM_EMAIL_API}/connect`, { siteId, provider });
 
 export const finishConnect = (body: { state: string; code?: string; error?: string }) =>
@@ -156,3 +180,20 @@ export const sendEmail = (body: CrmEmailSendInput) =>
 /** Sends a failed e-mail again (the same send, never a new one). */
 export const retrySend = (outboundId: string) =>
   call<CrmEmailSendResponse>("POST", `${ADMIN_CRM_EMAIL_API}/outbox/${enc(outboundId)}/retry`);
+
+// --- EMAIL-SETUP E2 (DP-373, ADR-032 D21): IMAP / SMTP mailboxes --------------------------------
+
+/** The settings proposed for an address (nothing is stored). */
+export const imapDiscover = (siteId: string, address: string) =>
+  call<CrmImapDiscoverResponse>("POST", `${ADMIN_CRM_EMAIL_API}/imap/discover`, {
+    siteId,
+    address,
+  });
+
+/** IMAP and SMTP login with the settings (nothing stored, no e-mail sent). */
+export const imapTest = (body: CrmImapSettingsInput) =>
+  call<CrmImapTestResponse>("POST", `${ADMIN_CRM_EMAIL_API}/imap/test`, body);
+
+/** The same check, then the mailbox connected or its settings saved. */
+export const imapConnect = (body: CrmImapSettingsInput) =>
+  call<CrmImapConnectResponse>("POST", `${ADMIN_CRM_EMAIL_API}/imap/connect`, body);

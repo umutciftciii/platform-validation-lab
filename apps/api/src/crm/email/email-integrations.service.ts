@@ -19,13 +19,13 @@
 import { randomBytes } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import {
-  CRM_MAILBOX_PROVIDERS,
+  CRM_OAUTH_MAILBOX_PROVIDERS,
   EMAIL_INTEGRATION_MANAGE,
   EMAIL_TRACKING_MODULE,
   EmailIntegrationProviderSchema,
   EmailIntegrationRemoveInputSchema,
   EmailIntegrationSaveInputSchema,
-  type CrmMailboxProvider,
+  type CrmOAuthMailboxProvider,
   type EmailIntegrationChangeResponse,
   type EmailIntegrationCheck,
   type EmailIntegrationDiagnosis,
@@ -75,7 +75,7 @@ export class EmailIntegrationsService {
     @Inject(MAIL_ADAPTERS) private readonly adapters: MailAdapters,
   ) {}
 
-  private provider(raw: string): CrmMailboxProvider {
+  private provider(raw: string): CrmOAuthMailboxProvider {
     const parsed = EmailIntegrationProviderSchema.safeParse(raw.toUpperCase());
     if (!parsed.success) throw new ApiError("NOT_FOUND");
     return parsed.data;
@@ -85,11 +85,11 @@ export class EmailIntegrationsService {
     await this.clients.ready(0);
     const stored = await this.owner.inOwnerContext(owner, (tx) => sqlProviderSettings(tx));
     const names = await this.owner.staffNames([...new Set(stored.map((s) => s.updatedById))]);
-    return CRM_MAILBOX_PROVIDERS.map((p) => this.state(p, stored, names));
+    return CRM_OAUTH_MAILBOX_PROVIDERS.map((p) => this.state(p, stored, names));
   }
 
   private state(
-    provider: CrmMailboxProvider,
+    provider: CrmOAuthMailboxProvider,
     stored: readonly StoredSetting[],
     names: ReadonlyMap<string, string>,
   ): EmailIntegrationProviderState {

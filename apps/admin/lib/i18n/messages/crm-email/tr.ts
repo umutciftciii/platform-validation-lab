@@ -27,6 +27,7 @@ export const crmEmail: Messages["crmEmail"] = {
   providers: {
     GMAIL: "Gmail / Google Workspace",
     MICROSOFT: "Microsoft 365 / Outlook",
+    IMAP: "Diğer e-posta hesabı (IMAP / SMTP)",
     reason: {
       not_configured: "Henüz kullanılamıyor: yöneticiniz bu sağlayıcıyı henüz ayarlamadı.",
       setup_problem:
@@ -38,13 +39,16 @@ export const crmEmail: Messages["crmEmail"] = {
     title: "Hesap bağla",
     site: "Site",
     busy: "Sağlayıcı açılıyor…",
-    hint: "Kendi posta kutunuzu okuma ve ondan gönderme iznini onaylamanız için sağlayıcıya yönlendirileceksiniz. Dream Petroleum posta kutusu şifrenizi asla istemez.",
+    hint: "Gmail ve Microsoft 365: okuma ve gönderme iznini sağlayıcıda onaylarsınız, parola istenmez. Diğer hesaplar (IMAP / SMTP): parola veya uygulama parolası şifreli saklanır ve bir daha gösterilmez.",
     noSites: "Hiçbir sitede posta kutusu bağlama yetkiniz yok.",
     failed: "Bağlantı başlatılamadı.",
     with: {
       GMAIL: "Gmail ile bağlan",
       MICROSOFT: "Microsoft 365 ile bağlan",
+      IMAP: "Hesabı ayarla",
     },
+    imapFor:
+      "cPanel / Plesk barındırma, Zoho Mail, hosting firmasının kurumsal e-postası veya kendi e-posta sunucunuz.",
   },
   accounts: {
     title: "Hesaplarım",
@@ -112,6 +116,16 @@ export const crmEmail: Messages["crmEmail"] = {
     scope_missing: "Bu posta kutusu için gönderme onaylanmadı.",
     recipient_not_allowed: "Bu kurulum bu adrese gönderim yapmaz.",
     send_failed: "Gönderim başarısız oldu.",
+    auth_failed:
+      "E-posta sunucusu kullanıcı adını veya parolayı reddetti (değiştirilmiş olabilir). “Ayarları değiştir” ile yeniden girin.",
+    connection_refused: "E-posta sunucusu bağlantıyı reddetti; daha sonra yeniden denenecek.",
+    host_not_found: "E-posta sunucusunun adı bulunamadı. Sunucu ayarlarını kontrol edin.",
+    certificate_invalid:
+      "E-posta sunucusunun güvenlik sertifikası geçerli değil. Sunucu adını kontrol edin veya hosting firmanıza danışın.",
+    tls_required:
+      "E-posta sunucusu güvenli bağlantı (STARTTLS) sunmuyor. Port ve güvenlik ayarını kontrol edin.",
+    server_not_allowed: "Bu sunucu adresine izin verilmiyor. Sunucu ayarlarını kontrol edin.",
+    connection_failed: "E-posta sunucusuyla bağlantı koptu; daha sonra yeniden denenecek.",
     other: "Senkronizasyon başarısız oldu ({code}).",
   },
   review: {
@@ -162,6 +176,8 @@ export const crmEmail: Messages["crmEmail"] = {
     possible_duplicate:
       "Bu adres veya adla bir kişi zaten olabilir. E-postayı yukarıdaki aramayla o kişiye ilişkilendirin ya da kişiyi yine de oluşturun.",
     no_counterpart: "Bu e-postada kişi oluşturulacak başka bir adres yok.",
+    server_not_allowed:
+      "Bu sunucu adresine izin verilmiyor: yerel, iç ağ ve özel ağ adresleri reddedilir.",
     other: "Bir sorun oluştu. Lütfen yeniden deneyin.",
   },
   message: {
@@ -376,6 +392,100 @@ export const crmEmail: Messages["crmEmail"] = {
     token_unreadable: "Kayıtlı onay okunamadı. Posta kutusunu yeniden bağlayın.",
     not_configured: "Sağlayıcı bu kurulumda yapılandırılmadı.",
     bad_response: "Sağlayıcı beklenmeyen bir yanıt verdi; e-posta gönderilmedi.",
+    auth_failed:
+      "E-posta sunucusu parolayı reddetti. E-posta entegrasyonu sayfasında yeniden girin (Ayarları değiştir).",
+    connection_failed: "E-posta teslim edilmeden önce sunucuyla bağlantı koptu: gönderilmedi.",
+    connection_refused: "E-posta sunucusu bağlantıyı reddetti: e-posta gönderilmedi.",
+    send_deferred: "E-posta sunucusu daha sonra denenmesini istedi: e-posta gönderilmedi.",
+    sender_refused: "E-posta sunucusu posta kutusunun adresini gönderen olarak kabul etmiyor.",
+    outcome_unknown:
+      "E-posta teslim edildikten sonra bağlantı koptu: gönderilmiş olabilir. Yeniden göndermeden önce Gönderilenler klasörünü kontrol edin.",
+    certificate_invalid:
+      "E-posta sunucusunun güvenlik sertifikası geçerli değil: hiçbir şey gönderilmedi.",
+    host_not_found: "E-posta sunucusunun adı bulunamadı: hiçbir şey gönderilmedi.",
+    server_not_allowed: "Bu sunucu adresine izin verilmiyor: hiçbir şey gönderilmedi.",
+    tls_required: "E-posta sunucusu güvenli bağlantı sunmuyor: hiçbir şey gönderilmedi.",
+  },
+  imap: {
+    title: "Diğer e-posta hesabı (IMAP / SMTP)",
+    editTitle: "Sunucu ayarları",
+    intro:
+      "cPanel / Plesk barındırma, Zoho Mail, hosting firmasının kurumsal e-postası veya kendi e-posta sunucunuz için. E-posta adresinizle başlayın: ayarlar otomatik aranır.",
+    address: "E-posta adresi",
+    next: "Devam",
+    finding: "Ayarlar aranıyor…",
+    found: {
+      known: "{service} ayarları bulundu.",
+      autoconfig: "Ayarlar alan adınızın yapılandırma dosyasında bulundu.",
+      ispdb: "Ayarlar Thunderbird e-posta servisleri veritabanında bulundu.",
+      dns_srv: "Ayarlar alan adınızın DNS kayıtlarında bulundu.",
+      mx: "Ayarlar alan adınızın e-posta sunucusundan türetildi. Bağlamadan önce test edin.",
+      none: "Ayarlar otomatik bulunamadı. E-posta sunucunuzun bilgilerini girin (hosting firmanızda veya BT ekibinizde bulunur).",
+    },
+    hint: {
+      use_gmail:
+        "Bu adres bir Gmail / Google Workspace hesabı: “Gmail ile bağlan” ile bağlayın (parola gerekmez).",
+      use_microsoft:
+        "Bu adres bir Microsoft 365 / Outlook hesabı: “Microsoft 365 ile bağlan” ile bağlayın (parola gerekmez).",
+      app_password:
+        "Bu hesapta iki adımlı doğrulama açıksa hesabın güvenlik ayarlarından bir uygulama parolası oluşturup buraya girin.",
+    },
+    username: "Kullanıcı adı",
+    password: "Parola veya uygulama parolası",
+    passwordKeep: "Kayıtlı parolayı korumak için boş bırakın",
+    senderName: "Gönderen adı (isteğe bağlı)",
+    senderNameHint: "Alıcılara adresin yanında görünür, ör. “Dream Petroleum Satış”.",
+    advanced: "Gelişmiş ayarlar",
+    hideAdvanced: "Gelişmiş ayarları gizle",
+    incoming: "Gelen posta (IMAP)",
+    outgoing: "Giden posta (SMTP)",
+    host: "Sunucu",
+    port: "Port",
+    security: "Güvenlik",
+    tls: "SSL/TLS",
+    starttls: "STARTTLS",
+    sentCopy: "Gönderilen e-postaların kopyası",
+    sentCopyAppend: "Gönderilenler klasörüne kopya kaydet (önerilen)",
+    sentCopyProvider: "E-posta servisim kendisi kaydediyor (Gmail gibi)",
+    back: "Adresi değiştir",
+    test: "Bağlantıyı test et",
+    testing: "Test ediliyor…",
+    connect: "Hesabı bağla",
+    save: "Ayarları kaydet",
+    connecting: "Bağlanıyor…",
+    cancel: "Vazgeç",
+    testOk: "Bağlantı çalışıyor: gelen ve giden posta oturumu açıldı.",
+    testFailed: "Bağlantı testi başarısız oldu.",
+    imapOk: "Gelen posta (IMAP): oturum açıldı",
+    smtpOk: "Giden posta (SMTP): oturum açıldı",
+    imapFailed: "Gelen posta (IMAP): {reason}",
+    smtpFailed: "Giden posta (SMTP): {reason}",
+    connected: "Hesap bağlandı. İlk senkronizasyon kısa süre içinde başlar.",
+    updated: "Ayarlar kaydedildi.",
+    reconnected: "Hesap yeniden bağlandı. Senkronizasyon kısa süre içinde devam eder.",
+    safety:
+      "Parola şifreli saklanır ve bir daha gösterilmez. Yalnız geçerli sertifikalı güvenli bağlantılar (SSL/TLS veya STARTTLS) kullanılır; yerel ve özel ağ adresleri reddedilir.",
+    addressRequired: "Geçerli bir e-posta adresi girin.",
+    passwordRequired: "Parolayı girin.",
+    serversRequired: "Gelen ve giden posta sunucularını girin.",
+    failed: "Hesap bağlanamadı.",
+    edit: "Ayarları değiştir",
+    reenter: "Parolayı yeniden gir",
+    servers: "IMAP {imap} · SMTP {smtp}",
+    codes: {
+      auth_failed: "kullanıcı adı veya parola reddedildi (uygulama parolası gerekebilir)",
+      connection_refused: "sunucu bağlantıyı reddetti (sunucu adını ve portu kontrol edin)",
+      host_not_found: "sunucu adı bulunamadı",
+      timeout: "sunucu zamanında yanıt vermedi",
+      certificate_invalid:
+        "sunucunun güvenlik sertifikası geçerli değil (süresi dolmuş, kendinden imzalı veya başka bir ad için)",
+      tls_required: "sunucu güvenli bağlantı (STARTTLS) sunmuyor",
+      server_not_allowed: "bu sunucu adresine izin verilmiyor (yerel veya özel ağ)",
+      network_error: "sunucuya ulaşılamadı",
+      sender_refused: "sunucu bu adresi gönderen olarak kabul etmiyor",
+      bad_response: "sunucu beklenmeyen bir yanıt verdi",
+      other: "başarısız ({code})",
+    },
   },
   newPerson: {
     title: "Bu e-postadan yeni kişi",

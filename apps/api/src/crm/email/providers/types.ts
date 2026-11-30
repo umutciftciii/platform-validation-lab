@@ -32,7 +32,31 @@ export type MailErrorCode =
   /** The consent does not cover sending (403): the owner approves again. */
   | "scope_missing"
   /** The deployment does not send to this address (DP_EMAIL_SEND_ALLOWLIST). */
-  | "recipient_not_allowed";
+  | "recipient_not_allowed"
+  // EMAIL-SETUP E2 (IMAP / SMTP):
+  /** The server refused the user name or password: the owner enters it again. */
+  | "auth_failed"
+  /** Nothing listens on that host and port (the connection was refused). */
+  | "connection_refused"
+  /** The host name has no address. */
+  | "host_not_found"
+  /** The server's certificate is expired, self-signed, untrusted or for another name. */
+  | "certificate_invalid"
+  /** STARTTLS was asked for and the server does not offer it (never continued without TLS). */
+  | "tls_required"
+  /** The host is a private, local, link-local, metadata or otherwise reserved address. */
+  | "server_not_allowed"
+  /** The SMTP server refused the mailbox's address as the sender. */
+  | "sender_refused"
+  /**
+   * The SMTP server refused the e-mail for now (4xx before it accepted it): nothing was sent and
+   * the same send may be tried again.
+   */
+  | "send_deferred"
+  /** The connection broke before the e-mail was handed over: nothing was sent. */
+  | "connection_failed"
+  /** The e-mail was handed over but its acceptance was not confirmed: it may have left. */
+  | "outcome_unknown";
 
 /**
  * DP-366: what the provider said, for diagnosis only: its own reason code (e.g. Google
@@ -67,14 +91,22 @@ export class MailProviderError extends Error {
  * outages and other 403 answers (`provider_refused`) are retried with back-off instead.
  */
 export const needsReauth = (code: MailErrorCode): boolean =>
-  code === "invalid_grant" || code === "token_revoked" || code === "permission_denied";
+  code === "invalid_grant" ||
+  code === "token_revoked" ||
+  code === "permission_denied" ||
+  // EMAIL-SETUP E2: a refused IMAP / SMTP password waits for the owner (no retry helps; retrying
+  // a wrong password could also get the account locked by the mail service).
+  code === "auth_failed";
 
 /** DP-366: a failure that may pass by itself (retried in the call, then with back-off). */
 export const isTransient = (code: MailErrorCode): boolean =>
   code === "rate_limited" ||
   code === "provider_unavailable" ||
   code === "network_error" ||
-  code === "timeout";
+  code === "timeout" ||
+  code === "connection_failed" ||
+  code === "connection_refused" ||
+  code === "send_deferred";
 
 export interface TokenSet {
   accessToken: string;
@@ -109,6 +141,11 @@ export interface ProviderMessage {
   bodyText: string | null;
   bodyHtml: string | null;
   attachments: { name: string; contentType: string; size: number }[];
+  /**
+   * DP-381: only the beginning of the message was read (IMAP, larger than the fetch limit), so
+   * its content cannot prove it equal to another copy. Absent: complete.
+   */
+  truncated?: boolean;
 }
 
 export interface ChangePage {
@@ -131,6 +168,18 @@ export interface OutgoingMail {
   cc: string[];
   subject: string;
   bodyText: string;
+  /**
+   * EMAIL-SETUP E2: optional parts the MIME builder supports (SMTP). The CRM's compose form sends
+   * plain text only, as with Gmail and Microsoft; these are for the provider layer and its tests.
+   */
+  fromName?: string | null;
+  bodyHtml?: string | null;
+  attachments?: { name: string; contentType: string; content: Buffer }[];
+  /**
+   * EMAIL-SETUP E2: Message-IDs of the conversation before the e-mail answered (oldest first),
+   * for the References header (IMAP mailboxes thread by it; Gmail and Graph by their own ids).
+   */
+  references?: string[];
   /** The Message-ID the platform proposes (without brackets); the provider may replace it. */
   messageId: string;
   /** The e-mail answered, as found in this mailbox; null for a new e-mail. */
@@ -147,6 +196,12 @@ export interface SentMail {
   providerThreadId: string | null;
   /** Without brackets; null when the provider did not say. */
   internetMessageId: string | null;
+  /**
+   * EMAIL-SETUP E2: what went wrong after the provider accepted the e-mail (audited; the send is
+   * SENT): `sent_copy_failed` (the copy could not be saved in the Sent folder),
+   * `recipients_partly_refused` (the SMTP server refused some recipients).
+   */
+  warnings?: string[];
 }
 
 /** The scopes of a consent the integration cares about. */
