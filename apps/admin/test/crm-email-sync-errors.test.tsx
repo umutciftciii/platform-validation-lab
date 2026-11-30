@@ -40,6 +40,22 @@ const box = (over: Partial<CrmMailbox> = {}): CrmMailbox => ({
   failures: 0,
   nextSyncAt: NEXT,
   messagesStored: 3,
+  sync: {
+    current: { started: true, lastSuccessAt: SUCCESS },
+    history: {
+      state: "done" as const,
+      windowDays: 7,
+      windowChosen: true,
+      from: null,
+      until: null,
+      processed: 0,
+      total: null,
+      percent: null,
+      reachedAt: null,
+      lastSuccessAt: SUCCESS,
+    },
+    quota: { waiting: false, until: null, reason: null },
+  },
   connectedAt: SUCCESS,
   disconnectedAt: null,
   canDisconnect: true,
@@ -69,7 +85,8 @@ describe("DP-366 mailbox synchronisation state", () => {
       ),
     );
     expect(out).toContain("Error, retrying");
-    expect(out).toContain("Last successful sync: 29 Nov, 20:58");
+    // EMAIL-SETUP E3: the last good run is shown per stream (new mail, history).
+    expect(out).toContain("Last successful sync of new mail: 29 Nov, 20:58");
     expect(out).toContain("Last failed attempt: 29 Nov, 21:30");
     expect(out).toContain("Next check: 29 Nov, 22:00");
     expect(out).toContain(
@@ -91,12 +108,29 @@ describe("DP-366 mailbox synchronisation state", () => {
               lastSuccessAt: null,
               lastErrorCode: "provider_unavailable",
               lastErrorAt: FAILED,
+              sync: {
+                current: { started: false, lastSuccessAt: null },
+                history: {
+                  state: "none",
+                  windowDays: 7,
+                  windowChosen: true,
+                  from: null,
+                  until: null,
+                  processed: 0,
+                  total: null,
+                  percent: null,
+                  reachedAt: null,
+                  lastSuccessAt: null,
+                },
+                quota: { waiting: false, until: null, reason: null },
+              },
             }),
           ]}
         />,
       ),
     );
-    expect(out).toContain("Last successful sync: Not yet");
+    expect(out).toContain("Last successful sync of new mail: Not yet");
+    expect(out).toContain("Last successful history sync: Not yet");
     expect(out).toContain("Last failed attempt: 29 Nov, 21:30");
   });
 
@@ -171,7 +205,7 @@ describe("DP-366 mailbox synchronisation state", () => {
         "tr",
       ),
     );
-    expect(out).toContain("Son başarılı senkronizasyon: 29 Kas 20:58");
+    expect(out).toContain("Son başarılı güncel senkronizasyon: 29 Kas 20:58");
     expect(out).toContain("Son başarısız deneme: 29 Kas 21:30");
     expect(out).toContain("Sağlayıcı isteği reddetti; bir süre sonra tekrar denenecek.");
     expect(out).toContain("Bir süre sonra tekrar denenecek; yeniden onay gerekmez.");

@@ -20,6 +20,7 @@ import { GmailAdapter } from "../../../src/crm/email/providers/gmail.js";
 import { MicrosoftAdapter } from "../../../src/crm/email/providers/microsoft.js";
 import {
   isTransient,
+  NO_LOOKUPS,
   MailProviderError,
   needsReauth,
 } from "../../../src/crm/email/providers/types.js";
@@ -301,7 +302,7 @@ describe("DP-366 bounded retries of reads", () => {
   it("a transient failure then success: exponential back-off with jitter", async () => {
     const s = scripted([
       () => answer(503, google(503, "UNAVAILABLE", "backendError")),
-      () => answer(403, google(403, "PERMISSION_DENIED", "userRateLimitExceeded")),
+      () => answer(504, {}),
       () => answer(200, { ok: 1 }),
     ]);
     expect(await getJson(s.fetchImpl, "https://gmail.googleapis.com/x", "AT", signal())).toEqual({
@@ -313,6 +314,20 @@ describe("DP-366 bounded retries of reads", () => {
     expect(readRetryDelay(new MailProviderError("provider_unavailable", 503), 2)).toBe(500);
     READ_RETRY.random = () => 0.999;
     expect(readRetryDelay(new MailProviderError("provider_unavailable", 503), 3)).toBe(2998);
+  });
+
+  it("EMAIL-SETUP E3: a rate limit without Retry-After is not retried in the call", async () => {
+    for (const reason of ["rateLimitExceeded", "userRateLimitExceeded"]) {
+      const s = scripted([
+        () => answer(403, google(403, "PERMISSION_DENIED", reason)),
+        () => answer(200, { ok: 1 }),
+      ]);
+      await expect(
+        getJson(s.fetchImpl, "https://gmail.googleapis.com/x", "AT", signal()),
+      ).rejects.toMatchObject({ code: "rate_limited", reason, retryAfterSeconds: null });
+      expect(s.count()).toBe(1);
+    }
+    expect(waits).toEqual([]);
   });
 
   it("honours a short Retry-After in the call", async () => {
@@ -379,7 +394,7 @@ describe("DP-366 bounded retries of reads", () => {
     expect(s.count()).toBe(1);
   });
 
-  it("Gmail: a rate-limited message read in a page is retried; the page comes through once", async () => {
+  it("Gmail (E3): a rate-limited message read ends the page; what was read is kept", async () => {
     let reads = 0;
     const fetchImpl = async (url: string) => {
       if (/\/profile$/.test(url)) return answer(200, { emailAddress: "a@b.test", historyId: "10" });
@@ -405,10 +420,26 @@ describe("DP-366 bounded retries of reads", () => {
           });
     };
     const g = new GmailAdapter({ clientId: "gid-12345678", clientSecret: FAKE_SECRET }, fetchImpl);
-    const page = await g.changes("AT", null, { sinceDays: 30, pageSize: 50 }, { signal: signal() });
-    expect(page.messages.map((m) => m.providerMessageId)).toEqual(["m1"]);
-    expect(reads).toBe(2);
-    expect(waits).toHaveLength(1);
+    const scan = JSON.stringify({ v: 2, k: "scan", a: 1, b: 2, s: 0 });
+    const e = await g
+      .history("AT", scan, { pageSize: 50, lookups: NO_LOOKUPS }, { signal: signal() })
+      .catch((x: unknown) => x);
+    expect(e).toMatchObject({ code: "rate_limited", reason: "userRateLimitExceeded" });
+    // The page's own position, nothing read yet: the worker waits and reads it again.
+    expect((e as MailProviderError).partial).toMatchObject({
+      messages: [],
+      cursor: scan,
+      more: true,
+    });
+    expect(reads).toBe(1);
+    expect(waits).toHaveLength(0);
+    const again = await g.history(
+      "AT",
+      scan,
+      { pageSize: 50, lookups: NO_LOOKUPS },
+      { signal: signal() },
+    );
+    expect(again.messages.map((m) => m.providerMessageId)).toEqual(["m1"]);
   });
 
   it("Graph: a missing permission is not retried and needs a new consent", async () => {
@@ -422,7 +453,12 @@ describe("DP-366 bounded retries of reads", () => {
       fetchImpl,
     );
     const e = await m
-      .changes("AT", null, { sinceDays: 30, pageSize: 50 }, { signal: signal() })
+      .current(
+        "AT",
+        null,
+        { pageSize: 50, historyFrom: new Date(), lookups: NO_LOOKUPS },
+        { signal: signal() },
+      )
       .catch((x: unknown) => x);
     expect(e).toMatchObject({ code: "permission_denied", reason: "ErrorAccessDenied" });
     expect(needsReauth((e as MailProviderError).code)).toBe(true);

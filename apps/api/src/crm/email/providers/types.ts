@@ -73,6 +73,11 @@ export class MailProviderError extends Error {
   override name = "MailProviderError";
   readonly reason: string | null;
   readonly retryAfterSeconds: number | null;
+  /**
+   * EMAIL-SETUP E3: what the page had read when the provider stopped it with a quota answer
+   * (stored by the worker before it waits; its cursor is the position to read the rest from).
+   */
+  partial: (ChangePage & { progress?: HistoryProgress }) | null = null;
   constructor(
     readonly code: MailErrorCode,
     readonly status: number | null = null,
@@ -158,6 +163,102 @@ export interface ChangePage {
 
 export interface CallOptions {
   signal: AbortSignal;
+  /**
+   * EMAIL-SETUP E3: counts what the call cost at the provider (requests; Gmail quota units), so
+   * the worker paces the next page. Absent: not counted.
+   */
+  meter?: UsageMeter;
+}
+
+/** EMAIL-SETUP E3: the provider cost of one page (ADR-032 D23). */
+export interface UsageMeter {
+  requests: number;
+  /** Gmail quota units (Gmail's published cost per method); 0 for the other providers. */
+  units: number;
+  /** Messages read in full (the expensive reads), for the comparison in tests. */
+  fullReads: number;
+  /** Messages read as headers only. */
+  metadataReads: number;
+}
+
+export const newMeter = (): UsageMeter => ({
+  requests: 0,
+  units: 0,
+  fullReads: 0,
+  metadataReads: 0,
+});
+
+/**
+ * EMAIL-SETUP E3: what the sync can ask the platform during a page: which provider ids this
+ * mailbox already holds (never read again), and which messages, described by their headers, the
+ * store could keep (only those are read in full).
+ */
+export interface SyncLookups {
+  known(ids: string[]): Promise<Set<string>>;
+  probe(items: ProbeItem[]): Promise<Set<string>>;
+}
+
+/** A message described by its headers only (Gmail metadata), for `SyncLookups.probe`. */
+export interface ProbeItem {
+  providerMessageId: string;
+  providerThreadId: string | null;
+  internetMessageId: string | null;
+  direction: "INBOUND" | "OUTBOUND";
+  bulk: boolean;
+  /** From, To and Cc (lower case). */
+  addresses: string[];
+}
+
+/** No lookups (tests of an adapter alone): nothing known, everything may be kept. */
+export const NO_LOOKUPS: SyncLookups = {
+  known: async () => new Set(),
+  probe: async (items) => new Set(items.map((i) => i.providerMessageId)),
+};
+
+/** EMAIL-SETUP E3: how far a history scan is. */
+export interface HistoryProgress {
+  /** Messages this page examined (read, skipped as known or as not kept). */
+  processed: number;
+  /**
+   * How far the scan has come in time: the newest send time a page examined when the provider
+   * scans oldest first (IMAP, Microsoft), the oldest when it scans newest first (Gmail lists
+   * newest first); null when the page examined none.
+   */
+  reachedAt: Date | null;
+  /** The scan's total, only when the provider tells it reliably (IMAP); else null. */
+  total: number | null;
+}
+
+/** EMAIL-SETUP E3: a history scan the current stream hands over when it fixes its position. */
+export interface HistoryStart {
+  /** The history stream's first position; null: nothing to scan. */
+  cursor: string | null;
+  from: Date;
+  until: Date;
+  total: number | null;
+}
+
+/** EMAIL-SETUP E3: one page of the current stream (new mail). */
+export interface CurrentPage extends ChangePage {
+  /** Set when this call fixed the position (first run, an old single-stream cursor). */
+  history?: HistoryStart;
+}
+
+/** EMAIL-SETUP E3: one page of the history stream. */
+export interface HistoryPage extends ChangePage {
+  progress: HistoryProgress;
+}
+
+export interface CurrentInput {
+  pageSize: number;
+  /** Where a history scan handed over by this call starts (the chosen period, or a gap). */
+  historyFrom: Date;
+  lookups: SyncLookups;
+}
+
+export interface HistoryInput {
+  pageSize: number;
+  lookups: SyncLookups;
 }
 
 /** CRM R3: one plain-text e-mail to send (values validated by the API; lower-case addresses). */
@@ -222,15 +323,25 @@ export interface MailProviderAdapter {
   /** The mailbox's own address (lower case). */
   account(accessToken: string, opts: CallOptions): Promise<string>;
   /**
-   * The next page of messages after `cursor` (null: the first sync, reaching back `sinceDays`).
-   * A cursor the provider no longer accepts throws `cursor_expired` (the worker starts over).
+   * EMAIL-SETUP E3 (ADR-032 D23): the current stream — new mail after `cursor`. Null: fixes the
+   * position "now" (no message is listed) and hands over a history scan from
+   * `input.historyFrom` until now. An old single-stream cursor (before E3) is carried over the
+   * same way, keeping its period. A cursor the provider no longer accepts throws
+   * `cursor_expired` (the worker starts the position again and scans the gap).
    */
-  changes(
+  current(
     accessToken: string,
     cursor: string | null,
-    input: { sinceDays: number; pageSize: number },
+    input: CurrentInput,
     opts: CallOptions,
-  ): Promise<ChangePage>;
+  ): Promise<CurrentPage>;
+  /** EMAIL-SETUP E3: the history stream — the next page of the period behind the position. */
+  history(
+    accessToken: string,
+    cursor: string,
+    input: HistoryInput,
+    opts: CallOptions,
+  ): Promise<HistoryPage>;
   /** Best effort: revokes the grant at the provider (Gmail); false when it has no such call. */
   revoke(token: string, opts: CallOptions): Promise<boolean>;
   /**

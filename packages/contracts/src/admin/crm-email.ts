@@ -31,6 +31,15 @@ import { z } from "zod";
 import { EmailSchema, UuidSchema } from "../auth/common.js";
 
 const IsoDate = z.iso.datetime({ offset: true });
+
+/**
+ * EMAIL-SETUP E3 (ADR-032 D23): the history period chosen when a mailbox is connected (days).
+ * New mailboxes default to 7; mailboxes connected before E3 keep the deployment's setting.
+ */
+export const CRM_EMAIL_HISTORY_DAYS = [7, 30, 90] as const;
+export const CrmEmailHistoryDaysSchema = z.union([z.literal(7), z.literal(30), z.literal(90)]);
+export type CrmEmailHistoryDays = z.infer<typeof CrmEmailHistoryDaysSchema>;
+export const CRM_EMAIL_DEFAULT_HISTORY_DAYS: CrmEmailHistoryDays = 7;
 const SiteKey = z.enum(["BV", "CORPORATE"]);
 
 export const ADMIN_CRM_EMAIL_API = "/api/v1/admin/crm/email";
@@ -211,6 +220,8 @@ export const CrmImapSettingsInputSchema = z.strictObject({
   /** How the settings were found (the discovery's answer), else they were typed: audit only. */
   source: CrmImapDiscoverySourceSchema.optional(),
   mailboxId: UuidSchema.optional(),
+  /** EMAIL-SETUP E3: the history period of a new (or reconnected) mailbox; see the OAuth input. */
+  historyDays: CrmEmailHistoryDaysSchema.optional(),
 });
 export type CrmImapSettingsInput = z.input<typeof CrmImapSettingsInputSchema>;
 
@@ -262,6 +273,43 @@ const StaffRef = z.strictObject({
   active: z.boolean(),
 });
 
+/**
+ * EMAIL-SETUP E3: where the two synchronisation streams of a mailbox are. `current` is new mail
+ * (independent of the history scan); `history` is the chosen period behind it. `percent` only
+ * when the provider tells the total reliably (IMAP); otherwise the console shows the count and
+ * the dates reached. `quota`: the provider asked to wait (not an error; no new consent).
+ */
+export const CrmMailboxSyncSchema = z.strictObject({
+  current: z.strictObject({
+    /** The current stream has fixed its position (new mail is followed). */
+    started: z.boolean(),
+    lastSuccessAt: IsoDate.nullable(),
+  }),
+  history: z.strictObject({
+    /** none: no scan (yet, or connected before E3 and already complete). */
+    state: z.enum(["none", "running", "done"]),
+    /** The period in days (the deployment's setting for mailboxes connected before E3). */
+    windowDays: z.number().int().positive(),
+    /** The period was chosen at connection (else the deployment's setting applies). */
+    windowChosen: z.boolean(),
+    from: IsoDate.nullable(),
+    until: IsoDate.nullable(),
+    processed: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative().nullable(),
+    percent: z.number().int().min(0).max(100).nullable(),
+    /** The oldest send time the scan has examined. */
+    reachedAt: IsoDate.nullable(),
+    lastSuccessAt: IsoDate.nullable(),
+  }),
+  quota: z.strictObject({
+    waiting: z.boolean(),
+    until: IsoDate.nullable(),
+    /** The provider's reason code (rateLimitExceeded, …), never its message. */
+    reason: z.string().nullable(),
+  }),
+});
+export type CrmMailboxSync = z.infer<typeof CrmMailboxSyncSchema>;
+
 export const CrmMailboxSchema = z.strictObject({
   id: UuidSchema,
   siteId: UuidSchema,
@@ -288,6 +336,8 @@ export const CrmMailboxSchema = z.strictObject({
   sendScope: z.boolean(),
   /** EMAIL-SETUP E2: an IMAP mailbox's server settings, for its owner only (else null). */
   server: CrmMailboxServerSchema.nullable(),
+  /** EMAIL-SETUP E3: the synchronisation streams. */
+  sync: CrmMailboxSyncSchema,
 });
 export type CrmMailbox = z.infer<typeof CrmMailboxSchema>;
 
@@ -365,6 +415,11 @@ export const CrmEmailConnectInputSchema = z.strictObject({
   siteId: UuidSchema,
   /** EMAIL-SETUP E2: OAuth providers only (an IMAP mailbox is connected with its settings). */
   provider: CrmOAuthMailboxProviderSchema,
+  /**
+   * EMAIL-SETUP E3: the history period to scan (7 by default for a new mailbox). Left out when
+   * approving an existing mailbox again: its period is kept.
+   */
+  historyDays: CrmEmailHistoryDaysSchema.optional(),
 });
 export const CrmEmailConnectResponseSchema = z.strictObject({
   /** The provider's consent page; the browser goes there and comes back to the callback page. */

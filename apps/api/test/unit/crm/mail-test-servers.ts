@@ -7,7 +7,8 @@
  *
  * The IMAP server speaks the subset imapflow uses: greeting with capabilities, STARTTLS,
  * AUTHENTICATE PLAIN, CAPABILITY, LIST / LSUB (with \Sent), EXAMINE / SELECT (UIDVALIDITY, UIDNEXT),
- * UID SEARCH (UID set, SINCE, HEADER), UID FETCH (UID, RFC822.SIZE, INTERNALDATE, BODY.PEEK[] and
+ * UID SEARCH (UID set, SINCE, HEADER), UID FETCH (UID, RFC822.SIZE, INTERNALDATE,
+ * BODY.PEEK[HEADER.FIELDS (...)] (EMAIL-SETUP E3), BODY.PEEK[] and
  * partial), APPEND (synchronising literal; APPENDUID), NOOP, CLOSE, LOGOUT. Tests change folders,
  * UIDVALIDITY and failures directly.
  */
@@ -381,7 +382,19 @@ export class ImapTestServer {
                 parts.push(
                   ` BODYSTRUCTURE ("text" "plain" ("charset" "utf-8") NIL NIL "7bit" ${m.raw.length} 1)`,
                 );
-              else if (it.startsWith("BODY.PEEK[]") || it.startsWith("BODY[]")) {
+              else if (/^BODY(?:\.PEEK)?\[HEADER\.FIELDS \(/.test(it)) {
+                // EMAIL-SETUP E3: only the named header fields (the sync's Message-ID check).
+                const names = (/\(([^)]*)\)/.exec(it)?.[1] ?? "").toLowerCase().split(/\s+/);
+                const text = m.raw.toString("latin1");
+                const end = text.indexOf("\r\n\r\n");
+                const lines = (end >= 0 ? text.slice(0, end) : text).split(/\r\n(?![ \t])/);
+                const kept = lines.filter((l) =>
+                  names.includes(l.split(":")[0]!.trim().toLowerCase()),
+                );
+                const body = Buffer.from(kept.map((l) => `${l}\r\n`).join("") + "\r\n", "latin1");
+                const label = it.replace(/^BODY\.PEEK/, "BODY");
+                parts.push(` ${label} {${body.length}}\r\n`, body);
+              } else if (it.startsWith("BODY.PEEK[]") || it.startsWith("BODY[]")) {
                 const partial = /<(\d+)\.(\d+)>$/.exec(it);
                 const body = partial
                   ? m.raw.subarray(Number(partial[1]), Number(partial[1]) + Number(partial[2]))

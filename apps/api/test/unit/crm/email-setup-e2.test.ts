@@ -45,6 +45,7 @@ import { createMailAdapters } from "../../../src/crm/email/providers/registry.js
 import {
   MailProviderError,
   needsReauth,
+  NO_LOOKUPS,
   type OutgoingMail,
 } from "../../../src/crm/email/providers/types.js";
 import {
@@ -574,6 +575,26 @@ describe("EMAIL-SETUP E2: the IMAP / SMTP adapter against isolated servers", () 
   const adapter = (ports: { imap: number; smtp: number }) => new ImapAdapter(net(ports));
   const signal = () => AbortSignal.timeout(15_000);
   const token = (c = creds()) => toTokenSet(c).accessToken;
+  // EMAIL-SETUP E3: the position is fixed first; what was there is read by the history stream.
+  const days30 = () => new Date(Date.now() - 30 * 86_400_000);
+  const cur = (a: ImapAdapter, cursor: string | null, pageSize = 50, lookups = NO_LOOKUPS) =>
+    a.current(token(), cursor, { pageSize, historyFrom: days30(), lookups }, { signal: signal() });
+  const scanAll = async (a: ImapAdapter, pageSize = 10) => {
+    const start = await cur(a, null, pageSize);
+    const out = [...start.messages];
+    let c = start.history?.cursor ?? null;
+    while (c) {
+      const p = await a.history(
+        token(),
+        c,
+        { pageSize, lookups: NO_LOOKUPS },
+        { signal: signal() },
+      );
+      out.push(...p.messages);
+      c = p.more ? p.cursor : null;
+    }
+    return { start, messages: out };
+  };
 
   beforeAll(async () => {
     certs = await makeCerts();
@@ -718,82 +739,71 @@ describe("EMAIL-SETUP E2: the IMAP / SMTP adapter against isolated servers", () 
       message({ id: "giden1@dream-test.example", from: USER, to: "musteri@alici-firma.com" }),
     );
     const a = adapter({ imap: imap.port, smtp: smtp.port });
-    const first = await a.changes(
+    // The position is fixed; the period goes to the history stream with its total (IMAP knows it).
+    const start = await cur(a, null, 2);
+    expect(start.messages).toEqual([]);
+    expect(start.history?.total).toBe(4);
+    const h1 = await a.history(
       token(),
-      null,
-      { sinceDays: 30, pageSize: 2 },
+      start.history!.cursor!,
+      { pageSize: 2, lookups: NO_LOOKUPS },
       { signal: signal() },
     );
-    expect(first.messages.map((m) => m.internetMessageId)).toEqual([
+    // Oldest first (a conversation's first message before its replies).
+    expect(h1.messages.map((m) => m.internetMessageId)).toEqual([
       "yeni1@alici-firma.com",
       "yeni2@alici-firma.com",
     ]);
-    expect(first.more).toBe(true);
-    const second = await a.changes(
+    expect([h1.more, h1.progress.processed]).toEqual([true, 2]);
+    const h2 = await a.history(
       token(),
-      first.cursor,
-      { sinceDays: 30, pageSize: 2 },
+      h1.cursor,
+      { pageSize: 2, lookups: NO_LOOKUPS },
       { signal: signal() },
     );
-    expect(second.messages.map((m) => m.internetMessageId)).toEqual([
+    expect(h2.messages.map((m) => m.internetMessageId)).toEqual([
       "yeni3@alici-firma.com",
       "giden1@dream-test.example",
     ]);
-    expect(second.messages[1]).toMatchObject({ sent: true });
-    expect(second.messages[0]).toMatchObject({
+    expect(h2.more).toBe(false);
+    expect(h2.messages[1]).toMatchObject({ sent: true });
+    expect(h2.messages[0]).toMatchObject({
       sent: null,
       from: { address: "musteri@alici-firma.com", name: "Müşteri A.Ş." },
     });
-    let cursor = second.cursor;
-    if (second.more)
-      cursor = (
-        await a.changes(token(), cursor, { sinceDays: 30, pageSize: 2 }, { signal: signal() })
-      ).cursor;
     // Nothing new: nothing fetched (and no SEARCH: UIDNEXT unchanged).
     const before = imap.commands.length;
-    const idle = await a.changes(
-      token(),
-      cursor,
-      { sinceDays: 30, pageSize: 50 },
-      { signal: signal() },
-    );
+    const idle = await cur(a, start.cursor);
     expect(idle.messages).toEqual([]);
     expect(idle.more).toBe(false);
     expect(imap.commands.slice(before).some((c) => /SEARCH/i.test(c))).toBe(false);
     // New mail: only it (the 90-day-old one is never fetched).
     imap.add("INBOX", message({ id: "yeni4@alici-firma.com" }));
-    const next = await a.changes(
-      token(),
-      idle.cursor,
-      { sinceDays: 30, pageSize: 50 },
-      { signal: signal() },
-    );
+    const next = await cur(a, idle.cursor);
     expect(next.messages.map((m) => m.internetMessageId)).toEqual(["yeni4@alici-firma.com"]);
     expect(imap.commands.some((c) => /\bSELECT\b|\bSTORE\b|\bEXPUNGE\b|BODY\[\]/i.test(c))).toBe(
       false,
     );
     expect(imap.commands.some((c) => /EXAMINE/i.test(c))).toBe(true);
-    cursor = next.cursor;
 
-    // UIDVALIDITY changes: the folder is scanned again, with the same ids (nothing new to store).
+    // UIDVALIDITY changes: the current stream reads the folder again from a day before its last
+    // run, with the same ids — and what the mailbox holds is not read again at all.
     const ids = new Set(
-      [...first.messages, ...second.messages, ...next.messages].map((m) => m.providerMessageId),
+      [...h1.messages, ...h2.messages, ...next.messages].map((m) => m.providerMessageId),
     );
     imap.renumber("INBOX");
-    const again = await a.changes(
-      token(),
-      cursor,
-      { sinceDays: 30, pageSize: 50 },
-      { signal: signal() },
-    );
-    expect(again.messages.length).toBe(4);
-    expect(again.messages.every((m) => ids.has(m.providerMessageId))).toBe(true);
+    const known = {
+      known: async (list: string[]) => new Set(list.filter((x) => ids.has(x))),
+      probe: NO_LOOKUPS.probe,
+    };
+    const again = await cur(a, next.cursor, 50, known);
+    expect(again.messages).toEqual([]);
+    // New mail after the renumbering keeps coming.
+    imap.add("INBOX", message({ id: "yeni5@alici-firma.com" }));
+    const after = await cur(a, again.cursor, 50, known);
+    expect(after.messages.map((m) => m.internetMessageId)).toEqual(["yeni5@alici-firma.com"]);
     // A cursor that is not ours: started over by the worker.
-    expect(
-      await errorCode(
-        a.changes(token(), "{broken", { sinceDays: 30, pageSize: 5 }, { signal: signal() }),
-      ),
-    ).toBe("cursor_expired");
+    expect(await errorCode(cur(a, "{broken", 5))).toBe("cursor_expired");
   });
 
   it("MIME: Turkish text, HTML, attachments, encoded headers, conversations, bulk mail", async () => {
@@ -829,13 +839,8 @@ describe("EMAIL-SETUP E2: the IMAP / SMTP adapter against isolated servers", () 
         "INBOX",
         message({ id: "bulten@haber.com", extraHeaders: "List-Unsubscribe: <mailto:u@haber.com>" }),
       );
-      const page = await adapter({ imap: box.port, smtp: smtp.port }).changes(
-        token(),
-        null,
-        { sinceDays: 30, pageSize: 10 },
-        { signal: signal() },
-      );
-      const [reply, noId, bulk] = page.messages;
+      const page = await scanAll(adapter({ imap: box.port, smtp: smtp.port }));
+      const [reply, noId, bulk] = page.messages; // oldest first
       expect(reply).toMatchObject({
         subject: "Ynt: Teklif – çelik boru (İzmir)",
         from: { address: "musteri@alici-firma.com", name: "Şükrü Öztürk" },
@@ -897,12 +902,7 @@ describe("EMAIL-SETUP E2: the IMAP / SMTP adapter against isolated servers", () 
       const sentBox = box.folders.get("Sent")!;
       expect(sentBox.messages).toHaveLength(1);
       expect(sentBox.messages[0]!.flags).toContain("\\Seen");
-      const synced = await a.changes(
-        token(),
-        null,
-        { sinceDays: 30, pageSize: 10 },
-        { signal: signal() },
-      );
+      const synced = await scanAll(a);
       expect(synced.messages.map((m) => m.providerMessageId)).toEqual([sent.providerMessageId]);
       expect(synced.messages[0]?.providerThreadId).toBe("t:kok@alici-firma.com");
 

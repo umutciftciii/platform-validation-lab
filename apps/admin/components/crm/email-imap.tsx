@@ -22,6 +22,7 @@ import {
   type CrmMailEndpoint,
   type CrmMailSecurity,
   type CrmSentCopy,
+  type CrmEmailHistoryDays,
 } from "@dream/contracts";
 import { imapConnect, imapDiscover, imapTest } from "../../lib/crm-email-client";
 import type { Translate } from "../../lib/i18n/types";
@@ -195,11 +196,14 @@ function CheckResult({ result }: { result: CrmImapTestResponse }) {
 export function ImapAccountForm({
   siteId,
   mailbox,
+  historyDays,
   onClose,
   onDone,
 }: {
   siteId: string;
   mailbox?: CrmMailbox;
+  /** EMAIL-SETUP E3: the history period of a new account (the connect form's choice). */
+  historyDays?: CrmEmailHistoryDays;
   onClose: () => void;
   /** Connected, reconnected or saved (the caller shows it and refreshes the page). */
   onDone: (outcome: CrmImapConnectResponse["outcome"]) => void;
@@ -282,6 +286,7 @@ export function ImapAccountForm({
     sentCopy: form.sentCopy,
     ...(found ? { source: found.source } : {}),
     ...(editing ? { mailboxId: mailbox.id } : {}),
+    ...(!mailbox && historyDays ? { historyDays } : {}),
   });
 
   const ready = (): boolean => {

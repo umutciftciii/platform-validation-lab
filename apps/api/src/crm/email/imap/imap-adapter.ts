@@ -11,16 +11,23 @@
  * at the end), no IDLE, no compression; the mailbox is opened read-only (EXAMINE) and bodies are
  * read with BODY.PEEK, so the sync never changes a flag in the owner's mailbox.
  *
- * Synchronisation (`changes`): the Inbox and the Sent folder (special-use \Sent, else a usual
- * name). The cursor (JSON, on the mailbox) keeps per folder its UIDVALIDITY, the highest UID
- * stored and whether the first scan (messages since DP_EMAIL_INITIAL_DAYS) is still running:
- *   - first scan: UID SEARCH (last+1):* SINCE <date>, oldest first, a page at a time;
- *   - afterwards: only UIDs above the highest stored (new mail; IMAP messages never change their
- *     content, and flags are not stored), skipped at once when UIDNEXT says nothing came;
- *   - UIDVALIDITY changed (the server renumbered the folder): that folder is scanned again from
- *     the first-scan date. Nothing is stored twice, because a message's id does not depend on its
- *     UID: `imap:m:<sha256 of its Message-ID>`, or (no Message-ID) `imap:h:<sha256 of its header
- *     section>`; the store also matches the Message-ID within the site.
+ * Synchronisation (EMAIL-SETUP E3, ADR-032 D23): the Inbox and the Sent folder (special-use
+ * \Sent, else a usual name), in two streams with their own cursors (JSON, on the mailbox):
+ *   - current (new mail): per folder its UIDVALIDITY and the highest UID handled; only UIDs above
+ *     it are read (skipped at once when UIDNEXT says nothing came). When the position is fixed it
+ *     is UIDNEXT − 1 at that moment, and the history stream gets every UID up to it.
+ *   - history (the chosen period, oldest first): per folder the UID range still to scan
+ *     (`lo` < UID ≤ `top`), searched with SINCE <from>; the total is the number of messages that
+ *     search found when the scan started (IMAP tells it reliably: the progress can be a percent).
+ *   - UIDVALIDITY changed (the server renumbered the folder): the current stream reads the folder
+ *     again from a day before its last run (SINCE), so new mail keeps coming; a history scan of
+ *     that folder starts again over the new numbers. Nothing is stored twice, because a message's
+ *     id does not depend on its UID: `imap:m:<sha256 of its Message-ID>`, or (no Message-ID)
+ *     `imap:h:<sha256 of its header section>`; Message-IDs this mailbox already holds are skipped
+ *     before their bodies are read (only the header is fetched).
+ *   - a cursor from before E3 is carried over: folders whose first scan was still running keep
+ *     their position for new mail (UIDNEXT − 1) and hand the rest of that scan to the history
+ *     stream.
  *   - conversations: the thread is the first Message-ID of References (else In-Reply-To, else its
  *     own), so replies in either direction join the same CRM conversation.
  * A message is fetched whole up to 2 MiB (larger ones: their first 2 MiB; text and the
@@ -49,8 +56,12 @@ import { buildMime } from "../mime.js";
 import {
   MailProviderError,
   type CallOptions,
-  type ChangePage,
+  type CurrentInput,
+  type CurrentPage,
   type GrantedAccess,
+  type HistoryInput,
+  type HistoryPage,
+  type SyncLookups,
   type MailErrorCode,
   type MailProviderAdapter,
   type OutgoingMail,
@@ -73,40 +84,113 @@ const SEARCH_CAP = 5_000;
 const SENT_NAMES =
   /^(?:(?:inbox[./])?(?:sent|sent items|sent messages|sent mail|gesendet|gesendete elemente|gönderilmiş|gönderilmiş öğeler|gönderilenler|gönderilen|envoyés|éléments envoyés|enviados|inviata|posta inviata|verzonden|verzonden items))$/i;
 
-interface FolderState {
+/** A cursor from before E3 (one stream): carried over by `current`. */
+interface LegacyFolder {
+  r: "inbox" | "sent";
+  p: string;
+  uv: string | null;
+  last: number;
+  init: boolean;
+}
+interface LegacyCursor {
+  v: 1;
+  since: string;
+  f: LegacyFolder[];
+}
+
+/** EMAIL-SETUP E3: the current stream's folder state. */
+interface CurrentFolder {
   /** "inbox" or "sent". */
   r: "inbox" | "sent";
   /** Path on the server. */
   p: string;
-  /** UIDVALIDITY (decimal string; null until opened once). */
-  uv: string | null;
-  /** Highest UID stored. */
+  /** UIDVALIDITY (decimal string). */
+  uv: string;
+  /** Highest UID handled. */
   last: number;
-  /** The first scan (since the date) is still running. */
-  init: boolean;
+  /** After a UIDVALIDITY change: the folder is read again since this date (ISO). */
+  cu?: string;
+}
+interface CurrentCursor {
+  v: 2;
+  f: CurrentFolder[];
+  /** When the current stream last ran (ISO). */
+  t: string;
 }
 
-interface Cursor {
-  v: 1;
-  /** The first-scan date (ISO). */
+/** EMAIL-SETUP E3: the history stream's folder state: UIDs `lo` < UID ≤ `top` still to scan. */
+interface HistoryFolder {
+  r: "inbox" | "sent";
+  p: string;
+  uv: string;
+  lo: number;
+  top: number;
+}
+interface HistoryCursor {
+  v: 2;
+  k: "uid";
+  /** The period's start (ISO): SINCE. */
   since: string;
-  f: FolderState[];
+  f: HistoryFolder[];
 }
 
-function parseCursor(raw: string | null): Cursor | null {
+const isRole = (r: unknown): r is "inbox" | "sent" => r === "inbox" || r === "sent";
+
+function parseCursor(raw: string | null): CurrentCursor | LegacyCursor | null {
   if (raw === null) return null;
   try {
-    const c = JSON.parse(raw) as Cursor;
+    const c = JSON.parse(raw) as Record<string, unknown>;
+    const f = c["f"];
     if (
-      c?.v === 1 &&
+      c["v"] === 1 &&
+      typeof c["since"] === "string" &&
+      Array.isArray(f) &&
+      f.every(
+        (x: LegacyFolder) =>
+          isRole(x.r) &&
+          typeof x.p === "string" &&
+          Number.isSafeInteger(x.last) &&
+          typeof x.init === "boolean",
+      )
+    ) {
+      return c as unknown as LegacyCursor;
+    }
+    if (
+      c["v"] === 2 &&
+      typeof c["t"] === "string" &&
+      Array.isArray(f) &&
+      f.every(
+        (x: CurrentFolder) =>
+          isRole(x.r) &&
+          typeof x.p === "string" &&
+          typeof x.uv === "string" &&
+          Number.isSafeInteger(x.last) &&
+          (x.cu === undefined || typeof x.cu === "string"),
+      )
+    ) {
+      return c as unknown as CurrentCursor;
+    }
+  } catch {
+    // fall through
+  }
+  throw new MailProviderError("cursor_expired");
+}
+
+function parseHistory(raw: string): HistoryCursor {
+  try {
+    const c = JSON.parse(raw) as HistoryCursor;
+    if (
+      c?.v === 2 &&
+      c.k === "uid" &&
       typeof c.since === "string" &&
       Array.isArray(c.f) &&
       c.f.every(
-        (f) =>
-          (f.r === "inbox" || f.r === "sent") &&
-          typeof f.p === "string" &&
-          Number.isSafeInteger(f.last) &&
-          typeof f.init === "boolean",
+        (x) =>
+          isRole(x.r) &&
+          typeof x.p === "string" &&
+          typeof x.uv === "string" &&
+          Number.isSafeInteger(x.lo) &&
+          Number.isSafeInteger(x.top),
       )
     ) {
       return c;
@@ -419,93 +503,29 @@ export class ImapAdapter implements MailProviderAdapter {
 
   // --- synchronisation --------------------------------------------------------------------------
 
-  async changes(
-    accessToken: string,
-    rawCursor: string | null,
-    input: { sinceDays: number; pageSize: number },
-    opts: CallOptions,
-  ): Promise<ChangePage> {
+  /** One IMAP connection for a sync page (one more try for a broken connection). */
+  private async connect(accessToken: string, signal: AbortSignal): Promise<ImapFlow> {
     const c = this.creds(accessToken);
-    let cursor = parseCursor(rawCursor);
-    let client: ImapFlow;
     try {
-      client = await openImap(c, this.net, opts.signal);
+      return await openImap(c, this.net, signal);
     } catch (error) {
-      // One more try for a broken connection (not for a refusal or a certificate).
       const code = error instanceof MailProviderError ? error.code : "network_error";
-      if (code !== "network_error" || opts.signal.aborted) throw error;
-      client = await openImap(c, this.net, opts.signal);
+      if (code !== "network_error" || signal.aborted) throw error;
+      return openImap(c, this.net, signal);
     }
+  }
+
+  private async withClient<T>(
+    accessToken: string,
+    opts: CallOptions,
+    work: (client: ImapFlow) => Promise<T>,
+  ): Promise<T> {
+    const client = await this.connect(accessToken, opts.signal);
+    if (opts.meter) opts.meter.requests++;
     const abort = () => client.close();
     opts.signal.addEventListener("abort", abort, { once: true });
     try {
-      if (!cursor) {
-        const f = await folders(client);
-        const since = new Date(Date.now() - input.sinceDays * 86_400_000);
-        cursor = {
-          v: 1,
-          since: since.toISOString(),
-          f: [
-            { r: "inbox", p: f.inbox, uv: null, last: 0, init: true },
-            ...(f.sent ? [{ r: "sent" as const, p: f.sent, uv: null, last: 0, init: true }] : []),
-          ],
-        };
-      }
-      const messages: ProviderMessage[] = [];
-      let more = false;
-      const kept: FolderState[] = [];
-      for (const folder of cursor.f) {
-        const room = input.pageSize - messages.length;
-        let box;
-        try {
-          box = await client.mailboxOpen(folder.p, { readOnly: true });
-        } catch (error) {
-          if (opts.signal.aborted) throw new MailProviderError("timeout");
-          // A folder that is gone (renamed, deleted) is dropped; the Inbox always exists.
-          if (folder.r === "sent") continue;
-          throw new MailProviderError(imapErrorCode(error));
-        }
-        const uv = box.uidValidity.toString();
-        if (folder.uv !== null && folder.uv !== uv) {
-          // The server renumbered the folder: scan it again (ids do not depend on UIDs).
-          folder.last = 0;
-          folder.init = true;
-        }
-        folder.uv = uv;
-        kept.push(folder);
-        if (room <= 0) {
-          more = true;
-          continue;
-        }
-        // Nothing new since the last run (UIDNEXT unchanged): no search at all.
-        if (!folder.init && box.uidNext > 0 && box.uidNext <= folder.last + 1) continue;
-        const found = await client.search(
-          folder.init
-            ? { uid: `${folder.last + 1}:*`, since: new Date(cursor.since) }
-            : { uid: `${folder.last + 1}:*` },
-          { uid: true },
-        );
-        const uids = (found || [])
-          .filter((u) => u > folder.last)
-          .sort((a, b) => a - b)
-          .slice(0, SEARCH_CAP);
-        const take = uids.slice(0, room);
-        if (take.length) {
-          messages.push(...(await this.fetch(client, take, folder.r)));
-          folder.last = take[take.length - 1]!;
-        }
-        if (uids.length > take.length) more = true;
-        else if (folder.init) {
-          // First scan done: every UID below UIDNEXT (at the open) was either found since the
-          // date or is older mail, so later runs start above it (never the whole folder).
-          folder.init = false;
-          if (Number.isSafeInteger(box.uidNext) && box.uidNext > 0) {
-            folder.last = Math.max(folder.last, box.uidNext - 1);
-          }
-        }
-      }
-      cursor.f = kept;
-      return { messages, cursor: JSON.stringify(cursor), more };
+      return await work(client);
     } catch (error) {
       if (opts.signal.aborted) throw new MailProviderError("timeout");
       if (error instanceof MailProviderError) throw error;
@@ -516,12 +536,207 @@ export class ImapAdapter implements MailProviderAdapter {
     }
   }
 
+  /** Opens a folder read-only; null for a Sent folder that is gone (the Inbox always exists). */
+  private async open(client: ImapFlow, r: "inbox" | "sent", path: string, signal: AbortSignal) {
+    try {
+      return await client.mailboxOpen(path, { readOnly: true });
+    } catch (error) {
+      if (signal.aborted) throw new MailProviderError("timeout");
+      if (r === "sent") return null;
+      throw new MailProviderError(imapErrorCode(error));
+    }
+  }
+
+  async current(
+    accessToken: string,
+    rawCursor: string | null,
+    input: CurrentInput,
+    opts: CallOptions,
+  ): Promise<CurrentPage> {
+    const parsed = parseCursor(rawCursor);
+    return this.withClient(accessToken, opts, async (client) => {
+      const now = new Date();
+      if (parsed === null || parsed.v === 1) {
+        // Fix the position at UIDNEXT − 1 of each folder; the history stream gets the rest.
+        const legacy = parsed;
+        const list = legacy
+          ? legacy.f.map((x) => ({ r: x.r, p: x.p, uv: x.uv, last: x.last, init: x.init }))
+          : await folders(client).then((f) => [
+              { r: "inbox" as const, p: f.inbox, uv: null, last: 0, init: true },
+              ...(f.sent ? [{ r: "sent" as const, p: f.sent, uv: null, last: 0, init: true }] : []),
+            ]);
+        const since = legacy ? new Date(legacy.since) : input.historyFrom;
+        const cur: CurrentFolder[] = [];
+        const hist: HistoryFolder[] = [];
+        let total = 0;
+        for (const x of list) {
+          const box = await this.open(client, x.r, x.p, opts.signal);
+          if (!box) continue;
+          const uv = box.uidValidity.toString();
+          const top = Math.max(0, box.uidNext - 1);
+          // A legacy folder already caught up keeps its position (no history to scan).
+          const renumbered = x.uv !== null && x.uv !== uv;
+          const scanned = renumbered ? 0 : x.last;
+          cur.push({ r: x.r, p: x.p, uv, last: x.init || renumbered ? top : Math.max(x.last, 0) });
+          if (x.init || renumbered) {
+            const found = await client.search(
+              { uid: `${scanned + 1}:${Math.max(top, scanned + 1)}`, since },
+              { uid: true },
+            );
+            const n = (found || []).filter((u) => u > scanned && u <= top).length;
+            total += n;
+            if (n > 0) hist.push({ r: x.r, p: x.p, uv, lo: scanned, top });
+          }
+        }
+        const cursor: CurrentCursor = { v: 2, f: cur, t: now.toISOString() };
+        const scan: HistoryCursor = { v: 2, k: "uid", since: since.toISOString(), f: hist };
+        return {
+          messages: [],
+          cursor: JSON.stringify(cursor),
+          more: false,
+          history: {
+            cursor: hist.length ? JSON.stringify(scan) : null,
+            from: since,
+            until: now,
+            total,
+          },
+        };
+      }
+      const cursor = parsed;
+      const messages: ProviderMessage[] = [];
+      let more = false;
+      const kept: CurrentFolder[] = [];
+      for (const folder of cursor.f) {
+        const room = input.pageSize - messages.length;
+        const box = await this.open(client, folder.r, folder.p, opts.signal);
+        if (!box) continue;
+        const uv = box.uidValidity.toString();
+        if (folder.uv !== uv) {
+          // Renumbered: read the folder again from a day before the last run (new mail keeps
+          // coming; what was stored is known by its Message-ID and not read again).
+          folder.uv = uv;
+          folder.last = 0;
+          folder.cu = new Date(Date.parse(cursor.t) - 86_400_000).toISOString();
+        }
+        kept.push(folder);
+        if (room <= 0) {
+          more = true;
+          continue;
+        }
+        if (!folder.cu && box.uidNext > 0 && box.uidNext <= folder.last + 1) continue;
+        const found = await client.search(
+          folder.cu
+            ? { uid: `${folder.last + 1}:*`, since: new Date(folder.cu) }
+            : { uid: `${folder.last + 1}:*` },
+          { uid: true },
+        );
+        const uids = (found || [])
+          .filter((u) => u > folder.last)
+          .sort((a, b) => a - b)
+          .slice(0, SEARCH_CAP);
+        const take = uids.slice(0, room);
+        if (take.length) {
+          messages.push(...(await this.fetch(client, take, folder.r, input.lookups)));
+          folder.last = take[take.length - 1]!;
+        }
+        if (uids.length > take.length) more = true;
+        else if (folder.cu) {
+          delete folder.cu;
+          if (Number.isSafeInteger(box.uidNext) && box.uidNext > 0) {
+            folder.last = Math.max(folder.last, box.uidNext - 1);
+          }
+        }
+      }
+      return {
+        messages,
+        cursor: JSON.stringify({ v: 2, f: kept, t: now.toISOString() } satisfies CurrentCursor),
+        more,
+      };
+    });
+  }
+
+  async history(
+    accessToken: string,
+    rawCursor: string,
+    input: HistoryInput,
+    opts: CallOptions,
+  ): Promise<HistoryPage> {
+    const cursor = parseHistory(rawCursor);
+    return this.withClient(accessToken, opts, async (client) => {
+      const since = new Date(cursor.since);
+      const messages: ProviderMessage[] = [];
+      let processed = 0;
+      let reachedAt: Date | null = null;
+      const left: HistoryFolder[] = [];
+      for (const folder of cursor.f) {
+        const room = input.pageSize - processed;
+        if (room <= 0) {
+          left.push(folder);
+          continue;
+        }
+        const box = await this.open(client, folder.r, folder.p, opts.signal);
+        if (!box) continue;
+        const uv = box.uidValidity.toString();
+        if (folder.uv !== uv) {
+          // Renumbered: scan the folder's period again over the new numbers.
+          folder.uv = uv;
+          folder.lo = 0;
+          folder.top = Math.max(0, box.uidNext - 1);
+        }
+        if (folder.top <= folder.lo) continue;
+        const found = await client.search(
+          { uid: `${folder.lo + 1}:${folder.top}`, since },
+          { uid: true },
+        );
+        const uids = (found || [])
+          .filter((u) => u > folder.lo && u <= folder.top)
+          .sort((a, b) => a - b);
+        const take = uids.slice(0, room);
+        if (take.length) {
+          // Oldest first (a conversation's first message before its replies).
+          const got = await this.fetch(client, take, folder.r, input.lookups);
+          for (const m of got) if (!reachedAt || m.sentAt > reachedAt) reachedAt = m.sentAt;
+          messages.push(...got);
+          processed += take.length;
+          folder.lo = take[take.length - 1]!;
+        }
+        if (uids.length > take.length) left.push(folder);
+      }
+      const next: HistoryCursor = { ...cursor, f: left };
+      return {
+        messages,
+        cursor: JSON.stringify(next),
+        more: left.length > 0,
+        progress: { processed, reachedAt, total: null },
+      };
+    });
+  }
+
   private async fetch(
     client: ImapFlow,
-    uids: number[],
+    allUids: number[],
     role: "inbox" | "sent",
+    lookups: SyncLookups,
   ): Promise<ProviderMessage[]> {
-    const sizes = await client.fetchAll(uids.join(","), { uid: true, size: true }, { uid: true });
+    // EMAIL-SETUP E3: the Message-ID header first; messages this mailbox holds are not read.
+    const heads = await client.fetchAll(
+      allUids.join(","),
+      { uid: true, size: true, headers: ["message-id"] },
+      { uid: true },
+    );
+    const idOf = new Map<number, string>();
+    for (const h of heads) {
+      const v = /^message-id:[ \t]*([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im.exec(
+        h.headers?.toString("latin1") ?? "",
+      );
+      const imid = bareId(v?.[1]?.replace(/\r?\n[ \t]+/g, " "));
+      if (imid) idOf.set(h.uid, messageIdOf(imid, ""));
+    }
+    const known = idOf.size ? await lookups.known([...new Set(idOf.values())]) : new Set<string>();
+    const uids = allUids.filter((u) => !known.has(idOf.get(u) ?? ""));
+    if (!uids.length) return [];
+    const wanted = new Set(uids);
+    const sizes = heads.filter((m) => wanted.has(m.uid));
     const small = sizes.filter((m) => (m.size ?? 0) <= MAX_SOURCE_BYTES).map((m) => m.uid);
     const large = sizes.filter((m) => (m.size ?? 0) > MAX_SOURCE_BYTES).map((m) => m.uid);
     const rows: { m: FetchMessageObject; truncated: boolean }[] = [];

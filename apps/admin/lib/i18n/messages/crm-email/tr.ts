@@ -49,6 +49,10 @@ export const crmEmail: Messages["crmEmail"] = {
     },
     imapFor:
       "cPanel / Plesk barındırma, Zoho Mail, hosting firmasının kurumsal e-postası veya kendi e-posta sunucunuz.",
+    historyLabel: "Geçmiş tarama aralığı",
+    historyOption: "Son {days} gün",
+    historyHint:
+      "Yeni gelen e-postalar bağlantıdan hemen sonra görünür; seçilen aralıktaki eski e-postalar arkada, sağlayıcının hız sınırına göre taranır.",
   },
   accounts: {
     title: "Hesaplarım",
@@ -88,6 +92,26 @@ export const crmEmail: Messages["crmEmail"] = {
       "Geçici bir sağlayıcı hatası. Bir süre sonra tekrar denenecek; yeniden onay gerekmez.",
     reapproveHint:
       "Bu posta kutusu yalnız okuma için onaylandı. CRM'den göndermek için yeniden yetkilendirin; e-postaları korunur.",
+  },
+  sync: {
+    title: "Senkronizasyon",
+    connectedFirst: "Bağlı — ilk senkronizasyon bekleniyor",
+    currentOk: "Güncel mesajlar senkronize ediliyor",
+    historyRunning: "Geçmiş taranıyor",
+    historyDone: "Geçmiş tarama tamamlandı",
+    quotaWaiting: "Kota nedeniyle bekleniyor",
+    quotaUntil:
+      "Sağlayıcının hız sınırı: {time} sonrasında kendiliğinden devam eder. Yeniden yetkilendirme gerekmez.",
+    progressPercent: "%{percent} tamamlandı ({processed} / {total} mesaj)",
+    progressCount: "{processed} mesaj işlendi",
+    range: "Aralık: {from} – {until}",
+    reached: "Taranan son tarih: {date}",
+    window: "Geçmiş tarama aralığı",
+    windowDays: "{days} gün",
+    windowDefault: "{days} gün (platform ayarı)",
+    lastCurrent: "Son başarılı güncel senkronizasyon",
+    lastHistory: "Son başarılı geçmiş senkronizasyon",
+    progressLabel: "Geçmiş tarama ilerlemesi",
   },
   status: {
     CONNECTED: "Bağlı",
