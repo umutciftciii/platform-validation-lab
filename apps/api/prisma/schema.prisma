@@ -2940,6 +2940,33 @@ model CrmMailbox {
   leaseToken        String?            @db.Uuid
   leaseUntil        DateTime?          @db.Timestamptz(3)
   messagesStored    Int                @default(0)
+  /// EMAIL-SETUP E3 (ADR-032 D23): the history stream's position (the chosen period behind the
+  /// current stream's position); no secret. Null when no history scan runs.
+  historyCursor     String?            @db.VarChar(8000)
+  /// NONE (no scan yet / before E3), RUNNING, DONE.
+  historyState      String             @default("NONE") @db.VarChar(16)
+  /// 7, 30 or 90 days, chosen when connecting; null: the deployment's DP_EMAIL_INITIAL_DAYS.
+  historyWindowDays Int?
+  historyFrom       DateTime?          @db.Timestamptz(3)
+  historyUntil      DateTime?          @db.Timestamptz(3)
+  /// Messages the history scan examined.
+  historyProcessed  Int                @default(0)
+  /// The history scan's total, only when the provider tells it reliably (IMAP); else null.
+  historyTotal      Int?
+  /// How far the history scan has come in time (oldest first: the newest send time examined;
+  /// Gmail lists newest first: the oldest).
+  historyReachedAt  DateTime?          @db.Timestamptz(3)
+  historyNextAt     DateTime?          @db.Timestamptz(3)
+  /// The provider forgot the current position: the next history scan covers the gap from here.
+  historyGapSince   DateTime?          @db.Timestamptz(3)
+  lastCurrentSyncAt DateTime?          @db.Timestamptz(3)
+  lastHistorySyncAt DateTime?          @db.Timestamptz(3)
+  /// The provider's quota: no claim before this (not a failure; no new consent).
+  quotaUntil        DateTime?          @db.Timestamptz(3)
+  /// Quota answers in a row, lowered by one per successful page (paces the history stream).
+  quotaStrikes      Int                @default(0)
+  /// The provider's reason code of the last quota answer (rateLimitExceeded, …).
+  quotaReason       String?            @db.VarChar(64)
   connectedAt       DateTime           @default(now()) @db.Timestamptz(3)
   disconnectedAt    DateTime?          @db.Timestamptz(3)
   disconnectedById  String?            @db.Uuid

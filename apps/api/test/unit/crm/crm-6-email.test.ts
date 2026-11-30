@@ -35,6 +35,7 @@ import {
 import { FakeMailAdapter, FakeMailServer } from "../../../src/crm/email/providers/fake.js";
 import { createMailAdapters } from "../../../src/crm/email/providers/registry.js";
 import {
+  NO_LOOKUPS,
   MailProviderError,
   needsReauth,
   type ProviderMessage,
@@ -371,10 +372,14 @@ describe("CRM-6 Gmail adapter", () => {
       [
         /\/messages\?/,
         (url) =>
-          new URL(url).searchParams.get("pageToken")
+          // EMAIL-SETUP E3: the history scan lists received mail, then sent / bulk mail.
+          new URL(url).searchParams.get("q")?.includes("{in:sent")
             ? { body: { messages: [{ id: "m3" }] } }
-            : { body: { messages: [{ id: "m1" }, { id: "m2" }], nextPageToken: "P2" } },
+            : new URL(url).searchParams.get("pageToken")
+              ? { body: { messages: [{ id: "m7" }] } }
+              : { body: { messages: [{ id: "m1" }, { id: "m2" }], nextPageToken: "P2" } },
       ],
+      [/\/messages\/m7\?/, () => ({ body: gmailFull("m7") })],
       [/\/messages\/m1\?/, () => ({ body: gmailFull("m1") })],
       [/\/messages\/m2\?/, () => ({ body: gmailFull("m2", ["DRAFT"]) })],
       [/\/messages\/m3\?/, () => ({ body: gmailFull("m3", ["SENT"]) })],
@@ -400,17 +405,36 @@ describe("CRM-6 Gmail adapter", () => {
     ]);
     const a = new GmailAdapter(client, r.fetchImpl);
     expect(await a.account("AT", { signal })).toBe("sales@dream.test");
-    const p1 = await a.changes("AT", null, { sinceDays: 30, pageSize: 2 }, { signal });
-    expect(p1.messages.map((m) => m.providerMessageId)).toEqual(["m1"]); // the draft is skipped
-    expect(p1.more).toBe(true);
-    expect(
-      new URL(r.calls.find((c) => /\/messages\?/.test(c.url))!.url).searchParams.get("q"),
-    ).toBe("newer_than:30d -in:chats -in:drafts");
-    const p2 = await a.changes("AT", p1.cursor, { sinceDays: 30, pageSize: 2 }, { signal });
-    expect(p2.messages.map((m) => [m.providerMessageId, m.sent])).toEqual([["m3", true]]);
-    expect(p2.more).toBe(false);
-    expect(JSON.parse(p2.cursor)).toEqual({ v: 1, phase: "history", h: "1000" });
-    const p3 = await a.changes("AT", p2.cursor, { sinceDays: 30, pageSize: 2 }, { signal });
+    // EMAIL-SETUP E3: the first current run fixes the position and hands the period over.
+    const from = new Date(Date.now() - 30 * 86_400_000);
+    const p0 = await a.current(
+      "AT",
+      null,
+      { pageSize: 2, historyFrom: from, lookups: NO_LOOKUPS },
+      { signal },
+    );
+    expect(p0.messages).toEqual([]);
+    expect(JSON.parse(p0.cursor)).toEqual({ v: 1, phase: "history", h: "1000" });
+    const scan = p0.history!.cursor!;
+    const h1 = await a.history("AT", scan, { pageSize: 2, lookups: NO_LOOKUPS }, { signal });
+    expect(h1.messages.map((m) => m.providerMessageId)).toEqual(["m1"]); // the draft is skipped
+    expect(h1.more).toBe(true);
+    const q = new URL(r.calls.find((c) => /\/messages\?/.test(c.url))!.url).searchParams.get("q");
+    expect(q).toBe(
+      `after:${Math.floor(from.getTime() / 1000)} before:${JSON.parse(scan).b} -in:chats -in:drafts -in:sent -category:promotions -category:social`,
+    );
+    const h2 = await a.history("AT", h1.cursor, { pageSize: 2, lookups: NO_LOOKUPS }, { signal });
+    expect(h2.messages.map((m) => m.providerMessageId)).toEqual(["m7"]);
+    expect(h2.more).toBe(true); // the sent / bulk set follows
+    const h3 = await a.history("AT", h2.cursor, { pageSize: 2, lookups: NO_LOOKUPS }, { signal });
+    expect(h3.messages.map((m) => [m.providerMessageId, m.sent])).toEqual([["m3", true]]);
+    expect(h3.more).toBe(false);
+    const p3 = await a.current(
+      "AT",
+      p0.cursor,
+      { pageSize: 2, historyFrom: from, lookups: NO_LOOKUPS },
+      { signal },
+    );
     // A deleted message (404) and spam are skipped; the position moves on.
     expect(p3.messages.map((m) => m.providerMessageId)).toEqual(["m5"]);
     expect(JSON.parse(p3.cursor)).toEqual({ v: 1, phase: "history", h: "1200" });
@@ -435,19 +459,19 @@ describe("CRM-6 Gmail adapter", () => {
     ]);
     const gone = recorded([[/history/, () => ({ status: 404, body: { error: { code: 404 } } })]]);
     await expect(
-      new GmailAdapter(client, gone.fetchImpl).changes(
+      new GmailAdapter(client, gone.fetchImpl).current(
         "AT",
         JSON.stringify({ v: 1, phase: "history", h: "5" }),
-        { sinceDays: 30, pageSize: 10 },
+        { pageSize: 10, historyFrom: new Date(), lookups: NO_LOOKUPS },
         { signal },
       ),
     ).rejects.toMatchObject({ code: "cursor_expired" });
     const expired = recorded([[/history/, () => ({ status: 401, body: {} })]]);
     await expect(
-      new GmailAdapter(client, expired.fetchImpl).changes(
+      new GmailAdapter(client, expired.fetchImpl).current(
         "AT",
         JSON.stringify({ v: 1, phase: "history", h: "5" }),
-        { sinceDays: 30, pageSize: 10 },
+        { pageSize: 10, historyFrom: new Date(), lookups: NO_LOOKUPS },
         { signal },
       ),
     ).rejects.toMatchObject({ code: "token_revoked" });
@@ -573,7 +597,14 @@ describe("CRM-6 Microsoft Graph adapter", () => {
     ]);
     const a = new MicrosoftAdapter(client, r.fetchImpl);
     expect(await a.account("AT", { signal })).toBe("sales@dream.test");
-    const p1 = await a.changes("AT", null, { sinceDays: 30, pageSize: 50 }, { signal });
+    // EMAIL-SETUP E3: a delta from "now" (its first answers may hold the last seconds' mail).
+    const p1 = await a.current(
+      "AT",
+      null,
+      { pageSize: 50, historyFrom: new Date(Date.now() - 30 * 86_400_000), lookups: NO_LOOKUPS },
+      { signal },
+    );
+    expect(p1.history?.cursor).toBeTruthy();
     expect(p1.messages.map((m) => [m.providerMessageId, m.sent, m.attachments.length])).toEqual([
       ["i1", false, 1],
       ["s1", true, 0],
@@ -590,8 +621,15 @@ describe("CRM-6 Microsoft Graph adapter", () => {
     expect((first.init.headers as Record<string, string>)["prefer"]).toContain(
       "odata.maxpagesize=50",
     );
-    const p2 = await a.changes("AT", p1.cursor, { sinceDays: 30, pageSize: 50 }, { signal });
+    const p2 = await a.current(
+      "AT",
+      p1.cursor,
+      { pageSize: 50, historyFrom: new Date(Date.now() - 30 * 86_400_000), lookups: NO_LOOKUPS },
+      { signal },
+    );
+    expect(p2.history).toBeUndefined();
     expect(p2.more).toBe(false);
+    expect(JSON.parse(p2.cursor)).toMatchObject({ v: 2 });
     expect(JSON.parse(p2.cursor).links).toEqual({
       inbox: "https://graph.microsoft.com/v1.0/delta-inbox",
       sentitems: "https://graph.microsoft.com/v1.0/delta-sent-2",
@@ -606,10 +644,10 @@ describe("CRM-6 Microsoft Graph adapter", () => {
       [/delta/, () => ({ body: { value: [], "@odata.nextLink": "https://evil.example/steal" } })],
     ]);
     await expect(
-      new MicrosoftAdapter(client, evil.fetchImpl).changes(
+      new MicrosoftAdapter(client, evil.fetchImpl).current(
         "AT",
         null,
-        { sinceDays: 1, pageSize: 5 },
+        { pageSize: 5, historyFrom: new Date(), lookups: NO_LOOKUPS },
         { signal },
       ),
     ).rejects.toMatchObject({ code: "bad_response" });
@@ -617,10 +655,16 @@ describe("CRM-6 Microsoft Graph adapter", () => {
       [/delta-x/, () => ({ status: 410, body: { error: { code: "SyncStateNotFound" } } })],
     ]);
     await expect(
-      new MicrosoftAdapter(client, gone.fetchImpl).changes(
+      new MicrosoftAdapter(client, gone.fetchImpl).current(
         "AT",
-        JSON.stringify({ v: 1, links: { inbox: "https://graph.microsoft.com/v1.0/delta-x" } }),
-        { sinceDays: 1, pageSize: 5 },
+        JSON.stringify({
+          v: 1,
+          links: {
+            inbox: "https://graph.microsoft.com/v1.0/delta-x?$deltatoken=1",
+            sentitems: "https://graph.microsoft.com/v1.0/delta-x?$deltatoken=2",
+          },
+        }),
+        { pageSize: 5, historyFrom: new Date(), lookups: NO_LOOKUPS },
         { signal },
       ),
     ).rejects.toMatchObject({ code: "cursor_expired" });
@@ -649,14 +693,28 @@ describe("CRM-6 fake provider (CI, fixtures)", () => {
     });
     for (const id of ["1", "2", "3"])
       server.deliver("owner@dream.test", { ...msg(), providerMessageId: id });
-    const p1 = await a.changes(t.accessToken, null, { pageSize: 2 });
-    expect([p1.messages.length, p1.more, p1.cursor]).toEqual([2, true, "2"]);
+    // EMAIL-SETUP E3: what was there before the connection is history (oldest first).
+    const lookups = NO_LOOKUPS;
+    const historyFrom = new Date(0);
+    const p0 = await a.current(t.accessToken, null, { pageSize: 2, historyFrom, lookups });
+    expect([p0.messages.length, p0.cursor, p0.history?.total]).toEqual([0, "c:3", null]);
+    const h1 = await a.history(t.accessToken, p0.history!.cursor!, { pageSize: 2, lookups });
+    expect([h1.messages.map((m) => m.providerMessageId), h1.more]).toEqual([["1", "2"], true]);
     server.failNext("owner@dream.test", "rate_limited");
-    await expect(a.changes(t.accessToken, p1.cursor, { pageSize: 2 })).rejects.toMatchObject({
+    await expect(
+      a.history(t.accessToken, h1.cursor, { pageSize: 2, lookups }),
+    ).rejects.toMatchObject({
       code: "rate_limited",
     });
-    const p2 = await a.changes(t.accessToken, p1.cursor, { pageSize: 2 });
-    expect([p2.messages.length, p2.more]).toEqual([1, false]);
+    const h2 = await a.history(t.accessToken, h1.cursor, { pageSize: 2, lookups });
+    expect([h2.messages.map((m) => m.providerMessageId), h2.more]).toEqual([["3"], false]);
+    server.deliver("owner@dream.test", { ...msg(), providerMessageId: "4" });
+    const p1 = await a.current(t.accessToken, p0.cursor, { pageSize: 2, historyFrom, lookups });
+    expect([p1.messages.map((m) => m.providerMessageId), p1.more, p1.cursor]).toEqual([
+      ["4"],
+      false,
+      "c:4",
+    ]);
     await a.revoke(t.refreshToken);
     await expect(a.refresh(t.refreshToken)).rejects.toMatchObject({ code: "invalid_grant" });
   });

@@ -4,7 +4,13 @@
  * their codes only (OAuth `error`, Google `error.status` / `errors[].reason`, Graph `error.code`),
  * never their message, and never logged. DP-366: reads are retried on transient failures.
  */
-import { isTransient, MailProviderError, type FetchLike, type MailErrorCode } from "./types.js";
+import {
+  isTransient,
+  MailProviderError,
+  type FetchLike,
+  type MailErrorCode,
+  type UsageMeter,
+} from "./types.js";
 
 /** Largest answer read: a page of full messages with HTML parts. */
 export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -174,13 +180,19 @@ export const READ_RETRY = {
   random: (): number => Math.random(),
 };
 
-/** The wait before retry `n` (1-based), or null when the call should not wait. */
+/**
+ * The wait before retry `n` (1-based), or null when the call should not wait. EMAIL-SETUP E3: a
+ * rate or quota limit without a short Retry-After is not retried in the call — the provider counts
+ * per minute, so a retry a second later only spends more of the quota; the worker's quota wait
+ * takes over (ADR-032 D23).
+ */
 export function readRetryDelay(error: MailProviderError, n: number): number | null {
   if (!isTransient(error.code)) return null;
   if (error.retryAfterSeconds !== null) {
     const ms = error.retryAfterSeconds * 1000;
     return ms <= READ_RETRY.maxInlineWaitMs ? ms : null;
   }
+  if (error.code === "rate_limited") return null;
   const base = READ_RETRY.baseMs * 2 ** (n - 1);
   return Math.round(base * (0.5 + READ_RETRY.random()));
 }
@@ -210,9 +222,16 @@ export async function getJson(
   accessToken: string,
   signal: AbortSignal,
   headers: Record<string, string> = {},
+  meter?: UsageMeter,
+  /** EMAIL-SETUP E3: the provider's cost of one request (Gmail quota units), per attempt. */
+  units = 0,
 ): Promise<unknown> {
   for (let n = 1; ; n++) {
     try {
+      if (meter) {
+        meter.requests++;
+        meter.units += units;
+      }
       const res = await send(
         fetchImpl,
         url,

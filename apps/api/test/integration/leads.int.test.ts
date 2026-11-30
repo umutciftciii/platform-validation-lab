@@ -8048,7 +8048,7 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     const denied = await lastAudit("email_tracking.access_denied");
     expect(denied).toMatchObject({ outcome: "DENIED", reason: "module_off" });
     expect((await features(mgr))?.emailTracking).toBe(false);
-    expect(await sync.runOnce()).toEqual({ pages: 0, stored: 0, failed: 0, reauth: 0 });
+    expect(await sync.runOnce()).toMatchObject({ pages: 0, stored: 0, failed: 0, reauth: 0 });
     // The manual CRM is untouched.
     expect((await crm(mgr, "GET", `/companies/${acme}/timeline`)).status).toBe(200);
     // The database answers no site for the module's permissions while it is off.
@@ -8229,7 +8229,8 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     await owner.crmMailbox.update({ where: { id: mailbox }, data: { nextSyncAt: new Date() } });
     const r2 = await sync.runOnce();
     expect(r2.stored).toBe(0);
-    expect(fake.calls.at(-1)?.cursor).toBe("6");
+    // EMAIL-SETUP E3: the current stream's position (the fake's "c:<seen>").
+    expect(fake.calls.at(-1)).toMatchObject({ stream: "current", cursor: "c:6" });
     // The provider hands the same message again: not imported twice.
     fake.deliver(
       MAILBOX,
@@ -8514,7 +8515,7 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
       }),
     );
     await owner.crmMailbox.update({ where: { id: mailbox }, data: { nextSyncAt: new Date() } });
-    expect(await sync.runOnce()).toEqual({ pages: 0, stored: 0, failed: 0, reauth: 0 });
+    expect(await sync.runOnce()).toMatchObject({ pages: 0, stored: 0, failed: 0, reauth: 0 });
     expect((await crm(officer, "GET", `/email/messages/${msgId["g1"]}`)).status).toBe(404);
     const t = CrmTimelineResponseSchema.parse(
       (await crm(officer, "GET", `/companies/${acme}/timeline`)).body,
@@ -8670,8 +8671,10 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     deliver("e1");
     deliver("e2");
 
-    // 1. Google 403 userRateLimitExceeded with Retry-After: ERROR (no new consent), the next try
-    //    not before Retry-After, the provider's reason audited (no address, no text).
+    // 1. Google 403 userRateLimitExceeded with Retry-After. EMAIL-SETUP E3 (ADR-032 D23): a quota
+    //    answer is a wait, not a failure — the status stays, no new consent, the error back-off
+    //    is not raised; the mailbox is not claimed before Retry-After; the provider's reason
+    //    audited (no address, no text).
     fake.failNext(ADDR, "rate_limited", {
       status: 403,
       reason: "userRateLimitExceeded",
@@ -8680,14 +8683,25 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     await due();
     await sync.runOnce();
     let r = await row();
-    expect(r).toMatchObject({ status: "ERROR", lastErrorCode: "rate_limited", failures: 1 });
+    expect(r).toMatchObject({
+      status: "CONNECTED",
+      lastErrorCode: "rate_limited",
+      failures: 0,
+      quotaStrikes: 1,
+      quotaReason: "userRateLimitExceeded",
+    });
     expect(r.lastSuccessAt).toBeNull();
     expect(r.lastErrorAt).not.toBeNull();
-    expect(r.nextSyncAt.getTime()).toBeGreaterThanOrEqual(Date.now() + 1790_000);
-    const a1 = await lastFailure("rate_limited");
+    expect(r.quotaUntil!.getTime()).toBeGreaterThanOrEqual(Date.now() + 1790_000);
+    expect(r.quotaUntil!.getTime()).toBeLessThanOrEqual(Date.now() + 1981_000);
+    const a1 = await owner.auditEvent.findFirstOrThrow({
+      where: { action: "email.sync_quota_wait", resourceId: id },
+      orderBy: { occurredAt: "desc" },
+    });
     expect(a1.reason).toBe("rate_limited");
     expect(a1.metadata).toMatchObject({
-      reauth: false,
+      stream: "current",
+      kind: "user_rate",
       httpStatus: 403,
       providerReason: "userRateLimitExceeded",
       retryAfterSeconds: 1800,
@@ -8695,39 +8709,58 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
     expect(JSON.stringify(a1)).not.toContain(ADDR);
     let v = await view();
     expect(v).toMatchObject({
-      status: "ERROR",
+      status: "CONNECTED",
       lastErrorCode: "rate_limited",
       lastSuccessAt: null,
+      sync: { quota: { waiting: true, reason: "userRateLimitExceeded" } },
     });
     expect(v.lastErrorAt).not.toBeNull();
-    // Not due yet: nothing is asked.
+    // Waiting for the quota: nothing is asked, even when the mailbox is otherwise due.
     const before = callsOf();
+    await due();
     await sync.runOnce();
     expect(callsOf()).toBe(before);
+    const endQuota = () =>
+      owner.crmMailbox.update({ where: { id }, data: { quotaUntil: new Date(Date.now() - 1000) } });
 
-    // 2. Due again: the page comes through, the error is cleared, the success time is set.
+    // 2. After the wait: the position is fixed, the history scan stores the two messages, the
+    //    error is cleared, the strikes go down by one (never reset by one page).
+    await endQuota();
     await due();
     await sync.runOnce();
     r = await row();
-    expect(r).toMatchObject({ status: "CONNECTED", lastErrorCode: null, failures: 0 });
+    expect(r).toMatchObject({
+      status: "CONNECTED",
+      lastErrorCode: null,
+      failures: 0,
+      quotaStrikes: 0,
+    });
     expect(r.lastSuccessAt).not.toBeNull();
     expect(await kept()).toBe(2);
     const success1 = r.lastSuccessAt!.getTime();
 
-    // 3. A 503 and a 429 (Google, Graph-like): ERROR; the success time is not touched; resumed at
-    //    the stored position: the two kept messages are not stored again, the new one once.
+    // 3. A 503: ERROR with back-off; the success time is not touched. A 429 (Google, Graph-like):
+    //    a quota wait (the failures are not raised). Resumed at the stored position: the two kept
+    //    messages are not stored again, the new one once.
     deliver("e3");
     fake.failNext(ADDR, "provider_unavailable", { status: 503, reason: "backendError" });
     await due();
     await sync.runOnce();
     r = await row();
-    expect(r).toMatchObject({ status: "ERROR", lastErrorCode: "provider_unavailable" });
+    expect(r).toMatchObject({
+      status: "ERROR",
+      lastErrorCode: "provider_unavailable",
+      failures: 1,
+    });
     expect(r.lastSuccessAt!.getTime()).toBe(success1);
     expect(r.lastErrorAt!.getTime()).toBeGreaterThan(success1);
     fake.failNext(ADDR, "rate_limited", { status: 429, reason: "TooManyRequests" });
     await due();
     await sync.runOnce();
-    expect((await row()).failures).toBe(2);
+    r = await row();
+    expect(r).toMatchObject({ failures: 1, quotaStrikes: 1, lastErrorCode: "rate_limited" });
+    expect(r.quotaUntil!.getTime()).toBeGreaterThan(Date.now());
+    await endQuota();
     await due();
     await sync.runOnce();
     expect(await row()).toMatchObject({ status: "CONNECTED", failures: 0 });
@@ -12809,5 +12842,702 @@ describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354)", 
     expect((await crm(editor, "GET", "/agenda")).status).toBe(403);
     const com = CrmAgendaResponseSchema.parse((await crm(mgrCom, "GET", "/agenda")).body);
     expect(com.overdueTasks).toEqual([]);
+  });
+});
+
+describe("EMAIL-SETUP E3 two streams: new mail first, the history scan behind it, quota waits (ADR-032 D23, DP-369)", () => {
+  interface FakeServer {
+    nextAccount(provider: "GMAIL" | "MICROSOFT", address: string, grant?: { send?: boolean }): void;
+    deliver(address: string, message: Record<string, unknown>): string;
+    failNext(
+      address: string,
+      code: string,
+      detail?: {
+        status?: number;
+        reason?: string;
+        retryAfterSeconds?: number;
+        afterMessages?: number;
+        stream?: "current" | "history";
+      },
+    ): void;
+    calls: { address: string; stream: "current" | "history"; cursor: string | null }[];
+    copyMode: "same" | "new_id" | "none";
+  }
+  interface SyncService {
+    runOnce(): Promise<{
+      pages: number;
+      stored: number;
+      failed: number;
+      reauth: number;
+      currentPages: number;
+      historyPages: number;
+      quotaWaits: number;
+    }>;
+  }
+  let fake: FakeServer;
+  let sync: SyncService;
+  let partner: string;
+  const PARTNER = "partner@client-e3.example";
+  const DAY = 86_400_000;
+  const PASS = ["e3", "app", "password", String(7)].join("-");
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const switchModule = async (enabled: boolean) => {
+    await owner.$executeRaw`UPDATE "PlatformModuleState"
+      SET "enabled" = ${enabled}, "version" = "version" + 1, "reason" = 'EMAIL-SETUP E3 integration test'
+      WHERE "moduleKey" = 'email_tracking'`;
+  };
+  const row = (id: string) => owner.crmMailbox.findUniqueOrThrow({ where: { id } });
+  const kept = (id: string) => owner.crmEmailMailboxMessage.count({ where: { mailboxId: id } });
+  const due = (id: string) =>
+    owner.crmMailbox.update({ where: { id }, data: { nextSyncAt: new Date(Date.now() - 1000) } });
+  const endQuota = (id: string) =>
+    owner.crmMailbox.update({ where: { id }, data: { quotaUntil: new Date(Date.now() - 1000) } });
+  const historyDue = (id: string) =>
+    owner.crmMailbox.update({
+      where: { id },
+      data: { historyNextAt: new Date(Date.now() - 1000) },
+    });
+  const callsOf = (address: string) => fake.calls.filter((c) => c.address === address);
+  const message = (to: string, over: Record<string, unknown>) => ({
+    providerThreadId: null,
+    internetMessageId: null,
+    subject: "E3",
+    from: { address: PARTNER, name: "Partner E3" },
+    to: [to],
+    cc: [],
+    sentAt: new Date(Date.now() - DAY),
+    sent: null,
+    bodyText: "Metin",
+    bodyHtml: null,
+    attachments: [],
+    ...over,
+  });
+  const connectOAuth = async (
+    who: Staff,
+    provider: "GMAIL" | "MICROSOFT",
+    address: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    fake.nextAccount(provider, address, { send: true });
+    const start = await crm(who, "POST", "/email/connect", { siteId: BV, provider, ...extra });
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    const url = new URL(CrmEmailConnectResponseSchema.parse(start.body).authorizeUrl);
+    const back = await crm(who, "POST", "/email/callback", {
+      state: url.searchParams.get("state"),
+      code: url.searchParams.get("code"),
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    return CrmEmailCallbackResponseSchema.parse(back.body);
+  };
+  const view = async (who: Staff, id: string) => {
+    const o = CrmEmailOverviewResponseSchema.parse((await crm(who, "GET", "/email")).body);
+    return o.mailboxes.find((m) => m.id === id)!;
+  };
+  const user = async (name: string) => {
+    const u = await staff(name, [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(u, "sales_crm_user", BV);
+    return u;
+  };
+
+  beforeAll(async () => {
+    const adapters = app.get("DP_MAIL_ADAPTERS") as { fake: FakeServer | null };
+    fake = adapters.fake as FakeServer;
+    const mod = (await import(
+      pathToFileURL(path.join(API_DIR, "dist/crm/email/email-sync.service.js")).href
+    )) as { EmailSyncService: unknown };
+    sync = (app as unknown as { get(t: unknown): SyncService }).get(mod.EmailSyncService);
+    const u = await user("e3-setup");
+    const p = await crm(u, "POST", "/people", {
+      siteId: BV,
+      firstName: "Partner E3",
+      email: PARTNER,
+      confirmDistinct: true,
+    });
+    expect(p.status, JSON.stringify(p.body)).toBe(201);
+    partner = CrmPersonCreatedResponseSchema.parse(p.body).person.id;
+    const c = await crm(u, "POST", "/companies", {
+      siteId: BV,
+      name: "Client E3 Domain",
+      website: "https://www.domain-e3.example/",
+    });
+    expect(c.status, JSON.stringify(c.body)).toBe(201);
+    await switchModule(true);
+    // Other blocks' mailboxes must not take this block's pages.
+    await owner.crmMailbox.updateMany({
+      where: { address: { not: { contains: "e3" } } },
+      data: {
+        nextSyncAt: new Date(Date.now() + 3_600_000),
+        historyNextAt: new Date(Date.now() + 3_600_000),
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await switchModule(false);
+  });
+
+  it("chooses the history period when connecting (7 by default); approving again keeps it", async () => {
+    const a = await user("e3-window-a");
+    const b = await user("e3-window-b");
+    const first = await connectOAuth(a, "GMAIL", "e3.window.a@dream.test");
+    expect(first.mailbox.sync).toMatchObject({
+      current: { started: false, lastSuccessAt: null },
+      history: { state: "none", windowDays: 7, windowChosen: true, percent: null },
+      quota: { waiting: false, until: null, reason: null },
+    });
+    const thirty = await connectOAuth(b, "GMAIL", "e3.window.b@dream.test", { historyDays: 30 });
+    expect(thirty.mailbox.sync.history).toMatchObject({ windowDays: 30, windowChosen: true });
+    expect(
+      (await crm(a, "POST", "/email/connect", { siteId: BV, provider: "GMAIL", historyDays: 14 }))
+        .status,
+    ).toBe(400);
+    // Running: approving again with another period changes nothing.
+    await due(first.mailbox.id);
+    expect((await sync.runOnce()).failed).toBe(0);
+    const again = await connectOAuth(a, "GMAIL", "e3.window.a@dream.test", { historyDays: 90 });
+    expect(again.outcome).toBe("reconnected");
+    expect(again.mailbox.sync.history.windowDays).toBe(7);
+    expect((await row(first.mailbox.id)).historyWindowDays).toBe(7);
+    // Nobody sets the period of someone else's mailbox, nor of a running one, in the database.
+    const refused = await appIn(
+      { staff: b.token },
+      (tx) =>
+        tx.$queryRaw<
+          { ok: boolean }[]
+        >`SELECT email_mailbox_history_window(${first.mailbox.id}::uuid, 30) AS ok`,
+    );
+    expect(refused).toEqual([{ ok: false }]);
+    for (const box of [first.mailbox.id, thirty.mailbox.id]) {
+      await crm(a, "POST", `/email/mailboxes/${box}/disconnect`);
+      await crm(b, "POST", `/email/mailboxes/${box}/disconnect`);
+    }
+  });
+
+  it("10,000 messages in the history scan: new mail is stored first; nothing twice; an interrupted run resumes", async () => {
+    const u = await user("e3-big");
+    const ADDR = "e3.big@dream.test";
+    const N = 10_000;
+    const relevant = new Set([10, 5_000, 9_990]);
+    for (let i = 0; i < N; i++) {
+      fake.deliver(
+        ADDR,
+        relevant.has(i)
+          ? message(ADDR, { providerMessageId: `big-${i}`, subject: `E3 eski ${i}` })
+          : message(ADDR, {
+              providerMessageId: `big-${i}`,
+              from: { address: `news${i % 50}@list-e3-bulk.example`, name: null },
+              subject: `Bülten ${i}`,
+              bulk: true,
+            }),
+      );
+    }
+    const box = (await connectOAuth(u, "GMAIL", ADDR)).mailbox.id;
+    const t0 = Date.now();
+    const r1 = await sync.runOnce();
+    expect(r1).toMatchObject({ failed: 0, currentPages: 1 });
+    expect(r1.historyPages).toBeGreaterThan(0);
+    let r = await row(box);
+    expect(r.historyState).toBe("RUNNING");
+    expect(r.historyProcessed).toBeLessThan(N);
+    // New mail arrives while the scan runs: the next run stores it first.
+    fake.deliver(
+      ADDR,
+      message(ADDR, { providerMessageId: "big-new", subject: "E3 yeni", sentAt: new Date() }),
+    );
+    await due(box);
+    const before = callsOf(ADDR).length;
+    await sync.runOnce();
+    expect(callsOf(ADDR)[before]).toMatchObject({ stream: "current" });
+    const fresh = await owner.crmEmailMessage.findFirst({ where: { subject: "E3 yeni" } });
+    expect(fresh).not.toBeNull();
+    r = await row(box);
+    expect(r.historyState).toBe("RUNNING");
+    expect(r.historyProcessed).toBeLessThan(N);
+    const visible = await view(u, box);
+    expect(visible.sync).toMatchObject({
+      current: { started: true },
+      history: { state: "running", total: null, percent: null },
+    });
+    expect(visible.sync.history.processed).toBe(r.historyProcessed);
+    const inbox = CrmEmailFolderResponseSchema.parse(
+      (await crm(u, "GET", "/email/folders/inbox")).body,
+    );
+    expect(inbox.items.some((m) => m.message.subject === "E3 yeni")).toBe(true);
+
+    // A worker stops in the middle of a page (its lease runs out): the next run resumes at the
+    // stored position.
+    const stored = r.historyCursor;
+    await owner.crmMailbox.update({
+      where: { id: box },
+      data: { leaseToken: randomUUID(), leaseUntil: new Date(Date.now() + 60_000) },
+    });
+    const blocked = callsOf(ADDR).length;
+    await sync.runOnce();
+    expect(callsOf(ADDR).length).toBe(blocked);
+    await owner.crmMailbox.update({
+      where: { id: box },
+      data: { leaseUntil: new Date(Date.now() - 1000) },
+    });
+    const resumed = callsOf(ADDR).length;
+    await sync.runOnce();
+    expect(callsOf(ADDR)[resumed]).toMatchObject({ stream: "history", cursor: stored });
+
+    // The same message found by both streams (a copy delivered again after the position).
+    fake.deliver(ADDR, message(ADDR, { providerMessageId: "big-5000", subject: "E3 eski 5000" }));
+    for (let i = 0; i < 40 && (await row(box)).historyState !== "DONE"; i++) {
+      await due(box);
+      await sync.runOnce();
+    }
+    r = await row(box);
+    expect(r.historyState).toBe("DONE");
+    expect(r.historyProcessed).toBe(N);
+    expect(r.lastHistorySyncAt).not.toBeNull();
+    const ms = Date.now() - t0;
+    // Kept: the three relevant ones and the new one (bulk mail that concerns no record is not).
+    expect(await kept(box)).toBe(4);
+    const ids = await owner.crmEmailMailboxMessage.findMany({
+      where: { mailboxId: box },
+      select: { providerMessageId: true },
+    });
+    expect(new Set(ids.map((x) => x.providerMessageId)).size).toBe(ids.length);
+    expect(await owner.crmEmailMessage.count({ where: { subject: "E3 eski 5000" } })).toBe(1);
+    const links = await owner.crmEmailLink.count({
+      where: { personId: partner, message: { subject: { startsWith: "E3 " } } },
+    });
+    expect(links).toBe(4);
+    console.info(`E3 10,000-message history scan (fake provider, isolated DB): ${ms} ms`);
+    await crm(u, "POST", `/email/mailboxes/${box}/disconnect`);
+  }, 600_000);
+
+  it("Gmail 403 in a row: what a page read is kept, the wait grows, the strikes come down one by one; never a new consent", async () => {
+    const u = await user("e3-quota");
+    const ADDR = "e3.quota@dream.test";
+    for (let i = 1; i <= 6; i++)
+      fake.deliver(
+        ADDR,
+        message(ADDR, {
+          providerMessageId: `q-${i}`,
+          subject: `E3 kota ${i}`,
+          sentAt: new Date(Date.now() - (10 - i) * 60_000),
+        }),
+      );
+    const box = (await connectOAuth(u, "GMAIL", ADDR)).mailbox.id;
+    fake.failNext(ADDR, "rate_limited", {
+      status: 403,
+      reason: "rateLimitExceeded",
+      afterMessages: 2,
+      stream: "history",
+    });
+    const r1 = await sync.runOnce();
+    expect(r1).toMatchObject({ quotaWaits: 1, reauth: 0 });
+    let r = await row(box);
+    expect(r).toMatchObject({
+      status: "CONNECTED",
+      failures: 0,
+      quotaStrikes: 1,
+      quotaReason: "rateLimitExceeded",
+      lastErrorCode: "rate_limited",
+      historyState: "RUNNING",
+    });
+    expect(await kept(box)).toBe(2);
+    const wait1 = r.quotaUntil!.getTime() - Date.now();
+    expect(wait1).toBeGreaterThan(25_000); // 60 s ± 50 %
+    expect(wait1).toBeLessThanOrEqual(90_000);
+    const v = await view(u, box);
+    expect(v).toMatchObject({
+      status: "CONNECTED",
+      sync: {
+        quota: { waiting: true, reason: "rateLimitExceeded" },
+        history: { state: "running" },
+      },
+    });
+    const audit = await owner.auditEvent.findFirstOrThrow({
+      where: { action: "email.sync_quota_wait", resourceId: box },
+      orderBy: { occurredAt: "desc" },
+    });
+    expect(audit.metadata).toMatchObject({
+      stream: "history",
+      stored: 2,
+      kind: "rate",
+      httpStatus: 403,
+      providerReason: "rateLimitExceeded",
+    });
+    expect(JSON.stringify(audit)).not.toContain(ADDR);
+    // Again, nothing read: the wait doubles (± jitter), still no consent.
+    await endQuota(box);
+    fake.failNext(ADDR, "rate_limited", {
+      status: 403,
+      reason: "rateLimitExceeded",
+      stream: "history",
+    });
+    await sync.runOnce();
+    r = await row(box);
+    expect(r).toMatchObject({ status: "CONNECTED", failures: 0, quotaStrikes: 2 });
+    const wait2 = r.quotaUntil!.getTime() - Date.now();
+    expect(wait2).toBeGreaterThan(55_000); // 120 s ± 50 %
+    expect(wait2).toBeLessThanOrEqual(180_000);
+    expect(await kept(box)).toBe(2);
+    // The wait over: the rest, nothing twice; one good page lowers the strikes by one only.
+    await endQuota(box);
+    await sync.runOnce();
+    r = await row(box);
+    expect(await kept(box)).toBe(6);
+    expect(
+      await owner.crmEmailMessage.count({ where: { subject: { startsWith: "E3 kota " } } }),
+    ).toBe(6);
+    expect(r).toMatchObject({
+      historyState: "DONE",
+      quotaStrikes: 1,
+      quotaUntil: null,
+      lastErrorCode: null,
+    });
+    await due(box);
+    await sync.runOnce();
+    expect((await row(box)).quotaStrikes).toBe(0);
+    expect(
+      await owner.auditEvent.count({ where: { action: "email.sync_failed", resourceId: box } }),
+    ).toBe(0);
+    await crm(u, "POST", `/email/mailboxes/${box}/disconnect`);
+  });
+
+  it("honours Retry-After as the provider gives it (long or short); the mailbox is not claimed before", async () => {
+    const u = await user("e3-retry");
+    const ADDR = "e3.retry@dream.test";
+    const box = (await connectOAuth(u, "GMAIL", ADDR)).mailbox.id;
+    await sync.runOnce();
+    fake.failNext(ADDR, "rate_limited", {
+      status: 429,
+      reason: "RESOURCE_EXHAUSTED",
+      retryAfterSeconds: 120,
+      stream: "current",
+    });
+    await due(box);
+    await sync.runOnce();
+    let r = await row(box);
+    const wait = r.quotaUntil!.getTime() - Date.now();
+    expect(wait).toBeGreaterThan(115_000);
+    expect(wait).toBeLessThanOrEqual(133_000);
+    const n = callsOf(ADDR).length;
+    await due(box);
+    await sync.runOnce();
+    expect(callsOf(ADDR).length).toBe(n);
+    await endQuota(box);
+    fake.failNext(ADDR, "rate_limited", {
+      status: 429,
+      reason: "TooManyRequests",
+      retryAfterSeconds: 5,
+      stream: "current",
+    });
+    await due(box);
+    await sync.runOnce();
+    r = await row(box);
+    expect(r.quotaUntil!.getTime() - Date.now()).toBeLessThanOrEqual(6_500);
+    await crm(u, "POST", `/email/mailboxes/${box}/disconnect`);
+  });
+
+  it("Microsoft Graph throttling: the delta position is kept through the wait and continued", async () => {
+    const u = await user("e3-graph");
+    const ADDR = "e3.graph@dream.test";
+    fake.deliver(ADDR, message(ADDR, { providerMessageId: "gr-1", subject: "E3 graph 1" }));
+    const box = (await connectOAuth(u, "MICROSOFT", ADDR)).mailbox.id;
+    await sync.runOnce();
+    expect(await kept(box)).toBe(1);
+    const position = (await row(box)).syncCursor;
+    fake.deliver(
+      ADDR,
+      message(ADDR, { providerMessageId: "gr-2", subject: "E3 graph 2", sentAt: new Date() }),
+    );
+    fake.failNext(ADDR, "rate_limited", {
+      status: 429,
+      reason: "ApplicationThrottled",
+      retryAfterSeconds: 30,
+      stream: "current",
+    });
+    await due(box);
+    await sync.runOnce();
+    let r = await row(box);
+    expect(r).toMatchObject({
+      syncCursor: position,
+      status: "CONNECTED",
+      quotaReason: "ApplicationThrottled",
+    });
+    await endQuota(box);
+    await due(box);
+    const n = callsOf(ADDR).length;
+    await sync.runOnce();
+    expect(callsOf(ADDR)[n]).toMatchObject({ stream: "current", cursor: position });
+    r = await row(box);
+    expect(await kept(box)).toBe(2);
+    expect(r.syncCursor).not.toBe(position);
+    await crm(u, "POST", `/email/mailboxes/${box}/disconnect`);
+  });
+
+  it("IMAP: the total is known (a percent); a lost position (UIDVALIDITY) keeps new mail coming and scans only the gap", async () => {
+    const u = await user("e3-imap");
+    const ADDR = "e3.imap@firma-e3.example";
+    for (let i = 1; i <= 3; i++)
+      fake.deliver(ADDR, message(ADDR, { providerMessageId: `im-${i}`, subject: `E3 imap ${i}` }));
+    const res = await crm(u, "POST", "/email/imap/connect", {
+      siteId: BV,
+      address: ADDR,
+      username: ADDR,
+      password: PASS,
+      imap: { host: "mail.firma-e3.com", port: 993, security: "tls" },
+      smtp: { host: "mail.firma-e3.com", port: 465, security: "tls" },
+      sentCopy: "append",
+      source: "known",
+      historyDays: 90,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const box = CrmImapConnectResponseSchema.parse(res.body).mailbox.id;
+    await sync.runOnce();
+    let v = await view(u, box);
+    expect(v.sync.history).toMatchObject({
+      state: "done",
+      windowDays: 90,
+      total: 3,
+      processed: 3,
+      percent: 100,
+    });
+    // The server renumbers the folder: the position is lost; new mail keeps coming.
+    const lastGood = (await row(box)).lastCurrentSyncAt!;
+    fake.failNext(ADDR, "cursor_expired", { stream: "current" });
+    await due(box);
+    const before = callsOf(ADDR).length;
+    await sync.runOnce();
+    // Started again at once: the position "now", the history scan only over the gap since a day
+    // before the last good run (not the 90 days again).
+    expect(
+      callsOf(ADDR)
+        .slice(before)
+        .map((c) => [c.stream, c.cursor === null]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["current", false],
+        ["current", true],
+      ]),
+    );
+    let r = await row(box);
+    expect(r.syncCursor).not.toBeNull();
+    expect(r.historyGapSince).toBeNull();
+    expect(r.historyFrom!.getTime()).toBe(lastGood.getTime() - DAY);
+    fake.deliver(
+      ADDR,
+      message(ADDR, { providerMessageId: "im-new", subject: "E3 imap yeni", sentAt: new Date() }),
+    );
+    await due(box);
+    await sync.runOnce();
+    r = await row(box);
+    // New mail keeps coming; nothing stored twice.
+    for (let i = 0; i < 5 && (await row(box)).historyState !== "DONE"; i++) {
+      await historyDue(box);
+      await sync.runOnce();
+    }
+    expect(await kept(box)).toBe(4);
+    expect(
+      await owner.crmEmailMessage.count({ where: { subject: { startsWith: "E3 imap" } } }),
+    ).toBe(4);
+    v = await view(u, box);
+    expect(v.sync.current.started).toBe(true);
+    await crm(u, "POST", `/email/mailboxes/${box}/disconnect`);
+  });
+
+  it("the same Message-ID with other content in another staff member's mailbox opens nothing of theirs", async () => {
+    const a = await user("e3-iso-a");
+    const b = await user("e3-iso-b");
+    const A = "e3.iso.a@dream.test";
+    const B = "e3.iso.b@dream.test";
+    const boxA = (await connectOAuth(a, "GMAIL", A)).mailbox.id;
+    // B's mailbox holds an e-mail with that Message-ID before it is connected (history stream).
+    fake.deliver(
+      B,
+      message(B, {
+        providerMessageId: "iso-b",
+        internetMessageId: "same-e3@x.example",
+        from: { address: "x@x-e3.example", name: null },
+        subject: "B'nin e-postası",
+        bodyText: "B içerik",
+      }),
+    );
+    const boxB = (await connectOAuth(b, "GMAIL", B)).mailbox.id;
+    await sync.runOnce();
+    // A's private e-mail with the same Message-ID arrives through the current stream.
+    fake.deliver(
+      A,
+      message(A, {
+        providerMessageId: "iso-a",
+        internetMessageId: "same-e3@x.example",
+        from: { address: "x@x-e3.example", name: null },
+        subject: "A'nın özel e-postası",
+        bodyText: "A özel",
+        sentAt: new Date(),
+      }),
+    );
+    await due(boxA);
+    await due(boxB);
+    await sync.runOnce();
+    const rows = await owner.crmEmailMessage.findMany({
+      where: { internetMessageId: "same-e3@x.example" },
+    });
+    expect(rows).toHaveLength(2);
+    const ofA = rows.find((m) => m.subject.startsWith("A'nın"))!;
+    const ofB = rows.find((m) => m.subject.startsWith("B'nin"))!;
+    expect((await crm(b, "GET", `/email/messages/${ofA.id}`)).status).toBe(404);
+    expect((await crm(a, "GET", `/email/messages/${ofB.id}`)).status).toBe(404);
+    const inboxB = CrmEmailFolderResponseSchema.parse(
+      (await crm(b, "GET", "/email/folders/inbox")).body,
+    );
+    expect(inboxB.items.map((m) => m.message.subject)).toContain("B'nin e-postası");
+    expect(inboxB.items.map((m) => m.message.subject)).not.toContain("A'nın özel e-postası");
+    for (const [who, box] of [
+      [a, boxA],
+      [b, boxB],
+    ] as const)
+      await crm(who, "POST", `/email/mailboxes/${box}/disconnect`);
+  });
+
+  it("sending, the provider's copy, a reply and the links work as before; a reply stored before its conversation gets the conversation's links", async () => {
+    const u = await user("e3-send");
+    const ADDR = "e3.send@dream.test";
+    // The conversation's first e-mail is history; the scan fails once, so a reply stored by the
+    // current stream comes first.
+    fake.deliver(
+      ADDR,
+      message(ADDR, { providerMessageId: "th-1", providerThreadId: "t-e3", subject: "E3 konu" }),
+    );
+    const box = (await connectOAuth(u, "GMAIL", ADDR)).mailbox.id;
+    fake.failNext(ADDR, "network_error", { stream: "history" });
+    await sync.runOnce();
+    expect(await kept(box)).toBe(0);
+    fake.deliver(
+      ADDR,
+      message(ADDR, {
+        providerMessageId: "th-2",
+        providerThreadId: "t-e3",
+        subject: "Re: E3 konu",
+        from: { address: "colleague@else-e3.example", name: null },
+        sentAt: new Date(),
+      }),
+    );
+    await due(box);
+    await sync.runOnce();
+    const reply = await owner.crmEmailMessage.findFirstOrThrow({
+      where: { subject: "Re: E3 konu" },
+      include: { links: true },
+    });
+    expect(reply.links).toEqual([]);
+    await historyDue(box);
+    await owner.crmMailbox.update({ where: { id: box }, data: { status: "CONNECTED" } });
+    await sync.runOnce();
+    const linked = await owner.crmEmailLink.findMany({ where: { messageId: reply.id } });
+    expect(linked.map((l) => [l.personId, l.confirmed, l.reason])).toEqual([
+      [partner, true, "THREAD"],
+    ]);
+    // A CRM send: SENT, its provider copy found by the sync once, linked to the person.
+    fake.copyMode = "same";
+    const sent = await crm(u, "POST", "/email/send", {
+      clientKey: randomUUID(),
+      mailboxId: box,
+      to: [PARTNER],
+      cc: [],
+      subject: "E3 teklif",
+      bodyText: "Teklifimiz ektedir.",
+      personId: partner,
+    });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    const out = CrmEmailSendResponseSchema.parse(sent.body);
+    expect(out.outbound.status).toBe("SENT");
+    const count = await owner.crmEmailMessage.count();
+    await due(box);
+    await sync.runOnce();
+    expect(await owner.crmEmailMessage.count()).toBe(count);
+    const t = CrmTimelineResponseSchema.parse(
+      (await crm(u, "GET", `/people/${partner}/timeline`)).body,
+    );
+    expect(t.items.filter((i) => i.mail?.messageId === out.outbound.messageId)).toHaveLength(1);
+    await crm(u, "POST", `/email/mailboxes/${box}/disconnect`);
+  });
+
+  it("reads in full only what the store could keep: the probe is never narrower than the store", async () => {
+    const u = await user("e3-probe");
+    const ADDR = "e3.probe@dream.test";
+    const box = (await connectOAuth(u, "GMAIL", ADDR)).mailbox.id;
+    await sync.runOnce();
+    const lease = randomUUID();
+    await owner.crmMailbox.update({
+      where: { id: box },
+      data: { leaseToken: lease, leaseUntil: new Date(Date.now() + 60_000) },
+    });
+    const item = (
+      id: string,
+      direction: "INBOUND" | "OUTBOUND",
+      bulk: boolean,
+      addr: string,
+      thread: string | null = null,
+    ) => ({
+      providerMessageId: id,
+      providerThreadId: thread,
+      internetMessageId: null,
+      direction,
+      bulk,
+      addresses: [ADDR, addr],
+    });
+    const items = [
+      item("p-in", "INBOUND", false, "anyone@nowhere-e3.example"),
+      item("p-bulk", "INBOUND", true, "news@nowhere-e3.example"),
+      item("p-out", "OUTBOUND", false, "anyone@nowhere-e3.example"),
+      item("p-out-partner", "OUTBOUND", false, PARTNER),
+      item("p-bulk-domain", "INBOUND", true, "sales@domain-e3.example"),
+      item("p-free", "OUTBOUND", false, "someone@gmail.com"),
+    ];
+    const kept1 = (
+      await owner.$queryRaw<
+        { ids: string[] }[]
+      >`SELECT email_sync_probe(${box}::uuid, ${lease}::uuid, ${JSON.stringify(items)}::jsonb) AS ids`
+    )[0]!.ids;
+    expect(kept1.sort()).toEqual(["p-bulk-domain", "p-in", "p-out-partner"].sort());
+    // The store with the full messages keeps no message the probe left out.
+    const full = items.map((i) => ({
+      providerMessageId: i.providerMessageId,
+      providerThreadId: null,
+      internetMessageId: null,
+      subject: `E3 probe ${i.providerMessageId}`,
+      fromAddress: i.direction === "OUTBOUND" ? ADDR : i.addresses[1],
+      fromName: null,
+      to: i.direction === "OUTBOUND" ? [i.addresses[1]] : [ADDR],
+      cc: [],
+      sentAt: new Date().toISOString(),
+      direction: i.direction,
+      bulk: i.bulk,
+      bodyText: "x",
+      bodyHtml: null,
+      attachments: [],
+      contentKey: null,
+      contentShareable: false,
+    }));
+    const r = (
+      await owner.$queryRaw<
+        { r: { stored: number; skipped: number } }[]
+      >`SELECT email_sync_store_stream(${box}::uuid, ${lease}::uuid, 'current', ${JSON.stringify(full)}::jsonb, ${JSON.stringify({ cursor: (await row(box)).syncCursor, more: false, nextSeconds: 300 })}::jsonb) AS r`
+    )[0]!.r;
+    const storedIds = (
+      await owner.crmEmailMailboxMessage.findMany({
+        where: { mailboxId: box },
+        select: { providerMessageId: true },
+      })
+    ).map((x) => x.providerMessageId);
+    expect(storedIds.every((id) => kept1.includes(id))).toBe(true);
+    expect(r.skipped).toBe(items.length - storedIds.length);
+    // Without a valid lease the lookups answer nothing.
+    expect(
+      (
+        await owner.$queryRaw<
+          { ids: string[] }[]
+        >`SELECT email_sync_known(${box}::uuid, ${randomUUID()}::uuid, ${["p-in"]}::text[]) AS ids`
+      )[0]!.ids,
+    ).toEqual([]);
+    await crm(u, "POST", `/email/mailboxes/${box}/disconnect`);
   });
 });

@@ -14,14 +14,22 @@
  * EMAIL-SETUP E2: a third choice, "Other e-mail account (IMAP / SMTP)", opens the settings wizard
  * (email-imap.tsx) instead of a consent page; an IMAP account shows its servers to its owner and
  * "Change settings" / "Enter the password again" / "Connect again" open the same wizard.
+ *
+ * EMAIL-SETUP E3 (ADR-032 D23): the history period is chosen when connecting (7 / 30 / 90 days;
+ * approving again keeps it) and each mailbox shows its two streams — new mail, the history scan
+ * (a percent only when the provider tells the total; otherwise the count and the dates), a wait
+ * for the provider's quota (not an error, no new consent) and the last good run of each.
  */
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
-import type {
-  CrmEmailOverviewResponse,
-  CrmImapConnectResponse,
-  CrmMailbox,
-  CrmMailboxProvider,
+import {
+  CRM_EMAIL_DEFAULT_HISTORY_DAYS,
+  CRM_EMAIL_HISTORY_DAYS,
+  type CrmEmailHistoryDays,
+  type CrmEmailOverviewResponse,
+  type CrmImapConnectResponse,
+  type CrmMailbox,
+  type CrmMailboxProvider,
 } from "@dream/contracts";
 import { disconnectMailbox, startConnect } from "../../lib/crm-email-client";
 import { ADMIN_TIME_ZONE } from "../../lib/i18n/config";
@@ -123,6 +131,9 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
   const [error, setError] = useState<string | null>(null);
   const [imapOpen, setImapOpen] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [historyDays, setHistoryDays] = useState<CrmEmailHistoryDays>(
+    CRM_EMAIL_DEFAULT_HISTORY_DAYS,
+  );
   const router = useRouter();
 
   async function connect(e: FormEvent, provider: CrmMailboxProvider) {
@@ -137,7 +148,7 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
     }
     setBusy(provider);
     setError(null);
-    const res = await startConnect(siteId, provider);
+    const res = await startConnect(siteId, provider, historyDays);
     if (!res.ok) {
       setBusy(null);
       setError(res.message || t("crmEmail.connect.failed"));
@@ -169,6 +180,25 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
           </select>
         </Field>
       ) : null}
+      <Field key="history" label={t("crmEmail.connect.historyLabel")} htmlFor={`${id}-history`}>
+        <select
+          id={`${id}-history`}
+          value={historyDays}
+          onChange={(e) => setHistoryDays(Number(e.target.value) as CrmEmailHistoryDays)}
+          className={cx(FIELD, "sm:max-w-xs")}
+          disabled={busy !== null}
+          aria-describedby={`${id}-history-hint`}
+        >
+          {CRM_EMAIL_HISTORY_DAYS.map((d) => (
+            <option key={d} value={d}>
+              {t("crmEmail.connect.historyOption", { days: d })}
+            </option>
+          ))}
+        </select>
+        <p id={`${id}-history-hint`} className="mt-1 text-xs text-ink-3">
+          {t("crmEmail.connect.historyHint")}
+        </p>
+      </Field>
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {overview.providers.map((p) => (
           <li
@@ -223,6 +253,7 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
         <ImapAccountForm
           key={`imap-${siteId}`}
           siteId={siteId}
+          historyDays={historyDays}
           onClose={() => setImapOpen(false)}
           onDone={(outcome) => {
             setImapOpen(false);
@@ -243,6 +274,135 @@ export function ConnectMailbox({ overview }: { overview: CrmEmailOverviewRespons
         </FormMessage>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * EMAIL-SETUP E3: the two synchronisation streams of a mailbox — new mail, the history scan and a
+ * wait for the provider's quota — and the last good run of each.
+ */
+export function SyncStatus({
+  m,
+  when,
+}: {
+  m: Pick<CrmMailbox, "sync">;
+  when: (v: string | null) => string;
+}) {
+  const t = useT();
+  const locale = useAdminLocale();
+  const DAY = dateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: ADMIN_TIME_ZONE,
+  });
+  const day = (v: string | null) => (v ? DAY.format(new Date(v)) : "—");
+  const { current, history, quota } = m.sync;
+  const pills: { key: string; tone: PillTone; text: string }[] = [];
+  pills.push(
+    current.started
+      ? { key: "current", tone: "success", text: t("crmEmail.sync.currentOk") }
+      : { key: "current", tone: "neutral", text: t("crmEmail.sync.connectedFirst") },
+  );
+  if (history.state === "running") {
+    pills.push({ key: "history", tone: "petrol", text: t("crmEmail.sync.historyRunning") });
+  } else if (history.state === "done") {
+    pills.push({ key: "history", tone: "neutral", text: t("crmEmail.sync.historyDone") });
+  }
+  if (quota.waiting) {
+    pills.push({ key: "quota", tone: "amber", text: t("crmEmail.sync.quotaWaiting") });
+  }
+  const progress =
+    history.percent !== null && history.total !== null
+      ? t("crmEmail.sync.progressPercent", {
+          percent: history.percent,
+          processed: history.processed,
+          total: history.total,
+        })
+      : t("crmEmail.sync.progressCount", { processed: history.processed });
+  return (
+    <section className="mt-3 space-y-2" aria-label={t("crmEmail.sync.title")}>
+      <div className="flex flex-wrap gap-2">
+        {pills.map((p) => (
+          <StatusPill key={p.key} tone={p.tone}>
+            {p.text}
+          </StatusPill>
+        ))}
+      </div>
+      {quota.waiting ? (
+        <p key="quota" className="text-xs text-amber-ink" role="status">
+          {t("crmEmail.sync.quotaUntil", { time: when(quota.until) })}
+        </p>
+      ) : null}
+      {history.state !== "none" ? (
+        <div key="progress" className="space-y-1">
+          {history.percent !== null ? (
+            <div
+              key="bar"
+              role="progressbar"
+              aria-label={t("crmEmail.sync.progressLabel")}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={history.percent}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
+            >
+              <div
+                className="h-full rounded-full bg-petrol"
+                style={{ width: `${history.percent}%` }}
+              />
+            </div>
+          ) : null}
+          <p className="text-xs text-ink-2">
+            {progress}
+            {history.from && history.until ? (
+              <span key="range">
+                {" · "}
+                {t("crmEmail.sync.range", { from: day(history.from), until: day(history.until) })}
+              </span>
+            ) : null}
+            {history.state === "running" && history.reachedAt ? (
+              <span key="reached">
+                {" · "}
+                {t("crmEmail.sync.reached", { date: day(history.reachedAt) })}
+              </span>
+            ) : null}
+          </p>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** EMAIL-SETUP E3: the last good run of each stream and the period (rows of the mailbox's list). */
+function SyncRows({
+  m,
+  when,
+}: {
+  m: Pick<CrmMailbox, "sync">;
+  when: (v: string | null) => string;
+}) {
+  const t = useT();
+  const { current, history } = m.sync;
+  const rows: [string, string, string][] = [
+    ["current", t("crmEmail.sync.lastCurrent"), when(current.lastSuccessAt)],
+    ["history", t("crmEmail.sync.lastHistory"), when(history.lastSuccessAt)],
+    [
+      "window",
+      t("crmEmail.sync.window"),
+      history.windowChosen
+        ? t("crmEmail.sync.windowDays", { days: history.windowDays })
+        : t("crmEmail.sync.windowDefault", { days: history.windowDays }),
+    ],
+  ];
+  return (
+    <>
+      {rows.map(([key, label, value]) => (
+        <div key={key} className="flex flex-wrap gap-x-2">
+          <dt className="text-ink-3">{label}:</dt>
+          <dd className="text-ink">{value}</dd>
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -366,11 +526,18 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                 ) : null}
               </div>
             </div>
+            {m.status === "CONNECTED" || m.status === "ERROR" ? (
+              <SyncStatus key="sync" m={m} when={when} />
+            ) : null}
             <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
-              <div className="flex gap-2">
-                <dt className="text-ink-3">{t("crmEmail.mailboxes.lastSuccess")}:</dt>
-                <dd className="text-ink">{when(m.lastSuccessAt)}</dd>
-              </div>
+              {m.status === "CONNECTED" || m.status === "ERROR" ? (
+                <SyncRows key="streams" m={m} when={when} />
+              ) : (
+                <div key="last" className="flex gap-2">
+                  <dt className="text-ink-3">{t("crmEmail.mailboxes.lastSuccess")}:</dt>
+                  <dd className="text-ink">{when(m.lastSuccessAt)}</dd>
+                </div>
+              )}
               <div className="flex gap-2">
                 <dt className="text-ink-3">{t("crmEmail.mailboxes.stored")}:</dt>
                 <dd className="tabular-nums text-ink">{m.messagesStored}</dd>
@@ -398,7 +565,7 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                   </dd>
                 </div>
               ) : null}
-              {m.lastErrorCode ? (
+              {m.lastErrorCode && !m.sync.quota.waiting ? (
                 <div key="error" className="flex gap-2 sm:col-span-2">
                   <dt className="shrink-0 text-ink-3">{t("crmEmail.mailboxes.error")}:</dt>
                   <dd className={m.status === "ERROR" ? "text-amber-ink" : "text-danger"}>
@@ -407,7 +574,7 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                 </div>
               ) : null}
             </dl>
-            {m.status === "ERROR" ? (
+            {m.status === "ERROR" && !m.sync.quota.waiting ? (
               <p key="retry" className="mt-2 text-xs text-ink-3" role="status">
                 {t("crmEmail.mailboxes.retryNote")}
               </p>

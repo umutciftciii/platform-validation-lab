@@ -8,6 +8,7 @@
 import type { CrmMailboxProvider } from "@dream/contracts";
 import type { Db } from "../../iam/db.js";
 import type { StoreMessage } from "./normalize.js";
+import type { ProbeItem } from "./providers/types.js";
 
 export async function sqlOauthStart(
   tx: Db,
@@ -149,6 +150,7 @@ export async function sqlMailboxDisconnect(
     : null;
 }
 
+/** EMAIL-SETUP E3 (ADR-032 D23): one claimed stream run of a mailbox. */
 export interface ClaimedMailbox {
   mailboxId: string;
   siteId: string;
@@ -156,7 +158,15 @@ export interface ClaimedMailbox {
   address: string;
   ownerUserId: string;
   ciphertext: string | null;
+  stream: "current" | "history";
   cursor: string | null;
+  historyCursor: string | null;
+  historyState: "NONE" | "RUNNING" | "DONE";
+  /** 7, 30 or 90; null: the deployment's DP_EMAIL_INITIAL_DAYS (mailboxes before E3). */
+  historyWindowDays: number | null;
+  /** The provider forgot the current position: the next history scan covers the gap from here. */
+  historyGapSince: Date | null;
+  quotaStrikes: number;
   lease: string;
 }
 
@@ -169,12 +179,19 @@ export async function sqlSyncClaim(tx: Db, leaseSeconds: number): Promise<Claime
       address: string;
       owner_user_id: string;
       token_ciphertext: string | null;
+      stream: string;
       sync_cursor: string | null;
+      history_cursor: string | null;
+      history_state: string;
+      history_window_days: number | null;
+      history_gap_since: Date | null;
+      quota_strikes: number;
       lease_token: string;
     }[]
   >`SELECT mailbox_id, site_id, provider::text AS provider, address, owner_user_id,
-           token_ciphertext, sync_cursor, lease_token
-    FROM email_sync_claim(${leaseSeconds}::int)`;
+           token_ciphertext, stream, sync_cursor, history_cursor, history_state,
+           history_window_days, history_gap_since, quota_strikes, lease_token
+    FROM email_sync_claim_stream(${leaseSeconds}::int)`;
   const r = rows[0];
   return r
     ? {
@@ -184,7 +201,14 @@ export async function sqlSyncClaim(tx: Db, leaseSeconds: number): Promise<Claime
         address: r.address,
         ownerUserId: r.owner_user_id,
         ciphertext: r.token_ciphertext,
+        stream: r.stream === "history" ? "history" : "current",
         cursor: r.sync_cursor,
+        historyCursor: r.history_cursor,
+        historyState:
+          r.history_state === "RUNNING" || r.history_state === "DONE" ? r.history_state : "NONE",
+        historyWindowDays: r.history_window_days,
+        historyGapSince: r.history_gap_since,
+        quotaStrikes: r.quota_strikes,
         lease: r.lease_token,
       }
     : null;
@@ -196,13 +220,24 @@ export async function sqlSyncTokens(tx: Db, mailboxId: string, lease: string, ci
   return rows[0]?.ok === true;
 }
 
+/** EMAIL-SETUP E3: ends a stream run that stored nothing (a quota wait or a failure). */
 export async function sqlSyncFail(
   tx: Db,
-  input: { mailboxId: string; lease: string; code: string; reauth: boolean; retrySeconds: number },
+  input: {
+    mailboxId: string;
+    lease: string;
+    stream: "current" | "history";
+    code: string;
+    reauth: boolean;
+    retrySeconds: number;
+    quota: boolean;
+    reason: string | null;
+  },
 ): Promise<boolean> {
   const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
-    SELECT email_sync_fail(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.code},
-      ${input.reauth}, ${input.retrySeconds}::int) AS "ok"`;
+    SELECT email_sync_fail_stream(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.stream},
+      ${input.code}, ${input.reauth}, ${input.retrySeconds}::int, ${input.quota},
+      ${input.reason}) AS "ok"`;
   return rows[0]?.ok === true;
 }
 
@@ -218,21 +253,70 @@ export interface StoreResult {
   unlinked?: number;
 }
 
+/** EMAIL-SETUP E3: the stream's state stored with a page (email_sync_store_stream). */
+export interface StreamState {
+  cursor: string | null;
+  more: boolean;
+  nextSeconds: number;
+  processed?: number;
+  reachedAt?: string | null;
+  total?: number | null;
+  /** A history scan this current page starts (`historyFrom` present: hand over). */
+  historyCursor?: string | null;
+  historyFrom?: string;
+  historyUntil?: string;
+  paceSeconds?: number;
+  quotaWaitSeconds?: number;
+  quotaReason?: string | null;
+  restart?: boolean;
+}
+
 export async function sqlSyncStore(
   tx: Db,
   input: {
     mailboxId: string;
     lease: string;
-    cursor: string;
+    stream: "current" | "history";
     messages: readonly StoreMessage[];
-    more: boolean;
-    nextSeconds: number;
+    state: StreamState;
   },
 ): Promise<StoreResult> {
   const rows = await tx.$queryRaw<{ r: StoreResult | null }[]>`
-    SELECT email_sync_store(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.cursor},
-      ${JSON.stringify(input.messages)}::jsonb, ${input.more}, ${input.nextSeconds}::int) AS "r"`;
+    SELECT email_sync_store_stream(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.stream},
+      ${JSON.stringify(input.messages)}::jsonb, ${JSON.stringify(input.state)}::jsonb) AS "r"`;
   return rows[0]?.r ?? { outcome: "lease_lost" };
+}
+
+/** EMAIL-SETUP E3: which of these provider ids the claimed mailbox already holds. */
+export async function sqlSyncKnown(
+  tx: Db,
+  input: { mailboxId: string; lease: string; ids: string[] },
+): Promise<Set<string>> {
+  const rows = await tx.$queryRaw<{ ids: string[] | null }[]>`
+    SELECT email_sync_known(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.ids}::text[]) AS "ids"`;
+  return new Set(rows[0]?.ids ?? []);
+}
+
+/** EMAIL-SETUP E3: which of these messages (headers only) the store could keep. */
+export async function sqlSyncProbe(
+  tx: Db,
+  input: { mailboxId: string; lease: string; items: readonly ProbeItem[] },
+): Promise<Set<string>> {
+  const rows = await tx.$queryRaw<{ ids: string[] | null }[]>`
+    SELECT email_sync_probe(${input.mailboxId}::uuid, ${input.lease}::uuid,
+      ${JSON.stringify(input.items)}::jsonb) AS "ids"`;
+  return new Set(rows[0]?.ids ?? []);
+}
+
+/** EMAIL-SETUP E3: the history period of one's own mailbox before its first run (7/30/90). */
+export async function sqlMailboxHistoryWindow(
+  tx: Db,
+  mailboxId: string,
+  days: number,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ ok: boolean | null }[]>`
+    SELECT email_mailbox_history_window(${mailboxId}::uuid, ${days}::int) AS "ok"`;
+  return rows[0]?.ok === true;
 }
 
 // --- CRM R3 (DP-353, ADR-032 D18): consent with sending, sends ----------------------------------

@@ -11,17 +11,30 @@
  * Message-ID. A draft whose send was refused (4xx) is removed; after a lost answer it is kept
  * (the e-mail may have left).
  *
- * Sync position (opaque cursor, JSON): one delta query per folder — Inbox (received) and Sent
- * Items (sent) — started with `receivedDateTime ge <N days ago>`; each run reads one page of each
- * folder and keeps the `@odata.nextLink` (more pages) or `@odata.deltaLink` (caught up). Only links
- * on graph.microsoft.com are followed. An expired delta link (410, or 400 SyncStateNotFound) is
- * `cursor_expired`: the worker starts over.
+ * Sync (EMAIL-SETUP E3, ADR-032 D23) — two streams, each with its own opaque cursor (JSON):
+ *   - current (new mail): one delta query per folder — Inbox (received) and Sent Items (sent) —
+ *     started with `receivedDateTime ge <now>` when the position is fixed (so its first round is
+ *     short); each run reads one page of each folder and keeps the `@odata.nextLink` (more pages)
+ *     or the `@odata.deltaLink` (caught up). An expired delta link (410, or 400
+ *     SyncStateNotFound) is `cursor_expired`. A delta cursor from before E3 is kept as it is when
+ *     every folder is caught up; one still in its first round is replaced by a delta from now
+ *     and its period handed to the history stream.
+ *   - history (the chosen period, oldest first): `/messages` of each folder with
+ *     `receivedDateTime ge <from> and lt <until>`, `$orderby=receivedDateTime asc`, following
+ *     `@odata.nextLink`.
+ * Messages this mailbox already holds are skipped before their attachments are asked for; a
+ * throttling answer (429 / 503 with Retry-After) in the middle of a page keeps what was read
+ * (`MailProviderError.partial`). Only links on graph.microsoft.com are followed.
  */
 import {
   MailProviderError,
   type CallOptions,
-  type ChangePage,
+  type CurrentInput,
+  type CurrentPage,
   type FetchLike,
+  type HistoryInput,
+  type HistoryPage,
+  type SyncLookups,
   type GrantedAccess,
   type MailProviderAdapter,
   type OutgoingMail,
@@ -42,7 +55,8 @@ const SELECT =
   "id,conversationId,internetMessageId,subject,from,toRecipients,ccRecipients,sentDateTime,receivedDateTime,body,hasAttachments,isDraft";
 
 interface Cursor {
-  v: 1;
+  /** 1: before EMAIL-SETUP E3 (its first round may still read the whole period); 2: since. */
+  v: 1 | 2;
   /** Per folder: the next page or the delta link. */
   links: Partial<Record<Folder, string>>;
 }
@@ -51,16 +65,63 @@ function readCursor(raw: string | null): Cursor | null {
   if (raw === null) return null;
   try {
     const c = JSON.parse(raw) as Partial<Cursor>;
-    if (c.v === 1 && c.links && typeof c.links === "object") {
+    if ((c.v === 1 || c.v === 2) && c.links && typeof c.links === "object") {
       const links: Cursor["links"] = {};
       for (const f of FOLDERS) {
         const l = (c.links as Record<string, unknown>)[f];
         if (typeof l === "string" && isGraphUrl(l)) links[f] = l;
       }
-      return { v: 1, links };
+      return { v: c.v, links };
     }
   } catch {
     // An unreadable position starts over.
+  }
+  throw new MailProviderError("cursor_expired");
+}
+
+/** EMAIL-SETUP E3: a delta link (caught up), as opposed to a next page of the first round. */
+const isDeltaLink = (url: string): boolean => /[?&]\$?deltatoken=/i.test(url);
+
+const iso = (d: Date): string => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** EMAIL-SETUP E3: the history stream's position. */
+interface ScanCursor {
+  v: 2;
+  k: "list";
+  /** The period (ISO, whole seconds): received at or after `a`, before `b`. */
+  a: string;
+  b: string;
+  /** Folder index (0 Inbox, 1 Sent Items). */
+  f: 0 | 1;
+  /** The next page of that folder's listing. */
+  n?: string;
+}
+
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+function readScanCursor(raw: string): ScanCursor {
+  try {
+    const c = JSON.parse(raw) as Partial<ScanCursor>;
+    if (
+      c.v === 2 &&
+      c.k === "list" &&
+      typeof c.a === "string" &&
+      ISO_RE.test(c.a) &&
+      typeof c.b === "string" &&
+      ISO_RE.test(c.b) &&
+      (c.f === 0 || c.f === 1)
+    ) {
+      return {
+        v: 2,
+        k: "list",
+        a: c.a,
+        b: c.b,
+        f: c.f,
+        ...(typeof c.n === "string" && isGraphUrl(c.n) ? { n: c.n } : {}),
+      };
+    }
+  } catch {
+    // fall through
   }
   throw new MailProviderError("cursor_expired");
 }
@@ -213,12 +274,14 @@ export class MicrosoftAdapter implements MailProviderAdapter {
     return address;
   }
 
-  private async attachments(accessToken: string, id: string, signal: AbortSignal) {
+  private async attachments(accessToken: string, id: string, opts: CallOptions) {
     const res = (await getJson(
       this.fetchImpl,
       `${GRAPH}/me/messages/${encodeURIComponent(id)}/attachments?$select=name,contentType,size,isInline`,
       accessToken,
-      signal,
+      opts.signal,
+      {},
+      opts.meter,
     )) as { value?: { name?: string; contentType?: string; size?: number; isInline?: boolean }[] };
     return (res?.value ?? [])
       .filter((a) => !a.isInline && a.name)
@@ -229,44 +292,163 @@ export class MicrosoftAdapter implements MailProviderAdapter {
       }));
   }
 
-  async changes(
+  private page(url: string, accessToken: string, pageSize: number, opts: CallOptions) {
+    return getJson(
+      this.fetchImpl,
+      url,
+      accessToken,
+      opts.signal,
+      { prefer: `odata.maxpagesize=${pageSize}, outlook.body-content-type="html"` },
+      opts.meter,
+    ) as Promise<{ value?: unknown[]; "@odata.nextLink"?: string; "@odata.deltaLink"?: string }>;
+  }
+
+  /**
+   * The messages of one answer this mailbox does not hold yet (their attachments asked for only
+   * then). A throttling answer keeps what was read (`partial`, with `position`).
+   */
+  private async messagesOf(
+    accessToken: string,
+    values: unknown[],
+    folder: Folder,
+    lookups: SyncLookups,
+    /** The position to read the rest from; null: no partial page (the position is not fixed). */
+    position: string | null,
+    read: ProviderMessage[],
+    opts: CallOptions,
+  ): Promise<{ processed: number; reachedAt: Date | null }> {
+    const rows = values as {
+      id?: string;
+      hasAttachments?: boolean;
+      receivedDateTime?: string;
+      "@removed"?: unknown;
+    }[];
+    const ids = rows.filter((r) => r?.id && r["@removed"] === undefined).map((r) => r.id as string);
+    const known = ids.length ? await lookups.known(ids) : new Set<string>();
+    let reachedAt: Date | null = null;
+    let processed = 0;
+    try {
+      for (const raw of rows) {
+        if (raw?.["@removed"] !== undefined) continue;
+        processed++;
+        const at = Date.parse(raw?.receivedDateTime ?? "");
+        if (!Number.isNaN(at) && (!reachedAt || at > reachedAt.getTime())) reachedAt = new Date(at);
+        if (raw?.id && known.has(raw.id)) continue;
+        if (opts.meter) opts.meter.fullReads++;
+        const att =
+          raw?.hasAttachments && raw.id ? await this.attachments(accessToken, raw.id, opts) : [];
+        const m = graphMessage(raw, folder, att);
+        if (m) read.push(m);
+      }
+    } catch (error) {
+      if (
+        error instanceof MailProviderError &&
+        error.code === "rate_limited" &&
+        position !== null
+      ) {
+        error.partial = {
+          messages: [...read],
+          cursor: position,
+          more: true,
+          progress: { processed: 0, reachedAt: null, total: null },
+        };
+      }
+      throw error;
+    }
+    return { processed, reachedAt };
+  }
+
+  private deltaStart(folder: Folder, since: Date): string {
+    const iso = since.toISOString().replace(/\.\d{3}Z$/, "Z");
+    // Spaces as %20 (OData), not "+".
+    return (
+      `${GRAPH}/me/mailFolders/${folder}/messages/delta?$select=${encodeURIComponent(SELECT)}` +
+      `&$filter=${encodeURIComponent(`receivedDateTime ge ${iso}`)}`
+    );
+  }
+
+  async current(
     accessToken: string,
     rawCursor: string | null,
-    input: { sinceDays: number; pageSize: number },
+    input: CurrentInput,
     opts: CallOptions,
-  ): Promise<ChangePage> {
-    const cursor = readCursor(rawCursor) ?? { v: 1 as const, links: {} };
-    const since = new Date(Date.now() - input.sinceDays * 86_400_000)
-      .toISOString()
-      .replace(/\.\d{3}Z$/, "Z");
+  ): Promise<CurrentPage> {
+    const old = readCursor(rawCursor);
+    // A cursor from before E3 still in its first round: its period goes to the history stream
+    // (one caught up in every folder is kept as it is).
+    const keep =
+      old !== null &&
+      (old.v === 2 || FOLDERS.every((f) => old.links[f] && isDeltaLink(old.links[f]!)));
+    if (!keep) {
+      const until = new Date();
+      const links: Cursor["links"] = {};
+      let more = false;
+      const messages: ProviderMessage[] = [];
+      for (const folder of FOLDERS) {
+        const page = await this.page(
+          this.deltaStart(folder, until),
+          accessToken,
+          input.pageSize,
+          opts,
+        );
+        // Mail of the last seconds may already be in the first answer.
+        await this.messagesOf(
+          accessToken,
+          page?.value ?? [],
+          folder,
+          input.lookups,
+          null,
+          messages,
+          opts,
+        );
+        const next = page?.["@odata.nextLink"];
+        const delta = page?.["@odata.deltaLink"];
+        if (next && isGraphUrl(next)) {
+          links[folder] = next;
+          more = true;
+        } else if (delta && isGraphUrl(delta)) links[folder] = delta;
+        else throw new MailProviderError("bad_response");
+      }
+      const scan: ScanCursor = { v: 2, k: "list", a: iso(input.historyFrom), b: iso(until), f: 0 };
+      return {
+        messages,
+        cursor: JSON.stringify({ v: 2, links } satisfies Cursor),
+        more,
+        history: { cursor: JSON.stringify(scan), from: input.historyFrom, until, total: null },
+      };
+    }
     const messages: ProviderMessage[] = [];
     const links: Cursor["links"] = {};
     let more = false;
     for (const folder of FOLDERS) {
-      const start =
-        cursor.links[folder] ??
-        // Spaces as %20 (OData), not "+".
-        `${GRAPH}/me/mailFolders/${folder}/messages/delta?$select=${encodeURIComponent(SELECT)}` +
-          `&$filter=${encodeURIComponent(`receivedDateTime ge ${since}`)}`;
+      const start = old!.links[folder];
+      if (!start) continue;
       let page: { value?: unknown[]; "@odata.nextLink"?: string; "@odata.deltaLink"?: string };
       try {
-        page = (await getJson(this.fetchImpl, start, accessToken, opts.signal, {
-          prefer: `odata.maxpagesize=${input.pageSize}, outlook.body-content-type="html"`,
-        })) as typeof page;
+        page = await this.page(start, accessToken, input.pageSize, opts);
       } catch (error) {
-        if (error instanceof MailProviderError && error.status === 400 && cursor.links[folder]) {
+        if (error instanceof MailProviderError && error.status === 400) {
           throw new MailProviderError("cursor_expired", 400);
+        }
+        if (
+          error instanceof MailProviderError &&
+          error.code === "rate_limited" &&
+          messages.length
+        ) {
+          // The folders read before keep their messages; their links are kept as they were.
+          error.partial = { messages, cursor: JSON.stringify({ ...old, v: 2 }), more: true };
         }
         throw error;
       }
-      for (const raw of page?.value ?? []) {
-        const r = raw as { id?: string; hasAttachments?: boolean; "@removed"?: unknown };
-        if (r?.["@removed"] !== undefined) continue;
-        const att =
-          r?.hasAttachments && r.id ? await this.attachments(accessToken, r.id, opts.signal) : [];
-        const m = graphMessage(raw, folder, att);
-        if (m) messages.push(m);
-      }
+      await this.messagesOf(
+        accessToken,
+        page?.value ?? [],
+        folder,
+        input.lookups,
+        JSON.stringify({ ...old, v: 2 }),
+        messages,
+        opts,
+      );
       const next = page?.["@odata.nextLink"];
       const delta = page?.["@odata.deltaLink"];
       if (next && isGraphUrl(next)) {
@@ -278,7 +460,45 @@ export class MicrosoftAdapter implements MailProviderAdapter {
         throw new MailProviderError("bad_response");
       }
     }
-    return { messages, cursor: JSON.stringify({ v: 1, links }), more };
+    return { messages, cursor: JSON.stringify({ v: 2, links } satisfies Cursor), more };
+  }
+
+  async history(
+    accessToken: string,
+    rawCursor: string,
+    input: HistoryInput,
+    opts: CallOptions,
+  ): Promise<HistoryPage> {
+    const cursor = readScanCursor(rawCursor);
+    const folder = FOLDERS[cursor.f]!;
+    const url =
+      cursor.n ??
+      `${GRAPH}/me/mailFolders/${folder}/messages?$select=${encodeURIComponent(SELECT)}` +
+        `&$filter=${encodeURIComponent(`receivedDateTime ge ${cursor.a} and receivedDateTime lt ${cursor.b}`)}` +
+        `&$orderby=${encodeURIComponent("receivedDateTime asc")}&$top=${input.pageSize}`;
+    const page = await this.page(url, accessToken, input.pageSize, opts);
+    const messages: ProviderMessage[] = [];
+    const { processed, reachedAt } = await this.messagesOf(
+      accessToken,
+      page?.value ?? [],
+      folder,
+      input.lookups,
+      JSON.stringify(cursor),
+      messages,
+      opts,
+    );
+    const next = page?.["@odata.nextLink"];
+    let after: ScanCursor | null;
+    if (next && isGraphUrl(next))
+      after = { v: 2, k: "list", a: cursor.a, b: cursor.b, f: cursor.f, n: next };
+    else if (cursor.f === 0) after = { v: 2, k: "list", a: cursor.a, b: cursor.b, f: 1 };
+    else after = null;
+    return {
+      messages,
+      cursor: JSON.stringify(after ?? cursor),
+      more: after !== null,
+      progress: { processed, reachedAt, total: null },
+    };
   }
 
   async send(

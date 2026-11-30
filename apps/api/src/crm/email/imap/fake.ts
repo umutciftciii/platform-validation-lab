@@ -18,7 +18,10 @@ import type { CrmMailboxProvider } from "@dream/contracts";
 import { FakeMailAdapter, type FakeMailServer } from "../providers/fake.js";
 import type {
   CallOptions,
-  ChangePage,
+  CurrentInput,
+  CurrentPage,
+  HistoryInput,
+  HistoryPage,
   GrantedAccess,
   MailProviderAdapter,
   OutgoingMail,
@@ -94,12 +97,22 @@ export class FakeImapAdapter implements MailProviderAdapter {
     return { imap, smtp };
   }
 
-  async changes(
+  async current(
     accessToken: string,
     cursor: string | null,
-    input: { sinceDays: number; pageSize: number },
-  ): Promise<ChangePage> {
-    return this.inner.changes(this.access(accessToken), cursor, input);
+    input: CurrentInput,
+    opts?: CallOptions,
+  ): Promise<CurrentPage> {
+    return this.inner.current(this.access(accessToken), cursor, input, opts);
+  }
+
+  async history(
+    accessToken: string,
+    cursor: string,
+    input: HistoryInput,
+    opts?: CallOptions,
+  ): Promise<HistoryPage> {
+    return this.inner.history(this.access(accessToken), cursor, input, opts);
   }
 
   async send(

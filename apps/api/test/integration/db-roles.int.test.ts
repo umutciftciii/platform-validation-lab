@@ -576,6 +576,9 @@ describe("DP-103: what can step around row-level security", () => {
       // the send, sent (the copy and its links: the recipients' people by their own or a live
       // lead's address), failed — and the worker's reconciliation of a lost answer.
       { f: "email_mailbox_grant", owner: "dp_owner", lead: false },
+      // EMAIL-SETUP E3 (ADR-032 D23): the history period of one's own mailbox before its first
+      // run (staff session).
+      { f: "email_mailbox_history_window", owner: "dp_owner", lead: false },
       { f: "email_oauth_start", owner: "dp_owner", lead: false },
       { f: "email_oauth_take", owner: "dp_owner", lead: false },
       { f: "email_outbound_begin", owner: "dp_owner", lead: false },
@@ -601,8 +604,16 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "email_rls_staff_sites", owner: "dp_owner", lead: false },
       { f: "email_rls_user_sites", owner: "dp_owner", lead: false },
       { f: "email_sync_claim", owner: "dp_owner", lead: false },
+      // EMAIL-SETUP E3: the two-stream worker — claim, fail (quota waits apart), the provider ids
+      // a mailbox holds, which header-only messages the store could keep (people by their own or
+      // a live lead's address; answers provider ids only), and the stream's store.
+      { f: "email_sync_claim_stream", owner: "dp_owner", lead: false },
       { f: "email_sync_fail", owner: "dp_owner", lead: false },
+      { f: "email_sync_fail_stream", owner: "dp_owner", lead: false },
+      { f: "email_sync_known", owner: "dp_owner", lead: false },
+      { f: "email_sync_probe", owner: "dp_owner", lead: true },
       { f: "email_sync_store", owner: "dp_owner", lead: true },
+      { f: "email_sync_store_stream", owner: "dp_owner", lead: false },
       { f: "email_sync_tokens", owner: "dp_owner", lead: false },
       { f: "iam_audit_event_protected_stream", owner: "dp_owner", lead: false },
       // DP-125 (ADR-012B part 2): the legacy sweep (K3), /enrol by raw token, the guards that
@@ -931,6 +942,16 @@ describe("DP-103: what can step around row-level security", () => {
     );
     expect(columns.map((r) => r.c)).not.toContain("tokenCiphertext");
     expect(columns.map((r) => r.c)).not.toContain("syncCursor");
+    // EMAIL-SETUP E3: the history position is not the console's either; its progress is.
+    expect(columns.map((r) => r.c)).not.toContain("historyCursor");
+    expect(columns.map((r) => r.c)).toEqual(
+      expect.arrayContaining([
+        "historyState",
+        "historyProcessed",
+        "quotaUntil",
+        "lastCurrentSyncAt",
+      ]),
+    );
     expect(columns.map((r) => r.c)).toContain("address");
     const policies = await su.$queryRawUnsafe<{ t: string; name: string; cmd: string }[]>(
       `SELECT tablename::text AS t, policyname::text AS name, cmd::text AS cmd FROM pg_policies
@@ -958,7 +979,17 @@ describe("DP-103: what can step around row-level security", () => {
     // email_rls_user_sites (any user's sites) and, CRM R3, email_outbound_link (the links of a
     // sent copy) are internal: dp_app reaches them only through the functions that hold the checks.
     // EMAIL-SETUP E1: email_provider_owner (is the session's user the system owner) likewise.
-    const INTERNAL = ["email_outbound_link", "email_provider_owner", "email_rls_user_sites"];
+    // EMAIL-SETUP E3 (ADR-032 D23): the single-stream worker entry points are no longer the
+    // API's (the stream functions call email_sync_store themselves), so nothing bypasses the
+    // stream bookkeeping or a quota wait.
+    const INTERNAL = [
+      "email_outbound_link",
+      "email_provider_owner",
+      "email_rls_user_sites",
+      "email_sync_claim",
+      "email_sync_fail",
+      "email_sync_store",
+    ];
     for (const f of INTERNAL) expect(exec.find((e) => e.f === f)?.who ?? null, f).toBeNull();
     expect(exec.filter((e) => !INTERNAL.includes(e.f)).every((e) => e.who === "dp_app")).toBe(true);
     // Without a session context dp_app sees nothing (fail closed) and cannot read a token.

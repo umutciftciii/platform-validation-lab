@@ -24,6 +24,7 @@ import {
   type CrmOAuthMailboxProvider,
   type CrmMailboxResponse,
   type CrmPeopleListResponse,
+  type CrmEmailHistoryDays,
 } from "@dream/contracts";
 import type { Translate } from "./i18n/types";
 import { browserT, codeMessage } from "./staff-client";
@@ -129,8 +130,20 @@ async function call<T>(
 
 const enc = encodeURIComponent;
 
-export const startConnect = (siteId: string, provider: CrmOAuthMailboxProvider) =>
-  call<CrmEmailConnectResponse>("POST", `${ADMIN_CRM_EMAIL_API}/connect`, { siteId, provider });
+/**
+ * EMAIL-SETUP E3: `historyDays` for a new mailbox (7, 30 or 90); left out when approving an
+ * existing one again (its period is kept).
+ */
+export const startConnect = (
+  siteId: string,
+  provider: CrmOAuthMailboxProvider,
+  historyDays?: CrmEmailHistoryDays,
+) =>
+  call<CrmEmailConnectResponse>("POST", `${ADMIN_CRM_EMAIL_API}/connect`, {
+    siteId,
+    provider,
+    ...(historyDays ? { historyDays } : {}),
+  });
 
 export const finishConnect = (body: { state: string; code?: string; error?: string }) =>
   call<CrmEmailCallbackResponse>("POST", `${ADMIN_CRM_EMAIL_API}/callback`, body);

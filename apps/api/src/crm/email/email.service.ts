@@ -30,6 +30,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  CRM_EMAIL_DEFAULT_HISTORY_DAYS,
   EMAIL_INTEGRATION_MANAGE,
   CrmEmailPersonCreateInputSchema,
   type CrmEmailPersonCreatedResponse,
@@ -56,6 +57,7 @@ import {
   type CrmEmailThread,
   type CrmEmailThreadsResponse,
   type CrmMailbox,
+  type CrmMailboxSync,
   type CrmMailboxProvider,
   type CrmMailboxResponse,
   type CrmMailboxServer,
@@ -79,6 +81,7 @@ import {
   sqlMailboxGrant,
   sqlMailboxDisconnect,
   sqlOauthStart,
+  sqlMailboxHistoryWindow,
   sqlOauthTake,
 } from "./email-sql.js";
 import { openTokens, sealTokens } from "./tokens.js";
@@ -97,6 +100,77 @@ const PROVIDER_TIMEOUT_MS = 20_000;
 /** Messages read to build a profile's conversations (newest first). */
 const THREAD_SCAN = 300;
 const THREAD_MESSAGES_MAX = 50;
+
+/**
+ * EMAIL-SETUP E3 (ADR-032 D23): the two streams as the console shows them. The current stream has
+ * started once it ran successfully (or a pre-E3 mailbox has a position: its last success).
+ */
+export function syncOf(
+  r: {
+    lastSuccessAt: Date | null;
+    historyState: string;
+    historyWindowDays: number | null;
+    historyFrom: Date | null;
+    historyUntil: Date | null;
+    historyProcessed: number;
+    historyTotal: number | null;
+    historyReachedAt: Date | null;
+    lastCurrentSyncAt: Date | null;
+    lastHistorySyncAt: Date | null;
+    quotaUntil: Date | null;
+    quotaReason: string | null;
+  },
+  initialDays: number,
+  now = Date.now(),
+): CrmMailboxSync {
+  const iso = (d: Date | null) => d?.toISOString() ?? null;
+  const state =
+    r.historyState === "RUNNING" ? "running" : r.historyState === "DONE" ? "done" : "none";
+  const total = r.historyTotal;
+  const percent =
+    total !== null && total > 0
+      ? Math.min(state === "done" ? 100 : 99, Math.floor((r.historyProcessed * 100) / total))
+      : total === 0 && state === "done"
+        ? 100
+        : null;
+  const waiting = r.quotaUntil !== null && r.quotaUntil.getTime() > now;
+  const currentSuccess =
+    r.lastCurrentSyncAt ?? (r.historyState === "NONE" ? r.lastSuccessAt : null);
+  return {
+    current: { started: currentSuccess !== null, lastSuccessAt: iso(currentSuccess) },
+    history: {
+      state,
+      windowDays: r.historyWindowDays ?? initialDays,
+      windowChosen: r.historyWindowDays !== null,
+      from: iso(r.historyFrom),
+      until: iso(r.historyUntil),
+      processed: r.historyProcessed,
+      total,
+      percent,
+      reachedAt: iso(r.historyReachedAt),
+      lastSuccessAt: iso(r.lastHistorySyncAt),
+    },
+    quota: {
+      waiting,
+      until: waiting ? iso(r.quotaUntil) : null,
+      reason: waiting ? r.quotaReason : null,
+    },
+  };
+}
+
+/** EMAIL-SETUP E3: the sealed consent verifier and the chosen history period. */
+export function openVerifier(plain: string): { verifier: string; historyDays: number | null } {
+  try {
+    const o = JSON.parse(plain) as { v?: unknown; d?: unknown };
+    if (o && typeof o.v === "string") {
+      const d = o.d === 7 || o.d === 30 || o.d === 90 ? o.d : null;
+      return { verifier: o.v, historyDays: d };
+    }
+  } catch {
+    // A consent started before E3: the verifier alone.
+  }
+  return { verifier: plain, historyDays: null };
+}
 
 const conflict = (rule: string, path = "email") => new ApiError("CONFLICT_STATE", [{ path, rule }]);
 const invalid = (path: string, rule = "invalid") =>
@@ -120,6 +194,18 @@ const MAILBOX_SELECT = {
   disconnectedAt: true,
   sendScope: true,
   serverSettings: true,
+  // EMAIL-SETUP E3: the two streams.
+  historyState: true,
+  historyWindowDays: true,
+  historyFrom: true,
+  historyUntil: true,
+  historyProcessed: true,
+  historyTotal: true,
+  historyReachedAt: true,
+  lastCurrentSyncAt: true,
+  lastHistorySyncAt: true,
+  quotaUntil: true,
+  quotaReason: true,
 } as const;
 
 const SUMMARY_SELECT = {
@@ -313,6 +399,7 @@ export class CrmEmailService {
         sendScope: r.sendScope,
         // EMAIL-SETUP E2: an IMAP mailbox's servers, for its owner (who edits them) only.
         server: mine && r.provider === "IMAP" ? serverOf(r.serverSettings) : null,
+        sync: syncOf(r, this.config.initialDays),
       } satisfies CrmMailbox;
     });
   }
@@ -537,9 +624,10 @@ export class CrmEmailService {
     const verifier = randomBytes(48).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const stateId = randomUUID();
+    // EMAIL-SETUP E3: the chosen history period travels with the verifier (sealed, 10 minutes).
     const sealed = encryptSecret(
       this.config.keyring,
-      Buffer.from(verifier, "utf8"),
+      Buffer.from(JSON.stringify({ v: verifier, d: input.historyDays ?? null }), "utf8"),
       oauthVerifierAad(stateId),
     );
     const ok = await access.staffData((tx) =>
@@ -601,11 +689,11 @@ export class CrmEmailService {
     if (!adapter || !this.config.keyring || !providerConfigured(this.config, taken.provider)) {
       return fail("provider_not_configured");
     }
-    const verifier = decryptSecret(
-      this.config.keyring,
-      taken.verifier,
-      oauthVerifierAad(taken.stateId),
-    ).toString("utf8");
+    const { verifier, historyDays } = openVerifier(
+      decryptSecret(this.config.keyring, taken.verifier, oauthVerifierAad(taken.stateId)).toString(
+        "utf8",
+      ),
+    );
     const signal = AbortSignal.timeout(PROVIDER_TIMEOUT_MS);
     let address: string;
     let sealed: string;
@@ -636,6 +724,12 @@ export class CrmEmailService {
       });
       if (r.mailboxId && (r.outcome === "connected" || r.outcome === "reconnected")) {
         await sqlMailboxGrant(tx, { stateId: taken.stateId, mailboxId: r.mailboxId, canSend });
+        // EMAIL-SETUP E3: the period applies only before the mailbox's first run (a mailbox
+        // approved again keeps its position and its period).
+        // A new mailbox without a choice: 7 days (CRM_EMAIL_DEFAULT_HISTORY_DAYS).
+        const days =
+          historyDays ?? (r.outcome === "connected" ? CRM_EMAIL_DEFAULT_HISTORY_DAYS : null);
+        if (days !== null) await sqlMailboxHistoryWindow(tx, r.mailboxId, days);
       }
       return r;
     });

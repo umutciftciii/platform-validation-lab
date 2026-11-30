@@ -25,6 +25,7 @@
 import { randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  CRM_EMAIL_DEFAULT_HISTORY_DAYS,
   CrmImapDiscoverInputSchema,
   CrmImapSettingsInputSchema,
   type CrmImapConnectResponse,
@@ -35,7 +36,11 @@ import { ApiError, parseBody } from "../../iam/http/api-error.js";
 import type { RequestContext } from "../../iam/http/request-context.js";
 import { StaffAccessService, type StaffAccess } from "../../iam/staff/access.js";
 import { providerConfigured, type EmailConfig } from "./config.js";
-import { sqlMailboxConnectImap, sqlMailboxCredentials } from "./email-sql.js";
+import {
+  sqlMailboxConnectImap,
+  sqlMailboxCredentials,
+  sqlMailboxHistoryWindow,
+} from "./email-sql.js";
 import { CrmEmailService, MAILBOX_CONNECT } from "./email.service.js";
 import {
   fromTokenSet,
@@ -295,16 +300,23 @@ export class CrmEmailImapService {
       ownerUserId: access.userId,
     };
     const sealed = sealTokens(this.config, ref, toTokenSet(c));
-    const outcome = await access.staffData((tx) =>
-      sqlMailboxConnectImap(tx, {
+    const outcome = await access.staffData(async (tx) => {
+      const r = await sqlMailboxConnectImap(tx, {
         siteId,
         newId: randomUUID(),
         address: c.address,
         ciphertext: sealed,
         settings: { ...serverSettingsOf(c) },
         mailboxId: input.mailboxId?.toLowerCase() ?? null,
-      }),
-    );
+      });
+      // EMAIL-SETUP E3: the history period, only before the mailbox's first run.
+      const days =
+        input.historyDays ?? (r.outcome === "connected" ? CRM_EMAIL_DEFAULT_HISTORY_DAYS : null);
+      if (r.mailboxId && days !== null && r.outcome !== "taken") {
+        await sqlMailboxHistoryWindow(tx, r.mailboxId, days);
+      }
+      return r;
+    });
     if (outcome.outcome === "taken" || outcome.outcome === "refused" || !outcome.mailboxId) {
       const rule = outcome.outcome === "taken" ? "mailbox_taken" : "connect_refused";
       await access.audit(access.db({ siteIds: [siteId], includePlatform: false }), {

@@ -53,6 +53,10 @@ export const crmEmail = {
     /** EMAIL-SETUP E2: what the third choice is for. */
     imapFor:
       "cPanel / Plesk hosting, Zoho Mail, a hosting company's business mail or your own mail server.",
+    historyLabel: "History period to scan",
+    historyOption: "Last {days} days",
+    historyHint:
+      "New e-mail appears right after connecting; older e-mail of the chosen period is scanned behind it, at the pace the provider's rate limit allows.",
   },
   /** EMAIL-SETUP E1: "My accounts". */
   accounts: {
@@ -94,6 +98,26 @@ export const crmEmail = {
       "A temporary provider error. It will be tried again later; no new approval is needed.",
     reapproveHint:
       "This mailbox was approved for reading only. Approve it again to send from the CRM; its e-mails stay.",
+  },
+  sync: {
+    title: "Synchronisation",
+    connectedFirst: "Connected — waiting for the first synchronisation",
+    currentOk: "New mail is being synchronised",
+    historyRunning: "Scanning history",
+    historyDone: "History scan complete",
+    quotaWaiting: "Waiting for the provider's quota",
+    quotaUntil:
+      "The provider's rate limit: continues by itself after {time}. No re-authorisation needed.",
+    progressPercent: "{percent}% done ({processed} / {total} messages)",
+    progressCount: "{processed} messages processed",
+    range: "Period: {from} – {until}",
+    reached: "Scanned up to: {date}",
+    window: "History period",
+    windowDays: "{days} days",
+    windowDefault: "{days} days (platform setting)",
+    lastCurrent: "Last successful sync of new mail",
+    lastHistory: "Last successful history sync",
+    progressLabel: "History scan progress",
   },
   status: {
     CONNECTED: "Connected",
