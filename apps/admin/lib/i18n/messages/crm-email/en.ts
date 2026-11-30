@@ -27,6 +27,8 @@ export const crmEmail = {
   providers: {
     GMAIL: "Gmail / Google Workspace",
     MICROSOFT: "Microsoft 365 / Outlook",
+    /** EMAIL-SETUP E2: any other mail service. */
+    IMAP: "Other e-mail account (IMAP / SMTP)",
     /** EMAIL-SETUP E1: why a provider cannot be chosen, in plain words. */
     reason: {
       not_configured: "Not available yet: your administrator has not set up this provider.",
@@ -39,14 +41,18 @@ export const crmEmail = {
     title: "Connect an account",
     site: "Site",
     busy: "Opening the provider…",
-    hint: "You will be taken to the provider to approve reading your own mailbox and sending from it. Dream Petroleum never asks for your mailbox password.",
+    hint: "Gmail and Microsoft 365: you approve reading and sending at the provider, no password is asked for. Other accounts (IMAP / SMTP): the password or app password is stored encrypted and never shown again.",
     noSites: "You cannot connect a mailbox on any site.",
     failed: "The connection could not be started.",
     /** EMAIL-SETUP E1: one button per provider. */
     with: {
       GMAIL: "Connect with Gmail",
       MICROSOFT: "Connect with Microsoft 365",
+      IMAP: "Set up the account",
     },
+    /** EMAIL-SETUP E2: what the third choice is for. */
+    imapFor:
+      "cPanel / Plesk hosting, Zoho Mail, a hosting company's business mail or your own mail server.",
   },
   /** EMAIL-SETUP E1: "My accounts". */
   accounts: {
@@ -116,6 +122,17 @@ export const crmEmail = {
     scope_missing: "Sending is not approved for this mailbox.",
     recipient_not_allowed: "This deployment does not send to that address.",
     send_failed: "Sending failed.",
+    // EMAIL-SETUP E2 (IMAP / SMTP)
+    auth_failed:
+      "The mail server refused the user name or password (it may have been changed). Enter it again under “Change settings”.",
+    connection_refused: "The mail server refused the connection; it will be tried again later.",
+    host_not_found: "The mail server's name was not found. Check the server settings.",
+    certificate_invalid:
+      "The mail server's security certificate is not valid. Check the server name or ask your hosting company.",
+    tls_required:
+      "The mail server offers no secure connection (STARTTLS). Check the port and security setting.",
+    server_not_allowed: "This server address is not allowed. Check the server settings.",
+    connection_failed: "The connection to the mail server broke; it will be tried again later.",
     other: "Synchronisation failed ({code}).",
   },
   review: {
@@ -165,6 +182,8 @@ export const crmEmail = {
     possible_duplicate:
       "A person with this address or name may already exist. Link the e-mail to them with the search above, or create the person anyway.",
     no_counterpart: "This e-mail has no other address to create a person from.",
+    server_not_allowed:
+      "This server address is not allowed: local, internal and private network addresses are refused.",
     other: "Something went wrong. Please try again.",
   },
   message: {
@@ -376,6 +395,102 @@ export const crmEmail = {
     token_unreadable: "The stored approval could not be read. Connect the mailbox again.",
     not_configured: "The provider is not configured in this deployment.",
     bad_response: "The provider sent an unexpected answer; the e-mail was not sent.",
+    // EMAIL-SETUP E2 (SMTP)
+    auth_failed:
+      "The mail server refused the password. Enter it again on the e-mail integration page (Change settings).",
+    connection_failed:
+      "The connection to the mail server broke before the e-mail was handed over: it was not sent.",
+    connection_refused: "The mail server refused the connection: the e-mail was not sent.",
+    send_deferred: "The mail server asked to try again later: the e-mail was not sent.",
+    sender_refused: "The mail server does not accept the mailbox's address as the sender.",
+    outcome_unknown:
+      "The connection broke after the e-mail was handed over: it may have been sent. Check the Sent folder before sending it again.",
+    certificate_invalid: "The mail server's security certificate is not valid: nothing was sent.",
+    host_not_found: "The mail server's name was not found: nothing was sent.",
+    server_not_allowed: "This server address is not allowed: nothing was sent.",
+    tls_required: "The mail server offers no secure connection: nothing was sent.",
+  },
+  /** EMAIL-SETUP E2 (ADR-032 D21): connecting an IMAP / SMTP account. */
+  imap: {
+    title: "Other e-mail account (IMAP / SMTP)",
+    editTitle: "Server settings",
+    intro:
+      "For cPanel / Plesk hosting, Zoho Mail, a hosting company's business mail or your own mail server. Start with your e-mail address: the settings are looked up automatically.",
+    address: "E-mail address",
+    next: "Continue",
+    finding: "Looking up the settings…",
+    found: {
+      known: "The settings of {service} were found.",
+      autoconfig: "The settings were found in your domain's configuration file.",
+      ispdb: "The settings were found in the Thunderbird database of mail services.",
+      dns_srv: "The settings were found in your domain's DNS records.",
+      mx: "The settings were derived from your domain's mail server. Test them before connecting.",
+      none: "The settings could not be found automatically. Enter your mail server's details (your hosting company or IT team has them).",
+    },
+    hint: {
+      use_gmail:
+        "This address is a Gmail / Google Workspace account: connect it with “Connect with Gmail” (no password needed).",
+      use_microsoft:
+        "This address is a Microsoft 365 / Outlook account: connect it with “Connect with Microsoft 365” (no password needed).",
+      app_password:
+        "If two-step verification is on for this account, create an app password in the account's security settings and enter it here.",
+    },
+    username: "User name",
+    password: "Password or app password",
+    passwordKeep: "Leave empty to keep the saved password",
+    senderName: "Sender name (optional)",
+    senderNameHint: "Shown to recipients next to the address, e.g. “Dream Petroleum Sales”.",
+    advanced: "Advanced settings",
+    hideAdvanced: "Hide advanced settings",
+    incoming: "Incoming mail (IMAP)",
+    outgoing: "Outgoing mail (SMTP)",
+    host: "Server",
+    port: "Port",
+    security: "Security",
+    tls: "SSL/TLS",
+    starttls: "STARTTLS",
+    sentCopy: "Copy of sent e-mails",
+    sentCopyAppend: "Save a copy in the Sent folder (recommended)",
+    sentCopyProvider: "My mail service saves it itself (like Gmail)",
+    back: "Change the address",
+    test: "Test connection",
+    testing: "Testing…",
+    connect: "Connect account",
+    save: "Save settings",
+    connecting: "Connecting…",
+    cancel: "Cancel",
+    testOk: "The connection works: incoming and outgoing mail both signed in.",
+    testFailed: "The connection test failed.",
+    imapOk: "Incoming mail (IMAP): signed in",
+    smtpOk: "Outgoing mail (SMTP): signed in",
+    imapFailed: "Incoming mail (IMAP): {reason}",
+    smtpFailed: "Outgoing mail (SMTP): {reason}",
+    connected: "Account connected. The first synchronisation starts shortly.",
+    updated: "Settings saved.",
+    reconnected: "Account connected again. Synchronisation continues shortly.",
+    safety:
+      "The password is stored encrypted and never shown again. Only secure connections (SSL/TLS or STARTTLS) with a valid certificate are used; local and private network addresses are refused.",
+    addressRequired: "Enter a valid e-mail address.",
+    passwordRequired: "Enter the password.",
+    serversRequired: "Enter the incoming and outgoing mail servers.",
+    failed: "The account could not be connected.",
+    edit: "Change settings",
+    reenter: "Enter the password again",
+    servers: "IMAP {imap} · SMTP {smtp}",
+    codes: {
+      auth_failed: "user name or password refused (an app password may be needed)",
+      connection_refused: "the server refused the connection (check the server name and port)",
+      host_not_found: "the server name was not found",
+      timeout: "the server did not answer in time",
+      certificate_invalid:
+        "the server's security certificate is not valid (expired, self-signed or for another name)",
+      tls_required: "the server offers no secure connection (STARTTLS)",
+      server_not_allowed: "this server address is not allowed (local or private network)",
+      network_error: "the server could not be reached",
+      sender_refused: "the server refuses this address as the sender",
+      bad_response: "the server answered unexpectedly",
+      other: "failed ({code})",
+    },
   },
   /** EMAIL-SETUP E1 (ADR-032 D20): a new person from an e-mail that matches nobody. */
   newPerson: {

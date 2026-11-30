@@ -19,6 +19,10 @@
  *   POST   /api/v1/admin/crm/email/send                         { clientKey, mailboxId, to, … }
  *   GET    /api/v1/admin/crm/email/outbox                       the caller's sends
  *   POST   /api/v1/admin/crm/email/outbox/:id/retry             send a failed one again
+ *   EMAIL-SETUP E2 (ADR-032 D21), IMAP / SMTP mailboxes:
+ *   POST   /api/v1/admin/crm/email/imap/discover                { siteId, address } → settings
+ *   POST   /api/v1/admin/crm/email/imap/test                    settings → IMAP / SMTP check
+ *   POST   /api/v1/admin/crm/email/imap/connect                 settings → mailbox (checked first)
  */
 import {
   Body,
@@ -37,6 +41,9 @@ import {
   type CrmEmailCallbackResponse,
   type CrmEmailComposeResponse,
   type CrmEmailFolderResponse,
+  type CrmImapConnectResponse,
+  type CrmImapDiscoverResponse,
+  type CrmImapTestResponse,
   type CrmEmailOutboxResponse,
   type CrmEmailSendResponse,
   type CrmEmailConnectResponse,
@@ -51,6 +58,7 @@ import {
 import { ApiError } from "../../iam/http/api-error.js";
 import { Ctx, type RequestContext } from "../../iam/http/request-context.js";
 import { EmailGateGuard } from "./email-gate.guard.js";
+import { CrmEmailImapService } from "./email-imap.service.js";
 import { CrmEmailSendService } from "./email-send.service.js";
 import { CrmEmailService } from "./email.service.js";
 
@@ -63,6 +71,7 @@ export class AdminCrmEmailController {
   constructor(
     @Inject(CrmEmailService) private readonly email: CrmEmailService,
     @Inject(CrmEmailSendService) private readonly sending: CrmEmailSendService,
+    @Inject(CrmEmailImapService) private readonly imap: CrmEmailImapService,
   ) {}
 
   @Get("email")
@@ -80,6 +89,27 @@ export class AdminCrmEmailController {
   @HttpCode(200)
   callback(@Ctx() ctx: RequestContext, @Body() body: unknown): Promise<CrmEmailCallbackResponse> {
     return this.email.callback(ctx, body);
+  }
+
+  @Post("email/imap/discover")
+  @HttpCode(200)
+  imapDiscover(
+    @Ctx() ctx: RequestContext,
+    @Body() body: unknown,
+  ): Promise<CrmImapDiscoverResponse> {
+    return this.imap.discover(ctx, body);
+  }
+
+  @Post("email/imap/test")
+  @HttpCode(200)
+  imapTest(@Ctx() ctx: RequestContext, @Body() body: unknown): Promise<CrmImapTestResponse> {
+    return this.imap.test(ctx, body);
+  }
+
+  @Post("email/imap/connect")
+  @HttpCode(200)
+  imapConnect(@Ctx() ctx: RequestContext, @Body() body: unknown): Promise<CrmImapConnectResponse> {
+    return this.imap.connect(ctx, body);
   }
 
   @Post("email/mailboxes/:id/disconnect")

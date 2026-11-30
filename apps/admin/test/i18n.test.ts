@@ -51,6 +51,11 @@ const SAME_IN_TR = new Set([
   "owner.emailIntegrations.provider.MICROSOFT",
   "crmEmail.connect.site",
   "crmEmail.mailboxes.site",
+  // EMAIL-SETUP E2: "Port", the protocol names and the server line (technical terms).
+  "crmEmail.imap.port",
+  "crmEmail.imap.servers",
+  "crmEmail.imap.starttls",
+  "crmEmail.imap.tls",
   // CRM R1: "Site" (the same word in Turkish).
   "crmMeetings.fields.siteId",
   // CRM R4: "Site" and "Normal" (the same words in Turkish).

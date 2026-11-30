@@ -21,6 +21,11 @@
  *   is a CRM e-mail like a synchronised one (linked to the record it was written from). Logging an
  *   e-mail by hand (CRM-4) stays a separate action that sends nothing. No campaigns, automatic
  *   replies, attachments or open/click tracking.
+ * - EMAIL-SETUP E2 (DP-373, ADR-032 D21): any other mail service (IMAP / SMTP) is connected with
+ *   the account's user name and (app) password: the address first (settings found automatically
+ *   where possible), the server settings editable, "test the connection" separate from "connect".
+ *   The password is stored encrypted like the OAuth tokens and never shown again. Such a mailbox
+ *   has the same inbox, sent folder, sending, linking and review as a Gmail or Microsoft one.
  */
 import { z } from "zod";
 import { EmailSchema, UuidSchema } from "../auth/common.js";
@@ -50,9 +55,182 @@ export const CRM_EMAIL_REVIEW_PAGE_SIZE = 30;
 /** Characters of a message's text shown in lists and the timeline. */
 export const CRM_EMAIL_SNIPPET_MAX = 280;
 
-export const CRM_MAILBOX_PROVIDERS = ["GMAIL", "MICROSOFT"] as const;
+/**
+ * EMAIL-SETUP E2 (DP-373, ADR-032 D21): `IMAP` is any other mail service (cPanel / Plesk hosting,
+ * Zoho Mail, a hosting company's business mail, an own server), connected with the account's
+ * user name and (app) password over IMAP (reading) and SMTP (sending). Gmail and Microsoft 365
+ * keep their OAuth consent (`CRM_OAUTH_MAILBOX_PROVIDERS`).
+ */
+export const CRM_MAILBOX_PROVIDERS = ["GMAIL", "MICROSOFT", "IMAP"] as const;
 export const CrmMailboxProviderSchema = z.enum(CRM_MAILBOX_PROVIDERS);
 export type CrmMailboxProvider = z.infer<typeof CrmMailboxProviderSchema>;
+/** The providers connected through an OAuth consent page (Gmail, Microsoft 365). */
+export const CRM_OAUTH_MAILBOX_PROVIDERS = ["GMAIL", "MICROSOFT"] as const;
+export const CrmOAuthMailboxProviderSchema = z.enum(CRM_OAUTH_MAILBOX_PROVIDERS);
+export type CrmOAuthMailboxProvider = z.infer<typeof CrmOAuthMailboxProviderSchema>;
+
+// --- EMAIL-SETUP E2 (DP-373, ADR-032 D21): IMAP / SMTP mailboxes --------------------------------
+
+/** `tls`: TLS from the first byte (IMAPS 993, SMTPS 465); `starttls`: upgraded before login. */
+export const CRM_MAIL_SECURITY = ["tls", "starttls"] as const;
+export const CrmMailSecuritySchema = z.enum(CRM_MAIL_SECURITY);
+export type CrmMailSecurity = z.infer<typeof CrmMailSecuritySchema>;
+
+/**
+ * The ports a mail server may be reached on, with the security each allows. Nothing else: the
+ * API never opens a connection to an arbitrary port (no SSRF through the settings form), never
+ * without TLS and never with an unverified certificate.
+ */
+export const CRM_IMAP_PORTS: Readonly<Record<number, readonly CrmMailSecurity[]>> = {
+  993: ["tls"],
+  143: ["starttls"],
+};
+export const CRM_SMTP_PORTS: Readonly<Record<number, readonly CrmMailSecurity[]>> = {
+  465: ["tls"],
+  587: ["starttls"],
+  25: ["starttls"],
+  2525: ["tls", "starttls"],
+};
+
+/** A DNS host name (no IP literal, at least two labels, lower case); checked again by the API. */
+export const CrmMailHostSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(253)
+  .regex(/^(?=.{3,253}$)(?:(?!-)[a-z0-9-]{1,63}(?<!-)\.)+(?!-)[a-z0-9-]{2,63}(?<!-)$/)
+  .refine((h) => !/^[0-9.]+$/.test(h), { message: "a host name, not an IP address" });
+
+const endpoint = (ports: Readonly<Record<number, readonly CrmMailSecurity[]>>) =>
+  z
+    .strictObject({
+      host: CrmMailHostSchema,
+      port: z.number().int().min(1).max(65_535),
+      security: CrmMailSecuritySchema,
+    })
+    .refine((e) => (ports[e.port] ?? []).includes(e.security), {
+      path: ["port"],
+      message: "port_not_allowed",
+    });
+export const CrmImapEndpointSchema = endpoint(CRM_IMAP_PORTS);
+export const CrmSmtpEndpointSchema = endpoint(CRM_SMTP_PORTS);
+export type CrmMailEndpoint = z.infer<typeof CrmImapEndpointSchema>;
+
+/**
+ * Where a sent e-mail's copy comes from: `append` — the platform saves it in the Sent folder
+ * over IMAP (only when no copy with its Message-ID is there yet); `provider` — the mail service
+ * saves SMTP mail itself (Gmail-like), nothing is appended.
+ */
+export const CrmSentCopySchema = z.enum(["append", "provider"]);
+export type CrmSentCopy = z.infer<typeof CrmSentCopySchema>;
+
+/** The server settings of an IMAP mailbox as shown to its owner (no password, ever). */
+export const CrmMailboxServerSchema = z.strictObject({
+  imap: CrmImapEndpointSchema,
+  smtp: CrmSmtpEndpointSchema,
+  username: z.string(),
+  senderName: z.string().nullable(),
+  sentCopy: CrmSentCopySchema,
+});
+export type CrmMailboxServer = z.infer<typeof CrmMailboxServerSchema>;
+
+/** `POST /api/v1/admin/crm/email/imap/discover`: the settings found for an address. */
+export const CrmImapDiscoverInputSchema = z.strictObject({
+  siteId: UuidSchema,
+  address: EmailSchema,
+});
+export type CrmImapDiscoverInput = z.input<typeof CrmImapDiscoverInputSchema>;
+
+/**
+ * How the settings were found: `known` (the platform's list of mail services), `autoconfig`
+ * (the domain's own autoconfig file), `ispdb` (the Thunderbird ISP database; only the domain is
+ * sent), `dns_srv` (RFC 6186 / 8314 SRV records), `mx` (the domain's mail exchanger names a known
+ * service or a host of the domain itself), `none` (the owner enters them).
+ */
+export const CrmImapDiscoverySourceSchema = z.enum([
+  "known",
+  "autoconfig",
+  "ispdb",
+  "dns_srv",
+  "mx",
+  "none",
+]);
+export type CrmImapDiscoverySource = z.infer<typeof CrmImapDiscoverySourceSchema>;
+
+export const CrmImapDiscoverResponseSchema = z.strictObject({
+  source: CrmImapDiscoverySourceSchema,
+  /** A known service's name ("Zoho Mail", …), else null. */
+  serviceName: z.string().nullable(),
+  imap: CrmImapEndpointSchema.nullable(),
+  smtp: CrmSmtpEndpointSchema.nullable(),
+  /** The user name the service expects (the address, or its local part). */
+  username: z.string(),
+  sentCopy: CrmSentCopySchema,
+  /**
+   * A hint the console words: `use_gmail` / `use_microsoft` (that address belongs to Gmail or
+   * Microsoft 365: connect it with its own button), `app_password` (the service needs an app
+   * password when two-step verification is on).
+   */
+  hint: z.enum(["use_gmail", "use_microsoft", "app_password"]).nullable(),
+});
+export type CrmImapDiscoverResponse = z.infer<typeof CrmImapDiscoverResponseSchema>;
+
+/**
+ * `POST …/imap/test` (checks, stores nothing) and `POST …/imap/connect` (checks, then connects or
+ * updates). `mailboxId`: change the settings of one's own IMAP mailbox (also to reconnect it);
+ * without `password` its stored password is kept (it is never shown again).
+ */
+export const CrmImapSettingsInputSchema = z.strictObject({
+  siteId: UuidSchema,
+  address: EmailSchema,
+  username: z
+    .string()
+    .trim()
+    .min(1)
+    .max(320)
+    // eslint-disable-next-line no-control-regex -- control characters are what is refused here
+    .regex(/^[^\s\u0000-\u001f\u007f]+$/),
+  password: z
+    .string()
+    .min(1)
+    .max(1024)
+    // eslint-disable-next-line no-control-regex -- control characters are what is refused here
+    .regex(/^[^\r\n\u0000]+$/)
+    .optional(),
+  imap: CrmImapEndpointSchema,
+  smtp: CrmSmtpEndpointSchema,
+  senderName: z
+    .string()
+    .trim()
+    .max(120)
+    // eslint-disable-next-line no-control-regex -- control characters are what is refused here
+    .regex(/^[^\r\n<>"\u0000-\u001f\u007f]*$/)
+    .nullable()
+    .optional(),
+  sentCopy: CrmSentCopySchema.default("append"),
+  /** How the settings were found (the discovery's answer), else they were typed: audit only. */
+  source: CrmImapDiscoverySourceSchema.optional(),
+  mailboxId: UuidSchema.optional(),
+});
+export type CrmImapSettingsInput = z.input<typeof CrmImapSettingsInputSchema>;
+
+/**
+ * Reason codes of a check (the console words them; never a server's own text):
+ * `auth_failed` (user name or password refused), `connection_refused`, `host_not_found`,
+ * `timeout`, `certificate_invalid` (expired, self-signed, wrong name), `tls_required` (the server
+ * offers no STARTTLS), `server_not_allowed` (a private, local or reserved address), `network_error`,
+ * `sender_refused` (the SMTP server refuses the address as sender), `bad_response`.
+ */
+export const CrmImapCheckSchema = z.strictObject({
+  ok: z.boolean(),
+  code: z.string().nullable(),
+});
+export const CrmImapTestResponseSchema = z.strictObject({
+  ok: z.boolean(),
+  imap: CrmImapCheckSchema,
+  smtp: CrmImapCheckSchema,
+});
+export type CrmImapTestResponse = z.infer<typeof CrmImapTestResponseSchema>;
 
 export const CRM_MAILBOX_STATUSES = [
   "CONNECTED",
@@ -108,6 +286,8 @@ export const CrmMailboxSchema = z.strictObject({
   canDisconnect: z.boolean(),
   /** CRM R3: the last consent granted sending (else the owner approves again to send). */
   sendScope: z.boolean(),
+  /** EMAIL-SETUP E2: an IMAP mailbox's server settings, for its owner only (else null). */
+  server: CrmMailboxServerSchema.nullable(),
 });
 export type CrmMailbox = z.infer<typeof CrmMailboxSchema>;
 
@@ -183,7 +363,8 @@ export type CrmEmailOverviewResponse = z.infer<typeof CrmEmailOverviewResponseSc
 
 export const CrmEmailConnectInputSchema = z.strictObject({
   siteId: UuidSchema,
-  provider: CrmMailboxProviderSchema,
+  /** EMAIL-SETUP E2: OAuth providers only (an IMAP mailbox is connected with its settings). */
+  provider: CrmOAuthMailboxProviderSchema,
 });
 export const CrmEmailConnectResponseSchema = z.strictObject({
   /** The provider's consent page; the browser goes there and comes back to the callback page. */
@@ -202,6 +383,13 @@ export const CrmEmailCallbackResponseSchema = z.strictObject({
   mailbox: CrmMailboxSchema,
 });
 export type CrmEmailCallbackResponse = z.infer<typeof CrmEmailCallbackResponseSchema>;
+
+/** EMAIL-SETUP E2: `POST …/imap/connect` — `updated`: the settings of a working mailbox changed. */
+export const CrmImapConnectResponseSchema = z.strictObject({
+  outcome: z.enum(["connected", "reconnected", "updated"]),
+  mailbox: CrmMailboxSchema,
+});
+export type CrmImapConnectResponse = z.infer<typeof CrmImapConnectResponseSchema>;
 
 export const CrmMailboxResponseSchema = z.strictObject({ mailbox: CrmMailboxSchema });
 export type CrmMailboxResponse = z.infer<typeof CrmMailboxResponseSchema>;

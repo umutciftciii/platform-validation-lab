@@ -50,13 +50,14 @@ import {
   sqlOutboundFailed,
   sqlOutboundPrepared,
   sqlOutboundRetry,
+  sqlOutboundContent,
   sqlOutboundSent,
   sqlOutboundTokens,
   type OutboundStart,
 } from "./email-sql.js";
 import { MAILBOX_CONNECT } from "./email.service.js";
 import { newMessageId, oneLine, replySubject } from "./mime.js";
-import { cleanAddress } from "./normalize.js";
+import { cleanAddress, contentKeyOf } from "./normalize.js";
 import { EmailProviderClients } from "./provider-settings.js";
 import { EMAIL_CONFIG, MAIL_ADAPTERS, type MailAdapters } from "./providers/registry.js";
 import { MailProviderError, needsReauth, type OutgoingMail } from "./providers/types.js";
@@ -649,9 +650,19 @@ export class CrmEmailSendService {
       messageId: newMessageId(outboundId, box.address, randomBytes(6).toString("hex")),
       reply,
     };
+    // DP-381: what is sent, as the sync will see its copy (text only: no HTML, no attachment).
+    const identity = contentKeyOf({
+      fromAddress: box.address,
+      to: mail.to,
+      cc: mail.cc,
+      subject: mail.subject,
+      bodyText: mail.bodyText,
+    });
     let refreshed = false;
     try {
       if (!adapter || !this.config.keyring) throw new MailProviderError("not_configured");
+      // Recorded before the send: a lost answer is reconciled only with a copy of this content.
+      await access.staffData((tx) => sqlOutboundContent(tx, outboundId, identity.key));
       let tokens = openTokens(this.config, ref, box.ciphertext);
       const refresh = async () => {
         tokens = await adapter.refresh(tokens.refreshToken, { signal });
@@ -682,6 +693,8 @@ export class CrmEmailSendService {
           providerThreadId: sent.providerThreadId,
           internetMessageId: sent.internetMessageId,
           sentAt: new Date(),
+          contentKey: identity.key,
+          contentShareable: identity.shareable,
         }),
       );
       await access.audit(access.db({ siteIds: [siteId], includePlatform: false }), {
@@ -690,7 +703,8 @@ export class CrmEmailSendService {
         resourceId: outboundId,
         siteId,
         permission: MAILBOX_CONNECT,
-        metadata: { provider: box.provider, messageId, refreshed },
+        // EMAIL-SETUP E2: what went wrong after the acceptance (Sent copy, refused recipients).
+        metadata: { provider: box.provider, messageId, refreshed, warnings: sent.warnings ?? [] },
       });
       return "sent";
     } catch (error) {

@@ -19,7 +19,7 @@
  * in this instance. Transport `off`, or a deployment-level problem: nothing is read (unusable).
  */
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import type { CrmMailboxProvider } from "@dream/contracts";
+import type { CrmMailboxProvider, CrmOAuthMailboxProvider } from "@dream/contracts";
 import { PrismaService } from "../../prisma/prisma.service.js";
 import { decryptSecret, encryptSecret, type Keyring } from "../../iam/auth/secret-box.js";
 import type { EmailConfig, OAuthClient } from "./config.js";
@@ -70,7 +70,7 @@ export function resolveClients(
 ): {
   google: OAuthClient | null;
   microsoft: (OAuthClient & { tenant: string }) | null;
-  resolution: Record<CrmMailboxProvider, ProviderResolution>;
+  resolution: Record<CrmOAuthMailboxProvider, ProviderResolution>;
 } {
   const pick = (provider: CrmMailboxProvider, fromEnv: OAuthClient | null) => {
     const row = stored.find((s) => s.provider === provider);
@@ -140,7 +140,7 @@ export class EmailProviderClients {
   };
   private loadedAt = Number.NEGATIVE_INFINITY;
   private loading: Promise<void> | null = null;
-  private resolution: Record<CrmMailboxProvider, ProviderResolution>;
+  private resolution: Record<CrmOAuthMailboxProvider, ProviderResolution>;
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -168,6 +168,8 @@ export class EmailProviderClients {
 
   /** Where each provider's client comes from now (after `ready`). */
   state(provider: CrmMailboxProvider): ProviderResolution {
+    // EMAIL-SETUP E2: IMAP has no platform application (nothing to resolve).
+    if (provider === "IMAP") return { source: "none", problems: [], storedVersion: null };
     return this.resolution[provider];
   }
 

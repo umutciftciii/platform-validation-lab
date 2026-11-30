@@ -275,7 +275,8 @@ export function loadEmailConfigSafe(env: NodeJS.ProcessEnv, adminBaseUrl: string
 
 /** The variables a live provider still needs (empty: configured, or not a live transport). */
 export function providerMissing(config: EmailConfig, provider: CrmMailboxProvider): string[] {
-  if (config.transport !== "live" || config.problems.length > 0) return [];
+  // EMAIL-SETUP E2: an IMAP mailbox needs no platform application.
+  if (config.transport !== "live" || config.problems.length > 0 || provider === "IMAP") return [];
   const prefix = provider === "GMAIL" ? "DP_EMAIL_GOOGLE" : "DP_EMAIL_MICROSOFT";
   const ok = provider === "GMAIL" ? config.google !== null : config.microsoft !== null;
   return ok ? [] : [`${prefix}_CLIENT_ID`, `${prefix}_CLIENT_SECRET`];
@@ -284,7 +285,8 @@ export function providerMissing(config: EmailConfig, provider: CrmMailboxProvide
 /** Whether a provider can be chosen in this deployment (fake: both; live: its OAuth client). */
 export function providerConfigured(config: EmailConfig, provider: CrmMailboxProvider): boolean {
   if (config.transport === "off" || config.problems.length > 0 || !config.keyring) return false;
-  if (config.transport === "fake") return true;
+  // EMAIL-SETUP E2: IMAP / SMTP uses the owner's own server and password (no OAuth application).
+  if (config.transport === "fake" || provider === "IMAP") return true;
   return provider === "GMAIL" ? config.google !== null : config.microsoft !== null;
 }
 

@@ -2876,10 +2876,12 @@ enum CrmEmailDirection {
 // module off stops sync and hides the area; nothing stored is deleted.
 // =============================================================================================
 
-/// CRM-6: the mail provider of a mailbox.
+/// CRM-6: the mail provider of a mailbox. EMAIL-SETUP E2 (ADR-032 D21): IMAP is any other mail
+/// service, connected with user name and (app) password (IMAP reading, SMTP sending).
 enum CrmMailboxProvider {
   GMAIL
   MICROSOFT
+  IMAP
 }
 
 /// CRM-6: CONNECTED syncs; ERROR retries with back-off; REAUTH_REQUIRED waits for the owner to
@@ -2921,10 +2923,13 @@ model CrmMailbox {
   /// consents (CRM-6), which need approving again before mail is sent.
   sendScope         Boolean            @default(false)
   /// Encrypted OAuth tokens (secret-box, DP_EMAIL_ENC_KEYS); no SELECT for dp_app. Null once
-  /// disconnected.
+  /// disconnected. EMAIL-SETUP E2: for IMAP the user name and password, encrypted the same way.
   tokenCiphertext   String?
   /// The provider's incremental-sync position (history id, delta links); no secret.
   syncCursor        String?            @db.VarChar(8000)
+  /// EMAIL-SETUP E2: an IMAP mailbox's server settings (hosts, ports, security, user name,
+  /// sender name, sent copy); no secret (the password is in tokenCiphertext). Only for IMAP.
+  serverSettings    Json?
   lastSyncAt        DateTime?          @db.Timestamptz(3)
   lastSuccessAt     DateTime?          @db.Timestamptz(3)
   /// A reason code (never a provider message).
@@ -2975,8 +2980,9 @@ model CrmMailboxOAuthState {
   @@index([expiresAt])
 }
 
-/// CRM-6: a synchronised e-mail, once per site (the internet Message-ID), whatever mailbox it came
-/// from and however many CRM records it is linked to.
+/// CRM-6: a synchronised e-mail, once per site, whatever mailbox it came from and however many CRM
+/// records it is linked to. DP-381: the same Message-ID is the same e-mail only with the same
+/// content (contentKey, sent within 15 minutes); otherwise each is stored on its own.
 model CrmEmailMessage {
   id                    String             @id @db.Uuid
   siteId                String             @db.Uuid
@@ -3000,6 +3006,12 @@ model CrmEmailMessage {
   duplicateOfActivityId String?            @db.Uuid
   /// CRM R3: written and sent from the CRM (not only found by the sync).
   sentFromCrm           Boolean            @default(false)
+  /// DP-381: SHA-256 (hex) of the normalised sender, recipients, subject and text body
+  /// (normalize.ts contentKeyOf); null for messages stored before migration 66.
+  contentKey            String?            @db.VarChar(64)
+  /// DP-381 (migration 67): the key proves the content (no attachment, nothing embedded or cut);
+  /// only such messages are shared between mailboxes. False for everything stored before.
+  contentShareable      Boolean            @default(false)
   createdAt             DateTime           @default(now()) @db.Timestamptz(3)
 
   site        Site                     @relation(fields: [siteId], references: [id], onDelete: Restrict)
@@ -3010,7 +3022,7 @@ model CrmEmailMessage {
   repliedBy   CrmEmailOutbound[]       @relation("CrmEmailOutboundReplyTo")
 
   @@unique([id, siteId])
-  @@unique([siteId, internetMessageId])
+  @@index([siteId, internetMessageId])
   @@index([siteId, threadKey, sentAt])
   @@index([siteId, sentAt])
   @@index([duplicateOfActivityId])
@@ -3026,6 +3038,10 @@ model CrmEmailMailboxMessage {
   providerThreadId  String?           @db.VarChar(400)
   direction         CrmEmailDirection
   createdAt         DateTime          @default(now()) @db.Timestamptz(3)
+  /// DP-381: set by the operator's email_legacy_shared_detach (a sighting attached to another
+  /// mailbox's message by its Message-ID alone, before migration 66); hidden from staff, and the
+  /// next sync of the mailbox stores its own copy again.
+  detachedAt        DateTime?         @db.Timestamptz(3)
 
   site    Site            @relation(fields: [siteId], references: [id], onDelete: Restrict)
   mailbox CrmMailbox      @relation(fields: [mailboxId, siteId], references: [id, siteId], onDelete: Restrict)
@@ -3070,6 +3086,9 @@ model CrmEmailOutbound {
   /// The RFC 5322 Message-ID (lower case, without brackets) once the provider has given one.
   internetMessageId String?                @db.VarChar(998)
   providerMessageId String?                @db.VarChar(400)
+  /// DP-381 (migration 67): contentKeyOf what is sent, recorded before the send; a lost answer
+  /// is reconciled only with a copy of the same content.
+  contentKey        String?                @db.VarChar(64)
   /// The stored copy (SENT).
   messageId         String?                @db.Uuid
   attempts          Int                    @default(0)

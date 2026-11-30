@@ -4,6 +4,7 @@
  * always present (derived from HTML when the message has no text part), control characters
  * removed. Attachments: name, type and size only (no content is fetched or stored).
  */
+import { createHash } from "node:crypto";
 import { htmlToText } from "./html.js";
 import type { ProviderMessage } from "./providers/types.js";
 
@@ -37,6 +38,10 @@ export interface StoreMessage {
   bodyText: string;
   bodyHtml: string | null;
   attachments: { name: string; contentType: string; size: number }[];
+  /** DP-381: what makes two copies the same e-mail (contentKeyOf). */
+  contentKey: string;
+  /** DP-381: the key proves the content (no attachment, nothing embedded or cut). */
+  contentShareable: boolean;
 }
 
 // Control and format characters except tab and line breaks; lone surrogates.
@@ -53,6 +58,88 @@ const single = (s: string, max: number) =>
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, max);
+
+/**
+ * White space only: canonical Unicode (NFC — never NFKC, which turns "m²" into "m2") and every
+ * run of white space (spaces, tabs, line breaks, CRLF, non-breaking spaces) as one space. Case,
+ * punctuation, digits and symbols are kept: "1.000" ≠ "1000", "yapıldı." ≠ "yapıldı mı?".
+ */
+const plain = (s: string) => s.normalize("NFC").replace(/\s+/gu, " ").trim();
+
+/** Link and resource addresses of an HTML body (href / src / background), in document order. */
+function addressesOf(html: string): string[] {
+  const out: string[] = [];
+  const re = /\b(?:href|src|background)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu;
+  for (const m of html.matchAll(re)) {
+    out.push(plain((m[1] ?? m[2] ?? m[3] ?? "").replace(/&amp;/gi, "&")));
+  }
+  return out;
+}
+
+/** Content the metadata cannot show: inline (cid:) or embedded (data:) parts, embedded objects. */
+const EMBEDDED =
+  /\b(?:href|src|background)\s*=\s*["']?\s*(?:cid|data):|<\s*(?:object|embed|iframe|frame|video|audio|picture|source|svg|math|form|applet)\b/iu;
+
+export interface ContentIdentity {
+  /** SHA-256 (hex) of the normalised content (contentKeyOf). */
+  key: string;
+  /**
+   * Whether the key proves the content: no attachment and nothing embedded (their bytes are
+   * never fetched, so name, type and size could not prove two files equal), nothing cut to the
+   * stored limits. Only such messages are ever shared between mailboxes.
+   */
+  shareable: boolean;
+}
+
+/**
+ * DP-381 (ADR-032 D22, amended by migration 67): the identity of an e-mail's content — SHA-256
+ * (hex) of the sender, the To and Cc recipients (each sorted: every copy carries the same
+ * headers), the subject, the text body, the visible text of the HTML body (the text body when
+ * there is no HTML part), the HTML's link and resource addresses, and the attachments' names,
+ * types and sizes. Only white space and Unicode composition are normalised (`plain`), so a
+ * copy rendered by another provider matches when it says exactly the same, and anything that
+ * changes the meaning (a digit, a punctuation mark, the case, a link, an attachment) gives
+ * another key. Two copies with the same Message-ID are one e-mail only when both are
+ * `shareable` with the same key and send times within 15 minutes (email_message_copy_of);
+ * otherwise each is stored on its own.
+ */
+export function contentKeyOf(m: {
+  fromAddress: string;
+  to: readonly string[];
+  cc: readonly string[];
+  subject: string;
+  bodyText: string;
+  bodyHtml?: string | null;
+  attachments?: readonly { name: string; contentType: string; size: number }[];
+  /** The body or the HTML was cut to the stored limits (LIMITS). */
+  truncated?: boolean;
+}): ContentIdentity {
+  const list = (xs: readonly string[]) =>
+    [...new Set(xs.map((a) => a.trim().toLowerCase()))].sort();
+  const html = m.bodyHtml ?? null;
+  const text = plain(m.bodyText);
+  const attachments = (m.attachments ?? [])
+    .map((a) => [plain(a.name), a.contentType.trim().toLowerCase(), a.size] as const)
+    .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+  const key = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "dp-381/2",
+        m.fromAddress.trim().toLowerCase(),
+        list(m.to),
+        list(m.cc),
+        plain(m.subject),
+        text,
+        html === null ? text : plain(htmlToText(html)),
+        html === null ? [] : addressesOf(html),
+        attachments,
+      ]),
+    )
+    .digest("hex");
+  const shareable =
+    attachments.length === 0 && !(html !== null && EMBEDDED.test(html)) && m.truncated !== true;
+  return { key, shareable };
+}
 
 const ADDRESS = /^[^@\s<>"(),;:]+@[^@\s<>"(),;:]+\.[^@\s<>"(),;:]+$/;
 
@@ -79,29 +166,49 @@ export function toStoreMessage(m: ProviderMessage, mailboxAddress: string): Stor
   if (!from) return null;
   const outbound = m.sent ?? from === mailboxAddress;
   const html = m.bodyHtml ? cleanText(m.bodyHtml, LIMITS.bodyHtml) : null;
-  const text = cleanText(m.bodyText ?? (html ? htmlToText(html) : ""), LIMITS.bodyText);
+  const fullText = m.bodyText ?? (html ? htmlToText(html) : "");
+  const text = cleanText(fullText, LIMITS.bodyText);
+  const truncated =
+    fullText.length > LIMITS.bodyText || (m.bodyHtml ?? "").length > LIMITS.bodyHtml;
   const mid = (m.internetMessageId ?? "").trim().replace(/^<|>$/g, "").toLowerCase();
   const sent = Number.isNaN(m.sentAt.getTime()) ? new Date() : m.sentAt;
+  const subject = single(m.subject ?? "", LIMITS.subject);
+  const to = addresses(m.to);
+  const cc = addresses(m.cc);
+  const attachments = m.attachments.slice(0, LIMITS.attachments).map((a) => ({
+    name: single(a.name, LIMITS.attachmentName) || "attachment",
+    contentType:
+      single(a.contentType, LIMITS.contentType).toLowerCase() || "application/octet-stream",
+    size: Number.isSafeInteger(a.size) && a.size >= 0 ? a.size : 0,
+  }));
+  const identity = contentKeyOf({
+    fromAddress: from,
+    to,
+    cc,
+    subject,
+    bodyText: text,
+    bodyHtml: html && html.trim() ? html : null,
+    attachments,
+    // More attachments than the stored list: cut as well.
+    truncated: truncated || m.truncated === true || m.attachments.length > LIMITS.attachments,
+  });
   return {
     providerMessageId: id,
     providerThreadId: m.providerThreadId ? m.providerThreadId.slice(0, LIMITS.providerId) : null,
     internetMessageId:
       mid && mid.length <= LIMITS.internetMessageId && !/\s/.test(mid) ? mid : null,
-    subject: single(m.subject ?? "", LIMITS.subject),
+    subject,
     fromAddress: from,
     fromName: m.from?.name ? single(m.from.name, LIMITS.name) || null : null,
-    to: addresses(m.to),
-    cc: addresses(m.cc),
+    to,
+    cc,
     sentAt: sent.toISOString(),
     direction: outbound ? "OUTBOUND" : "INBOUND",
     bulk: m.bulk === true,
     bodyText: text,
     bodyHtml: html && html.trim() ? html : null,
-    attachments: m.attachments.slice(0, LIMITS.attachments).map((a) => ({
-      name: single(a.name, LIMITS.attachmentName) || "attachment",
-      contentType:
-        single(a.contentType, LIMITS.contentType).toLowerCase() || "application/octet-stream",
-      size: Number.isSafeInteger(a.size) && a.size >= 0 ? a.size : 0,
-    })),
+    attachments,
+    contentKey: identity.key,
+    contentShareable: identity.shareable,
   };
 }

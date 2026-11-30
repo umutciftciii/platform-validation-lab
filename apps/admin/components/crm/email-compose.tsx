@@ -31,6 +31,17 @@ const SEND_ERRORS = [
   "token_unreadable",
   "not_configured",
   "bad_response",
+  // EMAIL-SETUP E2 (SMTP)
+  "auth_failed",
+  "connection_failed",
+  "connection_refused",
+  "send_deferred",
+  "sender_refused",
+  "outcome_unknown",
+  "certificate_invalid",
+  "host_not_found",
+  "server_not_allowed",
+  "tls_required",
 ] as const;
 
 /** The text of a send's reason code (send-specific first, then the mailbox codes). */

@@ -566,6 +566,10 @@ describe("DP-103: what can step around row-level security", () => {
       // security, and the sync worker's claim / tokens / fail / store (the store matches the
       // other participants' addresses against people, live leads and companies of the site).
       { f: "email_mailbox_connect", owner: "dp_owner", lead: false },
+      // EMAIL-SETUP E2 (ADR-032 D21): an IMAP mailbox connected with its checked settings, and
+      // one's own IMAP mailbox's still-sealed credentials (changed settings, stored password).
+      { f: "email_mailbox_connect_imap", owner: "dp_owner", lead: false },
+      { f: "email_mailbox_credentials", owner: "dp_owner", lead: false },
       { f: "email_mailbox_disconnect", owner: "dp_owner", lead: false },
       // CRM R3 (ADR-032 D18): whether a consent granted sending; the author's send — begin and
       // retry (the mailbox's encrypted tokens once), refreshed tokens, the Message-ID known before
@@ -575,6 +579,8 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "email_oauth_start", owner: "dp_owner", lead: false },
       { f: "email_oauth_take", owner: "dp_owner", lead: false },
       { f: "email_outbound_begin", owner: "dp_owner", lead: false },
+      // DP-381: the content key of the author's send in progress (the reconciliation compares it).
+      { f: "email_outbound_content", owner: "dp_owner", lead: false },
       { f: "email_outbound_failed", owner: "dp_owner", lead: false },
       { f: "email_outbound_link", owner: "dp_owner", lead: true },
       { f: "email_outbound_prepared", owner: "dp_owner", lead: false },

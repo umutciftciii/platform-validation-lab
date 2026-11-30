@@ -44,6 +44,7 @@ const box = (over: Partial<CrmMailbox> = {}): CrmMailbox => ({
   disconnectedAt: null,
   canDisconnect: true,
   sendScope: true,
+  server: null,
   ...over,
 });
 
