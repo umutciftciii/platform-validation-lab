@@ -116,8 +116,10 @@ const OVERVIEW: CrmEmailOverviewResponse = {
     redirectUri: "https://localhost:3114/crm/email/callback",
     canManageSetup: true,
     sendRestricted: false,
+    sendMode: "LIVE",
   },
   failedSends: 1,
+  unreadCount: 0,
 };
 
 const summary = (over: Record<string, unknown> = {}) => ({
@@ -137,7 +139,7 @@ const summary = (over: Record<string, unknown> = {}) => ({
 });
 
 const SENT: CrmEmailFolderResponse = {
-  items: [{ message: summary(), linked: true, suggestions: 0, sentFromCrm: true }],
+  items: [{ message: summary(), linked: true, suggestions: 0, sentFromCrm: true, unread: false }],
   nextCursor: null,
 };
 
@@ -180,13 +182,20 @@ const COMPOSE: CrmEmailComposeResponse = {
   replyTo: null,
   noAddress: false,
   sendRestricted: true,
+  sendMode: "TEST",
 };
 
 function html(node: ReactElement, locale: AdminLocale = "en"): string {
   return renderToStaticMarkup(<LocaleProvider locale={locale}>{node}</LocaleProvider>);
 }
 
-const { default: EmailIntegrationPage } = await import("../app/(console)/crm/email/page");
+// DP-391: one page per mailbox view; the accounts and the set-up are on E-mail settings.
+const VIEWS = {
+  inbox: (await import("../app/(console)/crm/email/inbox/page")).default,
+  sent: (await import("../app/(console)/crm/email/sent/page")).default,
+  outbox: (await import("../app/(console)/crm/email/outbox/page")).default,
+};
+const { default: EmailSettingsPage } = await import("../app/(console)/crm/email/settings/page");
 const { default: ComposePage } = await import("../app/(console)/crm/email/compose/page");
 const { default: EmailMessagePage } = await import("../app/(console)/crm/email/messages/[id]/page");
 const { TimelineEntry } = await import("../components/crm/timeline");
@@ -200,7 +209,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const page = async (view: string, overview = OVERVIEW, locale: AdminLocale = "en") => {
+const page = async (
+  view: "inbox" | "sent" | "outbox" | "settings",
+  overview = OVERVIEW,
+  locale: AdminLocale = "en",
+) => {
   ui.locale = locale;
   reads.set(ADMIN_CRM_EMAIL_API, overview);
   reads.set(`${ADMIN_CRM_EMAIL_API}/folders/inbox`, { items: [], nextCursor: null });
@@ -219,10 +232,9 @@ const page = async (view: string, overview = OVERVIEW, locale: AdminLocale = "en
       }),
     ],
   });
-  return html(
-    await EmailIntegrationPage({ searchParams: Promise.resolve({ view }) } as never),
-    locale,
-  );
+  if (view === "settings") return html(await EmailSettingsPage(), locale);
+  const View = VIEWS[view];
+  return html(await View({ searchParams: Promise.resolve({}) } as never), locale);
 };
 
 describe("CRM R3 the e-mail page", () => {
@@ -238,11 +250,12 @@ describe("CRM R3 the e-mail page", () => {
   });
 
   it("marks a read-only mailbox and offers approving it again for sending", async () => {
-    const out = await page("inbox");
+    // DP-391: the accounts are on E-mail settings; the Inbox has its own empty state.
+    const out = await page("settings");
     expect(out).toContain("Reads only");
     expect(out).toContain("Sends");
     expect(out).toContain("Approve again for sending");
-    expect(out).toContain("No e-mails here yet");
+    expect(await page("inbox")).toContain("Your inbox is empty");
   });
 
   it("lists sends: failed with the uncertain-outcome warning and a retry, sent with its e-mail", async () => {
@@ -256,7 +269,7 @@ describe("CRM R3 the e-mail page", () => {
   });
 
   it("tells a misconfigured deployment apart from the module switch (variable names, no values)", async () => {
-    const out = await page("inbox", {
+    const out = await page("settings", {
       ...OVERVIEW,
       providers: [
         { provider: "GMAIL", configured: false, missing: [], reason: "setup_problem" },
@@ -268,6 +281,7 @@ describe("CRM R3 the e-mail page", () => {
         redirectUri: "https://localhost:3114/crm/email/callback",
         canManageSetup: true,
         sendRestricted: true,
+        sendMode: "TEST",
       },
     });
     expect(out).toContain("configured wrongly");
@@ -277,17 +291,18 @@ describe("CRM R3 the e-mail page", () => {
     expect(out).toContain('href="/owner/email-integrations"');
     expect(out).not.toContain("God Mode");
     expect(out).toContain("https://localhost:3114/crm/email/callback");
-    expect(out).toContain("allow-list");
+    expect(out).toContain("Test mode: sending only to the allowed recipients");
+    expect(out).toContain('href="/owner/email-sending"');
   });
 
   it("is translated into Turkish", async () => {
     const out = await page("outbox", OVERVIEW, "tr");
-    expect(out).toContain("Gelen Kutusu");
+    expect(out).toContain("Gelen kutusu");
     expect(out).toContain("Gönderilenler");
     expect(out).toContain("Gönderim durumu");
     expect(out).toContain("Yeniden gönder");
     expect(out).toContain("Yeni e-posta");
-    expect(out).toContain("Gönderme için yeniden yetkilendir");
+    expect(await page("settings", OVERVIEW, "tr")).toContain("Gönderme için yeniden yetkilendir");
   });
 });
 
@@ -301,7 +316,7 @@ describe("CRM R3 compose", () => {
     expect(out).toContain("Mira Kaya");
     expect(out).toMatch(/<option[^>]*disabled=""[^>]*>old@dream.test — Sending not approved yet/);
     expect(out).toContain("Log past activity");
-    expect(out).toContain("only to allowed test addresses");
+    expect(out).toContain("Test mode: e-mail goes only to addresses the system owner allows.");
     expect(out).toContain(">Send<");
     expect(out).not.toMatch(/type="password"/);
   });
@@ -442,8 +457,7 @@ describe("CRM R3 browser client", () => {
     expect(again).toMatchObject({
       ok: false,
       rule: "send_scope_missing",
-      message:
-        "Sending is not approved for this mailbox. Approve it again on the e-mail integration page.",
+      message: "Sending is not approved for this mailbox. Approve it again in E-mail settings.",
     });
   });
 });

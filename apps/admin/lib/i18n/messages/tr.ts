@@ -153,6 +153,11 @@ export const tr: Messages = {
         label: "E-posta entegrasyonları",
         summary: "Platformun Google ve Microsoft OAuth uygulamaları (yalnız sistem sahibi).",
       },
+      emailSending: {
+        label: "E-posta gönderimi",
+        summary:
+          "CRM e-postalarının kime gönderilebileceği: test modu veya gerçek gönderim (yalnız sistem sahibi).",
+      },
     },
   },
   userMenu: {

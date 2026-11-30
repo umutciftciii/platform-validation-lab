@@ -6,6 +6,65 @@ import type { Messages } from "../../types";
 
 export const crmEmail: Messages["crmEmail"] = {
   common: { cancel: "Vazgeç" },
+  /** DP-391 (ADR-032 D24): posta istemcisi (Gelen kutusu, Gönderilenler … ileti listenin yanında). */
+  client: {
+    title: "E-posta",
+    newEmail: "Yeni e-posta",
+    refresh: "Yenile",
+    refreshing: "Yenileniyor…",
+    settings: "E-posta ayarları",
+    folders: "Posta kutuları",
+    folder: {
+      inbox: "Gelen kutusu",
+      sent: "Gönderilenler",
+      review: "Bağlantı bekleyen",
+      outbox: "Gönderim durumu",
+    },
+    accounts: "Hesaplar",
+    allAccounts: "Tüm hesaplar",
+    list: "İletiler",
+    unread: "Okunmadı",
+    unreadCount: { one: "{count} okunmamış", other: "{count} okunmamış" },
+    toPrefix: "Kime: {list}",
+    selectMessage: "Bir ileti seçin",
+    selectMessageText: "Metni, CRM kayıtları ve yazışma geçmişi burada görünür.",
+    back: "{folder} listesine dön",
+    openFull: "Tam sayfada aç",
+    empty: {
+      inbox: "Gelen kutunuz boş",
+      sent: "Henüz gönderilen ileti yok",
+      review: "Bağlantı bekleyen ileti yok",
+      outbox: "CRM'den henüz gönderim yapılmadı",
+    },
+    emptyText: {
+      inbox: "Yeni e-postalar bir sonraki senkronizasyondan sonra burada görünür.",
+      sent: "Bağlı hesaplarınızdan gönderilen e-postalar burada görünür.",
+      review: "Hesaplarınızdaki her e-posta bir kişiye veya firmaya bağlı.",
+      outbox: "CRM'de yazılan e-postalar ve teslim durumları burada görünür.",
+    },
+    noAccount: "Bağlı e-posta hesabı yok",
+    noAccountText:
+      "E-postaları burada okumak ve göndermek için Gmail, Microsoft 365 veya diğer iş hesabınızı bağlayın.",
+    toSettings: "E-posta ayarlarını aç",
+    notReady: "E-posta henüz kullanıma hazır değil.",
+    notReadyLink: "E-posta ayarlarına bakın",
+    testMode: "Test modu",
+    testModeText: "E-posta yalnız sistem sahibinin izin verdiği adreslere gönderilir.",
+    suggestionsFor: "Öneri: {list}",
+    noSuggestion: "Öneri yok",
+    older: "Daha eski iletiler",
+    loadFailed: "İletiler yüklenemedi.",
+  },
+  /** DP-391: E-posta ayarları (hesaplar, bağlantı, senkronizasyon) — günlük ekranın dışında. */
+  settings: {
+    title: "E-posta ayarları",
+    description: "Bağlı hesaplarınız, bağlantı durumları ve senkronizasyon.",
+    back: "E-posta",
+    sending: "Gönderim",
+    sendingTest: "Test modu — e-posta yalnız sistem sahibinin izin verdiği adreslere gider.",
+    sendingLive: "Gerçek gönderim — e-posta geçerli her adrese gönderilebilir.",
+    sendingPolicy: "Gönderim politikası",
+  },
   nav: "E-posta",
   page: {
     title: "E-posta entegrasyonu",
@@ -169,11 +228,10 @@ export const crmEmail: Messages["crmEmail"] = {
     connected: "Posta kutusu bağlandı. İlk senkronizasyon kısa süre içinde başlar.",
     reconnected: "Posta kutusu yeniden bağlandı. Senkronizasyon kısa süre içinde devam eder.",
     failed: "Posta kutusu bağlanmadı.",
-    missing:
-      "Bu sayfayı erişimi onayladıktan sonra sağlayıcı açar. E-posta entegrasyonu sayfasından başlayın.",
-    back: "E-posta entegrasyonuna dön",
+    missing: "Bu sayfayı erişimi onayladıktan sonra sağlayıcı açar. E-posta ayarlarından başlayın.",
+    back: "E-posta ayarlarına dön",
     signedOut:
-      "Konsolda oturumunuz açık değil (veya oturumunuz sona erdi); posta kutusu bağlanmadı. Oturum açın, sonra bağlantıyı e-posta entegrasyonu sayfasından yeniden başlatın.",
+      "Konsolda oturumunuz açık değil (veya oturumunuz sona erdi); posta kutusu bağlanmadı. Oturum açın, sonra bağlantıyı E-posta ayarlarından yeniden başlatın.",
     signIn: "Oturum aç",
   },
   rules: {
@@ -190,7 +248,7 @@ export const crmEmail: Messages["crmEmail"] = {
     invalid_grant: "Sağlayıcı onayı reddetti. Yeniden deneyin.",
     permission_denied: "Posta kutusuna okuma erişimi verilmedi.",
     send_scope_missing:
-      "Bu posta kutusu için gönderme onaylanmadı. E-posta entegrasyonu sayfasında yeniden yetkilendirin.",
+      "Bu posta kutusu için gönderme onaylanmadı. E-posta ayarlarında yeniden yetkilendirin.",
     mailbox_unavailable: "Göndermeden önce posta kutusunun yeniden bağlanması gerekiyor.",
     reply_not_in_mailbox: "E-postanın geldiği posta kutusundan yanıtlayın.",
     record_not_here: "Kişi veya firma, posta kutusunun sitesinde değil.",
@@ -286,7 +344,8 @@ export const crmEmail: Messages["crmEmail"] = {
     staffNotReady: "Posta kutusu bağlama henüz kullanılamıyor.",
     staffNotReadyText:
       "Yöneticinizin Gmail veya Microsoft 365 bağlantısını kurması gerekiyor. Sizin herhangi bir Google veya Microsoft geliştirici bilgisine ihtiyacınız yok.",
-    restrictedStaff: "Bu kurulumda e-posta yalnız onaylı test adreslerine gönderilebilir.",
+    restrictedStaff:
+      "Test modu: e-posta yalnız sistem sahibinin izin verdiği adreslere gönderilebilir.",
     problems: "Sorunlar",
     problem: {
       invalid: "{variable} geçersiz bir değer içeriyor.",
@@ -306,7 +365,7 @@ export const crmEmail: Messages["crmEmail"] = {
     localhostSuggestedHint:
       "Bu adresi OAuth uygulamalarına kaydedin ve posta kutusu bağlarken yönetim konsolunu aynı adresten açın. Bu ekrandan hiçbir ayar değiştirilmez.",
     restricted:
-      "Bu kurulumda gönderim yalnız izin verilen adreslere yapılır (DP_EMAIL_SEND_ALLOWLIST).",
+      "Test modu: gönderim yalnız izinli alıcılara yapılır (Sistem yönetimi → E-posta gönderimi ve DP_EMAIL_SEND_ALLOWLIST).",
   },
   folders: {
     label: "Posta kutusu görünümleri",
@@ -351,14 +410,16 @@ export const crmEmail: Messages["crmEmail"] = {
     record: "Kaydedileceği yer",
     replyTo: "Yanıtlanan",
     noSender: "Gönderim yapabilecek posta kutusu yok",
-    noSenderText:
-      "E-posta entegrasyonu sayfasında posta kutunuzu bağlayın ve göndermeyi onaylayın.",
+    noSenderText: "E-posta ayarlarında posta kutunuzu bağlayın ve göndermeyi onaylayın.",
     blocked: {
       send_scope_missing: "Gönderme henüz onaylanmadı: posta kutusunu yeniden yetkilendirin",
       mailbox_unavailable: "Yeniden bağlanması gerekiyor",
     },
     noAddress: "Bu kaydın e-posta adresi yok; alıcıyı yazın.",
-    restricted: "Bu kurulum yalnız izin verilen test adreslerine gönderir.",
+    restricted: "Test modu: e-posta yalnız sistem sahibinin izin verdiği adreslere gider.",
+    /** DP-391: TEST gönderim modunun reddettiği alıcılar (form adlarını gösterir). */
+    blockedRecipients:
+      "Gönderilmedi: test modunda bu alıcılara izin yok: {list}. Alıcıları çıkarın veya sistem sahibinden izin isteyin.",
     manualNote:
       "Başka yerden gönderdiğiniz bir e-postayı hiçbir şey göndermeden not etmek için profildeki “Geçmiş aktivite kaydet” → “E-posta” işlemini kullanın.",
     invalidAddress: "Adresleri kontrol edin: {value}",
@@ -417,7 +478,7 @@ export const crmEmail: Messages["crmEmail"] = {
     not_configured: "Sağlayıcı bu kurulumda yapılandırılmadı.",
     bad_response: "Sağlayıcı beklenmeyen bir yanıt verdi; e-posta gönderilmedi.",
     auth_failed:
-      "E-posta sunucusu parolayı reddetti. E-posta entegrasyonu sayfasında yeniden girin (Ayarları değiştir).",
+      "E-posta sunucusu parolayı reddetti. E-posta ayarlarında yeniden girin (Ayarları değiştir).",
     connection_failed: "E-posta teslim edilmeden önce sunucuyla bağlantı koptu: gönderilmedi.",
     connection_refused: "E-posta sunucusu bağlantıyı reddetti: e-posta gönderilmedi.",
     send_deferred: "E-posta sunucusu daha sonra denenmesini istedi: e-posta gönderilmedi.",

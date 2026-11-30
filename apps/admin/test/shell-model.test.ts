@@ -50,6 +50,8 @@ describe("navigation", () => {
       "/owner",
       // EMAIL-SETUP E1 (ADR-032 D20): System administration → E-mail integrations.
       "/owner/email-integrations",
+      // DP-391 (ADR-032 D24): System administration → E-mail sending.
+      "/owner/email-sending",
     ]);
   });
 
@@ -58,6 +60,8 @@ describe("navigation", () => {
       navGroupsFor(owner, false).flatMap((g) => g.items.map((i) => i.href));
     expect(hrefs(true)).toContain("/owner/email-integrations");
     expect(hrefs(false)).not.toContain("/owner/email-integrations");
+    expect(hrefs(true)).toContain("/owner/email-sending");
+    expect(hrefs(false)).not.toContain("/owner/email-sending");
     expect(hrefs(false)).not.toContain("/owner");
   });
 

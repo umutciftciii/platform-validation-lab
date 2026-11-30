@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ADMIN_CRM_EMAIL_API, CrmEmailMessageResponseSchema } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../../../../components/catalog/parts";
+import { MarkRead } from "../../../../../../components/crm/email-client-actions";
 import { EmailLinks } from "../../../../../../components/crm/email-links";
 import { MessageBody, MessageRow } from "../../../../../../components/crm/email-parts";
 import {
@@ -30,6 +31,8 @@ const KB = 1024;
  * (HTML only in a sandboxed frame), attachments' names, types and sizes (no content), the rest of
  * its conversation, and its links to people and companies (link, confirm, remove).
  * CRM R3 (ADR-032 D18): Reply / Reply all from the owner's mailbox the e-mail is in.
+ * DP-391 (ADR-032 D24): the full-page view of the mail client's message (links from profiles and
+ * the timeline); opening a received e-mail marks it read for its owner.
  */
 export default async function EmailMessagePage({ params }: PageProps<"/crm/email/messages/[id]">) {
   const session = await requireStaffSession();
@@ -49,7 +52,7 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
     `${ADMIN_CRM_EMAIL_API}/messages/${encodeURIComponent(id)}`,
     CrmEmailMessageResponseSchema,
   );
-  const back = { href: "/crm/email", label: t("crmEmail.message.back") };
+  const back = { href: "/crm/email/inbox", label: t("crmEmail.client.folder.inbox") };
   if (!res.ok) {
     return (
       <div className="space-y-8">
@@ -76,6 +79,7 @@ export default async function EmailMessagePage({ params }: PageProps<"/crm/email
   const linked = links.some((l) => l.confirmed);
   return (
     <div className="space-y-6">
+      {m.direction === "INBOUND" && inMyMailboxes.length ? <MarkRead messageId={m.id} /> : null}
       <PageHeader
         icon="mail"
         title={m.subject || t("crmEmail.message.noSubject")}

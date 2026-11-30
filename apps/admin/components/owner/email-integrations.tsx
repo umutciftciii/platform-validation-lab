@@ -68,6 +68,21 @@ const KNOWN_CODES = [
 type KnownCode = (typeof KNOWN_CODES)[number];
 const isKnown = (c: string): c is KnownCode => (KNOWN_CODES as readonly string[]).includes(c);
 
+/**
+ * DP-387: the hint under the source badge — which client is used, by where clients are defined
+ * (environment only: the environment's, and saving here takes precedence; both: the saved one,
+ * removing falls back; saved only: no word about the environment). Null when none is defined.
+ */
+export function sourceHintKey(
+  state: Pick<EmailIntegrationProviderState, "stored" | "environmentConfigured">,
+): "environment" | "both" | "database" | null {
+  const saved = state.stored !== null;
+  if (saved && state.environmentConfigured) return "both";
+  if (saved) return "database";
+  if (state.environmentConfigured) return "environment";
+  return null;
+}
+
 export function RedirectUri({ uri }: { uri: string }) {
   const t = useT();
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -220,9 +235,9 @@ export function ProviderCard({
               : t("owner.emailIntegrations.notUsable")}
           </StatusPill>
         ) : null}
-        {state.environmentConfigured ? (
+        {sourceHintKey(state) ? (
           <span key="env" className="text-xs text-ink-3">
-            {t("owner.emailIntegrations.environmentToo")}
+            {t(`owner.emailIntegrations.sourceHint.${sourceHintKey(state) ?? "database"}`)}
           </span>
         ) : null}
       </div>

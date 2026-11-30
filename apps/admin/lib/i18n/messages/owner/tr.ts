@@ -157,6 +157,57 @@ export const owner: Messages["owner"] = {
     unreachable: "Yönetim API'sine ulaşılamıyor.",
     failed: "İstek başarısız oldu. Biraz sonra tekrar deneyin.",
   },
+  // DP-391 (ADR-032 D24): Sistem yönetimi → E-posta gönderimi (gönderim politikası).
+  emailSending: {
+    title: "E-posta gönderimi",
+    description:
+      "CRM e-postalarının kime gönderilebileceği. Test modu yalnız izinli alıcılara, gerçek gönderim modu geçerli her adrese gönderir. Kural Gmail, Microsoft 365 ve IMAP / SMTP hesaplarında aynıdır.",
+    loadError: "Gönderim politikası yüklenemedi.",
+    mode: "Gönderim modu",
+    modes: {
+      TEST: "Test modu",
+      LIVE: "Gerçek gönderim",
+    },
+    modeText: {
+      TEST: "Yalnız aşağıdaki izinli adres ve alan adları e-posta alır. Diğer her alıcı, hiçbir şey gönderilmeden reddedilir.",
+      LIVE: "Personel kendi bağlı hesabından geçerli her adrese gönderir. Hesap yetkileri, sağlayıcı sınırları, gönderim geçmişi ve mükerrer gönderim koruması geçerliliğini korur.",
+    },
+    current: "Geçerli mod",
+    neverChanged: "Hiç değiştirilmedi (varsayılan test modu).",
+    lastChanged: "Son değişiklik {date} · {who}",
+    switchTo: { TEST: "Test moduna geç", LIVE: "Gerçek gönderime geç" },
+    confirmLive:
+      "Gerçek gönderime geçilsin mi? Bundan sonra personel bağlı hesaplarından geçerli her adrese CRM e-postası gönderebilir.",
+    confirmTest:
+      "Test moduna geçilsin mi? Bundan sonra CRM e-postasını yalnız aşağıdaki izinli alıcılar alır.",
+    reason: "Değişiklik gerekçesi",
+    reasonHint: "Korumalı denetim kaydına yazılır (en az 3 karakter).",
+    reasonRequired: "Bir gerekçe girin (en az 3 karakter).",
+    modeSaved: "Kaydedildi. Yeni mod bir sonraki gönderimden itibaren geçerli.",
+    allowList: "İzinli alıcılar (test modu)",
+    allowListText:
+      "Adresler (ad@ornek.com) veya alan adının tamamı (@ornek.com). Gerçek gönderim modunda bu liste uygulanmaz.",
+    entry: "Adres veya @alanadı",
+    entryPlaceholder: "ad@ornek.com veya @ornek.com",
+    add: "Ekle",
+    added: "Eklendi.",
+    remove: "Kaldır",
+    removed: "Kaldırıldı.",
+    removeConfirm: "{entry} izinli alıcılardan kaldırılsın mı?",
+    source: { database: "Burada kaydedildi", environment: "Ortam ayarı (.env)" },
+    environmentNote:
+      "Ortam ayarındaki (DP_EMAIL_SEND_ALLOWLIST) girdiler test modunda da geçerlidir ve yalnız orada değiştirilir.",
+    emptyList: "Liste boş: test modunda hiçbir alıcıya e-posta gönderilmez.",
+    invalidEntry: "Bir adres (ad@ornek.com) veya alan adı (@ornek.com) girin.",
+    transport: "Senkronizasyon: {state}",
+    rules: {
+      stale_version: "Mod bu arada değiştirildi. Sayfayı yenileyip tekrar deneyin.",
+      entry_exists: "Bu girdi listede zaten var.",
+      list_full: "Liste dolu (500 girdi).",
+      entry_not_saved: "Bu girdi burada kayıtlı değil.",
+    },
+    toIntegrations: "E-posta entegrasyonları",
+  },
   // EMAIL-SETUP E1 (DP-368, ADR-032 D20): Sistem Yönetimi → E-posta Entegrasyonları.
   emailIntegrations: {
     title: "E-posta entegrasyonları",
@@ -178,7 +229,7 @@ export const owner: Messages["owner"] = {
     moduleOff: "Kapalı",
     moduleLink: "Modül anahtarları",
     environmentNote:
-      "Senkronizasyon, şifreleme anahtarı, yönlendirme adresi ve gönderim izin listesi kurulumun ortam ayarlarında kalır. Burada kaydedilen istemci ortam ayarlarındakinin önüne geçer; kaldırıldığında ortam ayarlarındaki kullanılır.",
+      "Senkronizasyon, şifreleme anahtarı ve yönlendirme adresi kurulumun ortam ayarlarında kalır. Burada kaydedilen istemci ortam ayarındakinden önceliklidir; kaldırılırsa ortam ayarındaki kullanılır. E-postanın kime gönderilebileceği: E-posta gönderimi.",
     redirect: "Yönlendirme URI'si",
     redirectText:
       "Bu adresi iki OAuth uygulamasında da (Google Cloud Console ve Microsoft Entra) yetkili yönlendirme URI'si olarak kaydedin.",
@@ -202,7 +253,13 @@ export const owner: Messages["owner"] = {
     },
     usable: "Bağlantıya hazır",
     notUsable: "Kullanılamıyor",
-    environmentToo: "Ortam ayarlarında da bir istemci var; burada kaydedilen kullanılır.",
+    /** DP-387: hangi istemcinin kullanıldığı (istemcilerin tanımlı olduğu yere göre). */
+    sourceHint: {
+      environment:
+        "Ortam ayarlarındaki istemci kullanılıyor; burada kaydederseniz bu kayıt öncelikli olur.",
+      both: "Burada kaydedilen kullanılıyor; kaldırılırsa ortam ayarlarındaki kullanılır.",
+      database: "Burada kaydedilen istemci kullanılıyor.",
+    },
     problem: {
       secret_unreadable:
         "Kayıtlı gizli anahtar mevcut şifreleme anahtarıyla çözülemiyor. Gizli anahtarı yeniden kaydedin.",

@@ -94,8 +94,10 @@ const OVERVIEW: CrmEmailOverviewResponse = {
     redirectUri: null,
     canManageSetup: false,
     sendRestricted: false,
+    sendMode: "LIVE",
   },
   failedSends: 0,
+  unreadCount: 0,
 };
 
 const html = (locale: AdminLocale, node: ReactElement) =>

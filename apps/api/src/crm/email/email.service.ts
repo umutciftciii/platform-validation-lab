@@ -51,6 +51,7 @@ import {
   type CrmEmailLink,
   type CrmEmailLinksResponse,
   type CrmEmailMessageResponse,
+  type CrmEmailReadResponse,
   type CrmEmailMessageSummary,
   type CrmEmailOverviewResponse,
   type CrmEmailReviewResponse,
@@ -82,10 +83,12 @@ import {
   sqlMailboxDisconnect,
   sqlOauthStart,
   sqlMailboxHistoryWindow,
+  sqlMessageMarkRead,
   sqlOauthTake,
 } from "./email-sql.js";
 import { openTokens, sealTokens } from "./tokens.js";
 import { neutralizeHtml, snippet } from "./html.js";
+import { EmailSendPolicyService } from "./send-policy.service.js";
 import { EmailProviderClients } from "./provider-settings.js";
 import { EMAIL_CONFIG, MAIL_ADAPTERS, type MailAdapters } from "./providers/registry.js";
 import { MailProviderError } from "./providers/types.js";
@@ -291,6 +294,48 @@ function serverOf(raw: unknown): CrmMailboxServer | null {
 }
 
 /** Keyset cursor of the review list: (sentAt, id) of the last row. */
+/**
+ * DP-391: "unread" — a received copy in one of the caller's mailboxes, not opened in the CRM, not
+ * detached, sent after that mailbox was connected (the history scan's older mail counts as read).
+ * One condition per mailbox (each has its own connection time); OR them in a message query.
+ */
+export function unreadWhere(mine: readonly { id: string; connectedAt: string | Date }[]): {
+  sentAt: { gte: Date };
+  mailboxes: {
+    some: { mailboxId: string; direction: "INBOUND"; readAt: null; detachedAt: null };
+  };
+}[] {
+  return mine.map((m) => ({
+    sentAt: { gte: new Date(m.connectedAt) },
+    mailboxes: {
+      some: { mailboxId: m.id, direction: "INBOUND", readAt: null, detachedAt: null },
+    },
+  }));
+}
+
+/** DP-391: the same rule for one listed message (its sightings already selected). */
+export function isUnread(
+  sentAt: Date,
+  sightings: readonly {
+    mailboxId: string;
+    direction: "INBOUND" | "OUTBOUND";
+    readAt: Date | null;
+    detachedAt: Date | null;
+  }[],
+  connectedAt: ReadonlyMap<string, Date>,
+): boolean {
+  return sightings.some((x) => {
+    const since = connectedAt.get(x.mailboxId);
+    return (
+      since !== undefined &&
+      x.direction === "INBOUND" &&
+      x.readAt === null &&
+      x.detachedAt === null &&
+      sentAt.getTime() >= since.getTime()
+    );
+  });
+}
+
 function encodeCursor(at: Date, id: string): string {
   return Buffer.from(JSON.stringify({ t: at.toISOString(), i: id })).toString("base64url");
 }
@@ -319,6 +364,7 @@ export class CrmEmailService {
     @Inject(MAIL_ADAPTERS) private readonly adapters: MailAdapters,
     @Inject(EmailProviderClients) private readonly clients: EmailProviderClients,
     @Inject(CrmManualService) private readonly manual: CrmManualService,
+    @Inject(EmailSendPolicyService) private readonly sendPolicy: EmailSendPolicyService,
   ) {}
 
   // --- helpers ---------------------------------------------------------------------------------
@@ -535,6 +581,20 @@ export class CrmEmailService {
           .then((r) => r.length),
       );
     }
+    // DP-391: received e-mails of the caller's mailboxes not opened in the CRM yet.
+    let unreadCount = 0;
+    if (mine.length && reviewSites.length) {
+      unreadCount = await access.crmData({ siteIds: reviewSites, includePlatform: false }, (tx) =>
+        tx.crmEmailMessage
+          .findMany({
+            where: { siteId: { in: reviewSites }, OR: unreadWhere(mine) },
+            select: { id: true },
+            take: 1000,
+          })
+          .then((r) => r.length),
+      );
+    }
+    const { mode: sendMode } = await this.sendPolicy.policy((fn) => access.staffData(fn));
     let failedSends = 0;
     if (connect.size) {
       failedSends = await access.crmData({ siteIds: [...connect], includePlatform: false }, (tx) =>
@@ -558,6 +618,8 @@ export class CrmEmailService {
         mine: mine.length,
         reviewCount,
         failedSends,
+        unreadCount,
+        sendMode,
         setupProblems: this.config.problems.length,
       },
     });
@@ -597,10 +659,12 @@ export class CrmEmailService {
           providers.some((p) => p.configured),
         problems: setupDetails ? this.config.problems.map((p) => ({ ...p })) : [],
         redirectUri: setupDetails ? this.config.redirectUri : null,
-        sendRestricted: this.config.sendAllowlist !== null,
+        sendRestricted: sendMode === "TEST",
+        sendMode,
         canManageSetup: setupDetails,
       },
       failedSends,
+      unreadCount,
     };
   }
 
@@ -864,6 +928,21 @@ export class CrmEmailService {
     return page;
   }
 
+  /**
+   * DP-391: the caller opened a received e-mail — its copies in the caller's own mailboxes become
+   * read (email_message_mark_read checks ownership, site and direction). Nothing at the provider.
+   * Not audited per message (opening it is: email.message_viewed).
+   */
+  async markRead(ctx: RequestContext, rawId: string): Promise<CrmEmailReadResponse> {
+    const access = await this.access.begin(ctx);
+    if (access.sitesWith(MAILBOX_CONNECT).length === 0) {
+      await access.require(MAILBOX_CONNECT, { scope: "platform" }, { type: "crm_email", id: null });
+    }
+    const id = this.people.id(rawId);
+    const updated = await access.staffData((tx) => sqlMessageMarkRead(tx, id));
+    return { updated };
+  }
+
   async message(ctx: RequestContext, rawId: string): Promise<CrmEmailMessageResponse> {
     const access = await this.access.begin(ctx);
     await this.anyAccess(access);
@@ -954,7 +1033,18 @@ export class CrmEmailService {
     const direction = folder === "inbox" ? "INBOUND" : "OUTBOUND";
     const page = mine.size
       ? await access.crmData({ siteIds, includePlatform: false }, async (tx) => {
-          const rows: (SummaryRow & {
+          const boxes: { id: string; connectedAt: Date }[] = await tx.crmMailbox.findMany({
+            where: { id: { in: [...mine] } },
+            select: { id: true, connectedAt: true },
+          });
+          const since = new Map(boxes.map((b) => [b.id, b.connectedAt]));
+          const rows: (Omit<SummaryRow, "mailboxes"> & {
+            mailboxes: {
+              direction: "INBOUND" | "OUTBOUND";
+              mailboxId: string;
+              readAt: Date | null;
+              detachedAt: Date | null;
+            }[];
             links: { confirmed: boolean }[];
             sentFromCrm: boolean;
           })[] = await tx.crmEmailMessage.findMany({
@@ -974,6 +1064,9 @@ export class CrmEmailService {
             take: CRM_EMAIL_FOLDER_PAGE_SIZE + 1,
             select: {
               ...SUMMARY_SELECT,
+              mailboxes: {
+                select: { direction: true, mailboxId: true, readAt: true, detachedAt: true },
+              },
               links: { select: { confirmed: true } },
               sentFromCrm: true,
             },
@@ -985,6 +1078,7 @@ export class CrmEmailService {
               linked: r.links.some((l) => l.confirmed),
               suggestions: r.links.filter((l) => !l.confirmed).length,
               sentFromCrm: r.sentFromCrm,
+              unread: folder === "inbox" && isUnread(r.sentAt, r.mailboxes, since),
             })),
             nextCursor:
               rows.length > CRM_EMAIL_FOLDER_PAGE_SIZE && last

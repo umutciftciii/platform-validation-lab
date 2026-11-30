@@ -1534,7 +1534,9 @@ describe("CRM-1 static rules", () => {
     // DP-365: the two callback pages moved to the (oauth-return) group (still scanned) and the
     // shared OAuth return helper (+1).
     // EMAIL-SETUP E2: the IMAP / SMTP account wizard (+1).
-    expect(files.length).toBe(63);
+    // DP-391: the Inbox, Sent, To link, Sending status and E-mail settings pages, the mail client
+    // screen and its browser actions (+7).
+    expect(files.length).toBe(70);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });

@@ -236,6 +236,18 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         ready: true,
         ownerOnly: true,
       },
+      {
+        // DP-391 (ADR-032 D24): the platform's send policy (System administration → E-mail
+        // sending): TEST / LIVE and the allowed recipients.
+        id: "emailSending",
+        slug: "owner/email-sending",
+        href: "/owner/email-sending",
+        label: en.nav.items.emailSending.label,
+        icon: "inbox",
+        summary: en.nav.items.emailSending.summary,
+        ready: true,
+        ownerOnly: true,
+      },
     ],
   },
 ];

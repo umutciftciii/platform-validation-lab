@@ -15,6 +15,7 @@ import {
   type CrmEmailLinksResponse,
   type CrmEmailPersonCreateInput,
   type CrmEmailPersonCreatedResponse,
+  type CrmEmailReadResponse,
   type CrmEmailSendInput,
   type CrmEmailSendResponse,
   type CrmImapConnectResponse,
@@ -210,3 +211,31 @@ export const imapTest = (body: CrmImapSettingsInput) =>
 /** The same check, then the mailbox connected or its settings saved. */
 export const imapConnect = (body: CrmImapSettingsInput) =>
   call<CrmImapConnectResponse>("POST", `${ADMIN_CRM_EMAIL_API}/imap/connect`, body);
+
+// --- DP-391 (ADR-032 D24): the mail client --------------------------------------------------------
+
+/** The caller opened a received e-mail: their own copies of it become read (nothing at the provider). */
+export const markEmailRead = (messageId: string) =>
+  call<CrmEmailReadResponse>("POST", `${ADMIN_CRM_EMAIL_API}/messages/${enc(messageId)}/read`);
+
+/**
+ * DP-391: the recipients a send refused because of the TEST send mode, from the refusal's details
+ * (`to.N` / `cc.N` with `recipient_not_allowed`), in the order they were sent. [] for any other
+ * refusal.
+ */
+export function blockedRecipients(
+  details: readonly { path: string; rule: string }[] | undefined,
+  to: readonly string[],
+  cc: readonly string[],
+): string[] {
+  const out: string[] = [];
+  for (const d of details ?? []) {
+    if (d.rule !== "recipient_not_allowed") continue;
+    const m = /^(to|cc)\.(\d+)$/.exec(d.path);
+    if (!m) continue;
+    const list = m[1] === "to" ? to : cc;
+    const address = list[Number(m[2])];
+    if (address && !out.includes(address)) out.push(address);
+  }
+  return out;
+}

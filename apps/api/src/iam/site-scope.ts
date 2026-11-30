@@ -298,6 +298,9 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
   // EMAIL-SETUP E1 (ADR-032 D20): the platform's OAuth clients of the e-mail integration; no site
   // (and no table privilege for dp_app: SECURITY DEFINER functions only).
   EmailProviderSetting: {},
+  // DP-391: the platform's send policy and allowed recipients (no relation, no site).
+  EmailSendPolicy: {},
+  EmailSendAllowEntry: {},
   AiProviderSetting: {
     defaultModel: { model: "AiModel", list: false },
   },

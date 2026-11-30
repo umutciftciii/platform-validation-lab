@@ -152,6 +152,57 @@ export const owner = {
     unreachable: "The admin API cannot be reached.",
     failed: "The request failed. Try again in a moment.",
   },
+  // DP-391 (ADR-032 D24): System administration → E-mail sending (the send policy).
+  emailSending: {
+    title: "E-mail sending",
+    description:
+      "Who CRM e-mail may be sent to. Test mode sends only to the allowed recipients; live mode to any valid address. The same rule applies to Gmail, Microsoft 365 and IMAP / SMTP accounts.",
+    loadError: "The send policy could not be loaded.",
+    mode: "Send mode",
+    modes: {
+      TEST: "Test mode",
+      LIVE: "Live sending",
+    },
+    modeText: {
+      TEST: "Only the allowed addresses and domains below receive e-mail. Every other recipient is refused before anything is sent.",
+      LIVE: "Staff send from their own connected accounts to any valid address. Account permissions, provider limits, the send history and the duplicate-send protection still apply.",
+    },
+    current: "Current mode",
+    neverChanged: "Never changed (test mode by default).",
+    lastChanged: "Last changed {date} · {who}",
+    switchTo: { TEST: "Switch to test mode", LIVE: "Switch to live mode" },
+    confirmLive:
+      "Switch to live mode? From now on staff can send CRM e-mail to any valid address from their connected accounts.",
+    confirmTest:
+      "Switch to test mode? From now on only the allowed recipients below receive CRM e-mail.",
+    reason: "Reason for the change",
+    reasonHint: "Recorded in the protected audit trail (at least 3 characters).",
+    reasonRequired: "Enter a reason (at least 3 characters).",
+    modeSaved: "Saved. The new mode applies to the next send.",
+    allowList: "Allowed recipients (test mode)",
+    allowListText:
+      "Addresses (name@example.com) or whole domains (@example.com). In live mode this list is not applied.",
+    entry: "Address or @domain",
+    entryPlaceholder: "name@example.com or @example.com",
+    add: "Add",
+    added: "Added.",
+    remove: "Remove",
+    removed: "Removed.",
+    removeConfirm: "Remove {entry} from the allowed recipients?",
+    source: { database: "Saved here", environment: "Environment (.env)" },
+    environmentNote:
+      "Entries from the deployment's environment (DP_EMAIL_SEND_ALLOWLIST) apply in test mode too and are changed only there.",
+    emptyList: "The list is empty: in test mode no recipient receives e-mail.",
+    invalidEntry: "Enter an address (name@example.com) or a domain (@example.com).",
+    transport: "Synchronisation: {state}",
+    rules: {
+      stale_version: "The mode was changed meanwhile. Reload the page and try again.",
+      entry_exists: "This entry is already on the list.",
+      list_full: "The list is full (500 entries).",
+      entry_not_saved: "This entry is not saved here.",
+    },
+    toIntegrations: "E-mail integrations",
+  },
   // EMAIL-SETUP E1 (DP-368, ADR-032 D20): System administration → E-mail integrations.
   emailIntegrations: {
     title: "E-mail integrations",
@@ -173,7 +224,7 @@ export const owner = {
     moduleOff: "Off",
     moduleLink: "Module switches",
     environmentNote:
-      "Synchronisation, the encryption key, the redirect origin and the send allow-list stay in the deployment's environment. A client saved here takes precedence over the environment's; removing it falls back to the environment.",
+      "Synchronisation, the encryption key and the redirect origin stay in the deployment's environment. A client saved here takes precedence over the environment's; removing it falls back to the environment. Who e-mail may be sent to: E-mail sending.",
     redirect: "Redirect URI",
     redirectText:
       "Register this address as an authorised redirect URI in both OAuth applications (Google Cloud Console and Microsoft Entra).",
@@ -197,7 +248,13 @@ export const owner = {
     },
     usable: "Ready for connecting",
     notUsable: "Not usable",
-    environmentToo: "The environment defines a client too; the one saved here is used.",
+    /** DP-387: which client is used, by where clients are defined. */
+    sourceHint: {
+      environment:
+        "The environment's client is used. A client saved here would take precedence over it.",
+      both: "The client saved here is used; if it is removed, the environment's client is used.",
+      database: "The client saved here is used.",
+    },
     problem: {
       secret_unreadable:
         "The saved client secret cannot be decrypted with the current encryption key. Save the secret again.",

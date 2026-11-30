@@ -609,3 +609,87 @@ export async function sqlProviderRemove(
   const outcome = (["removed", "refused", "stale", "none"] as const).find((o) => o === r?.outcome);
   return { outcome: outcome ?? "refused", version: r?.version ?? null };
 }
+
+// --- DP-391 (ADR-032 D24): the send policy and read state ---------------------------------------
+
+export interface StoredSendPolicy {
+  mode: "TEST" | "LIVE";
+  /** Null while nothing was ever chosen (TEST). */
+  version: number | null;
+  updatedById: string | null;
+  updatedAt: Date | null;
+}
+
+export interface StoredAllowEntry {
+  entry: string;
+  createdById: string;
+  createdAt: Date;
+}
+
+/** The policy in force (TEST when nothing is stored); needs no session. */
+export async function sqlSendPolicy(tx: Db): Promise<StoredSendPolicy> {
+  const rows = await tx.$queryRaw<
+    { mode: string; version: number | null; updated_by: string | null; updated_at: Date | null }[]
+  >`SELECT mode, version, updated_by, updated_at FROM email_send_policy_state()`;
+  const r = rows[0];
+  return {
+    mode: r?.mode === "LIVE" ? "LIVE" : "TEST",
+    version: r?.version === null || r?.version === undefined ? null : Number(r.version),
+    updatedById: r?.updated_by ?? null,
+    updatedAt: r?.updated_at ?? null,
+  };
+}
+
+/** The platform's allowed addresses and domains; needs no session. */
+export async function sqlSendAllowEntries(tx: Db): Promise<StoredAllowEntry[]> {
+  const rows = await tx.$queryRaw<{ entry: string; created_by: string; created_at: Date }[]>`
+    SELECT entry, created_by, created_at FROM email_send_allow_entries()`;
+  return rows.map((r) => ({ entry: r.entry, createdById: r.created_by, createdAt: r.created_at }));
+}
+
+export type SendModeOutcome = "saved" | "unchanged" | "refused" | "stale";
+
+/** Sets the mode (the system owner's session context only). */
+export async function sqlSendModeSet(
+  tx: Db,
+  mode: "TEST" | "LIVE",
+  version: number | null,
+): Promise<{ outcome: SendModeOutcome; version: number | null }> {
+  const rows = await tx.$queryRaw<{ r: { outcome?: string; version?: number | null } | null }[]>`
+    SELECT email_send_policy_set_mode(${mode}, ${version}::int) AS "r"`;
+  const r = rows[0]?.r ?? null;
+  const outcome = (["saved", "unchanged", "refused", "stale"] as const).find(
+    (o) => o === r?.outcome,
+  );
+  return { outcome: outcome ?? "refused", version: r?.version ?? null };
+}
+
+export type AllowAddOutcome = "added" | "exists" | "full" | "invalid" | "refused";
+
+/** Adds an allowed entry (the system owner's session context only). */
+export async function sqlSendAllowAdd(tx: Db, entry: string): Promise<AllowAddOutcome> {
+  const rows = await tx.$queryRaw<{ r: { outcome?: string } | null }[]>`
+    SELECT email_send_allow_add(${entry}) AS "r"`;
+  const o = rows[0]?.r?.outcome;
+  return (
+    (["added", "exists", "full", "invalid", "refused"] as const).find((x) => x === o) ?? "refused"
+  );
+}
+
+/** Removes a saved entry (the system owner's session context only). */
+export async function sqlSendAllowRemove(
+  tx: Db,
+  entry: string,
+): Promise<"removed" | "none" | "refused"> {
+  const rows = await tx.$queryRaw<{ r: { outcome?: string } | null }[]>`
+    SELECT email_send_allow_remove(${entry}) AS "r"`;
+  const o = rows[0]?.r?.outcome;
+  return (["removed", "none", "refused"] as const).find((x) => x === o) ?? "refused";
+}
+
+/** Marks the caller's own copies of a received e-mail read (the staff session context). */
+export async function sqlMessageMarkRead(tx: Db, messageId: string): Promise<number> {
+  const rows = await tx.$queryRaw<{ n: number }[]>`
+    SELECT email_message_mark_read(${messageId}::uuid) AS "n"`;
+  return Number(rows[0]?.n ?? 0);
+}

@@ -142,8 +142,10 @@ const OVERVIEW: CrmEmailOverviewResponse = {
     redirectUri: "https://admin.dream.test/crm/email/callback",
     canManageSetup: true,
     sendRestricted: false,
+    sendMode: "LIVE",
   },
   failedSends: 0,
+  unreadCount: 0,
 };
 
 const summary = (over: Record<string, unknown> = {}) => ({
@@ -235,7 +237,10 @@ function html(node: ReactElement, locale: AdminLocale = "en"): string {
   return renderToStaticMarkup(<LocaleProvider locale={locale}>{node}</LocaleProvider>);
 }
 
-const { default: EmailIntegrationPage } = await import("../app/(console)/crm/email/page");
+// DP-391: the accounts are on E-mail settings; the review list is the "To link" mailbox view.
+const { default: EmailSettingsPage } = await import("../app/(console)/crm/email/settings/page");
+const { default: ReviewPage } = await import("../app/(console)/crm/email/review/page");
+const { default: InboxPage } = await import("../app/(console)/crm/email/inbox/page");
 const { default: EmailMessagePage } = await import("../app/(console)/crm/email/messages/[id]/page");
 const { EmailThreads, MessageBody } = await import("../components/crm/email-parts");
 const { frameDocument } = await import("../lib/crm-email-frame");
@@ -254,17 +259,17 @@ const page = async (locale: AdminLocale = "en") => {
   ui.locale = locale;
   reads.set(ADMIN_CRM_EMAIL_API, OVERVIEW);
   reads.set(`${ADMIN_CRM_EMAIL_API}/review`, REVIEW);
-  // CRM R3: the page opens on the inbox when the caller has a mailbox; the review list is a tab.
-  return html(
-    await EmailIntegrationPage({ searchParams: Promise.resolve({ view: "review" }) } as never),
-    locale,
+  // DP-391: E-mail settings (accounts) and the "To link" view (the review list).
+  return (
+    html(await EmailSettingsPage(), locale) +
+    html(await ReviewPage({ searchParams: Promise.resolve({}) } as never), locale)
   );
 };
 
 describe("CRM-6 the e-mail integration page", () => {
   it("shows the providers (one not configured), the mailboxes and the review list", async () => {
     const out = await page();
-    expect(out).toContain("E-mail integration");
+    expect(out).toContain("E-mail settings");
     expect(out).toContain("Gmail / Google Workspace");
     expect(out).toContain("Not available yet: your administrator has not set up this provider.");
     expect(out).toContain("Connect with Gmail");
@@ -289,27 +294,28 @@ describe("CRM-6 the e-mail integration page", () => {
     );
     expect(out).toContain("Last successful sync");
     expect(out).toContain("about every 5 minutes");
-    expect(out).toContain("Waiting for a link");
-    expect(out).toContain("Shared One");
-    expect(out).toContain(`/crm/email/messages/${MSG2}`);
+    expect(out).toContain("To link");
+    expect(out).toContain("Suggested: Shared One");
+    expect(out).toContain(`/crm/email/review?m=${MSG2}`);
   });
 
   it("is translated into Turkish", async () => {
     const out = await page("tr");
-    expect(out).toContain("E-posta entegrasyonu");
+    expect(out).toContain("E-posta ayarları");
     expect(out).toContain("Henüz kullanılamıyor");
     expect(out).toContain("Gmail ile bağlan");
     expect(out).toContain("Hesaplarım");
     expect(out).toContain("Microsoft 365 ile bağlan");
     expect(out).toContain("Yeniden onayınız gerekiyor");
-    expect(out).toContain("İlişkilendirme bekleyenler");
+    expect(out).toContain("Bağlantı bekleyen");
   });
 
   it("does not exist while the module is off (no menu, no page)", async () => {
     ui.emailTracking = false;
-    await expect(
-      EmailIntegrationPage({ searchParams: Promise.resolve({}) } as never),
-    ).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(InboxPage({ searchParams: Promise.resolve({}) } as never)).rejects.toThrow(
+      "NEXT_NOT_FOUND",
+    );
+    await expect(EmailSettingsPage()).rejects.toThrow("NEXT_NOT_FOUND");
     const nav = html(<CrmNav email={false} />);
     expect(nav).not.toContain("/crm/email");
     expect(html(<CrmNav email />)).toContain('href="/crm/email"');
@@ -317,10 +323,7 @@ describe("CRM-6 the e-mail integration page", () => {
 
   it("says when synchronisation is not configured in the deployment", async () => {
     reads.set(ADMIN_CRM_EMAIL_API, { ...OVERVIEW, transport: "off", syncIntervalSeconds: 0 });
-    reads.set(`${ADMIN_CRM_EMAIL_API}/review`, { items: [], nextCursor: null });
-    const out = html(
-      await EmailIntegrationPage({ searchParams: Promise.resolve({ view: "review" }) } as never),
-    );
+    const out = html(await EmailSettingsPage());
     expect(out).toContain("Synchronisation is not configured in this deployment");
   });
 });
