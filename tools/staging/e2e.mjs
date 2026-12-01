@@ -106,8 +106,10 @@ const raw = (method, params = {}, sessionId) =>
     ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
 
+const contexts = [];
 async function newPage() {
   const { result: ctx } = await raw("Target.createBrowserContext", { disposeOnDetach: true });
+  contexts.push(ctx.browserContextId);
   const { result: t } = await raw("Target.createTarget", {
     url: "about:blank",
     browserContextId: ctx.browserContextId,
@@ -191,6 +193,18 @@ async function pageCheck(page, flow, url, name, w, expect = 200) {
   );
   if (w === 390 || w === 1440) await page.shot(`${flow}-${name.replace(/\W+/g, "_")}-${w}`);
   return { st, l };
+}
+
+/** Waits until `expr` is true in the page (a navigation has committed and rendered), up to `ms`. */
+async function waitFor(page, expr, ms = 20000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const ok = await page
+      .eval(`document.readyState === 'complete' && !!(${expr})`)
+      .catch(() => false);
+    if (ok || Date.now() > end) return ok;
+    await pause(400);
+  }
 }
 
 async function loginUi(page, user, lang = "en") {
@@ -861,6 +875,14 @@ pass("8-crm", "sales-bv signs in (UI)", await loginUi(sales, "sales-bv", "tr"));
 // so the staging users stay as they were.
 {
   const F = "12-adm1";
+  // Its own browser context, signed in now and in front. The pages of flows 1–11 are closed first:
+  // with dozens of contexts left open, the headless browser stopped running new pages' scripts
+  // (streamed content and client components never appeared); a fresh browser always passed.
+  for (const id of contexts.splice(0))
+    await raw("Target.disposeBrowserContext", { browserContextId: id });
+  const pub = await newPage();
+  pass(F, "publisher signs in (fresh context)", await loginUi(pub, "publisher", "tr"));
+  await pub.send("Page.bringToFront");
   const sites = (await pub.api("GET", "/api/v1/admin/sites")).json?.sites ?? [];
   const idOf = (k) => sites.find((x) => x.key === k)?.id;
   pass(
@@ -886,7 +908,20 @@ pass("8-crm", "sales-bv signs in (UI)", await loginUi(sales, "sales-bv", "tr"));
       ])
         await pageCheck(pub, F, `${AD}${u}`, `${n} ${lang}`, w);
     await pub.viewport(1440);
-    await pub.go(`${AD}/`, 6000);
+    await pub.go(`${AD}/`, 1000);
+    // ADM-1 closeout: wait for the overview itself (a fixed pause read the previous page when the
+    // shared host was slow after the long run).
+    if (
+      !(await waitFor(pub, `location.pathname === '/' && document.querySelector('#kpi-title')`))
+    ) {
+      const d = await pub.eval(
+        `({ href: location.href, ready: document.readyState, title: document.title, dialogs: document.querySelectorAll('dialog[open]').length, body: (document.body?.innerText ?? '').slice(0, 300) })`,
+      );
+      console.log(
+        `DIAG overview ${lang}: ${JSON.stringify(d)} docStatus ${pub.docStatus} errors ${JSON.stringify(pub.errors.slice(-3))}`,
+      );
+      await pub.shot(`${F}-diag-overview-${lang}`);
+    }
     const view = await pub.eval(
       `({ main: document.querySelector('main')?.innerText ?? '', nav: document.querySelector('nav')?.innerText ?? '' })`,
     );
@@ -987,8 +1022,15 @@ pass("8-crm", "sales-bv signs in (UI)", await loginUi(sales, "sales-bv", "tr"));
       sameSite: "Lax",
     });
     await pub.viewport(lang === "tr" ? 390 : 1440);
-    await pub.go(`${AD}/staff`, 4000);
+    await pub.go(`${AD}/staff`, 1000);
     const sel = JSON.stringify(`button[aria-label="${label}"]`);
+    if (!(await waitFor(pub, `location.pathname === '/staff' && document.querySelector(${sel})`))) {
+      const d = await pub.eval(
+        `({ href: location.href, ready: document.readyState, labels: [...document.querySelectorAll('button[aria-label]')].map(b => b.getAttribute('aria-label')).filter(l => /Read Only/.test(l)) })`,
+      );
+      console.log(`DIAG staff ${label}: ${JSON.stringify(d)}`);
+    }
+    await pause(1500); // hydration of the client components
     const clicked = await pub.eval(
       `(() => { const b = document.querySelector(${sel}); if (!b) return false; b.click(); return true; })()`,
     );
@@ -1024,6 +1066,7 @@ pass("8-crm", "sales-bv signs in (UI)", await loginUi(sales, "sales-bv", "tr"));
   };
   const roPage = await newPage();
   await loginUi(roPage, "readonly", "en");
+  await pub.send("Page.bringToFront");
   const s1 = await act(
     `${target?.displayName} hesabını askıya al`,
     "ADM-1 staging kabulü: geçici askıya alma",
@@ -1046,7 +1089,7 @@ pass("8-crm", "sales-bv signs in (UI)", await loginUi(sales, "sales-bv", "tr"));
   pass(
     F,
     "UI reactivate (1440 px, en)",
-    after2?.status === "ACTIVE" && !!after2?.actions?.suspend,
+    /active again/i.test(s2) && after2?.status === "ACTIVE" && !!after2?.actions?.suspend,
     `${s2}; status ${after2?.status}`,
   );
   const s3 = await act(
