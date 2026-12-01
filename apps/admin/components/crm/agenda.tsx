@@ -91,7 +91,7 @@ export function Agenda({
     upcoming: `/crm/calendar?view=week&date=${data.today}`,
     mine: "/crm/tasks",
     overdue: "/crm/tasks?view=overdue",
-    notifications: "/crm/notifications",
+    notifications: "/notifications?state=unread",
   };
   return (
     <section aria-label={t("crmTasks.agenda.label")} className="space-y-6">

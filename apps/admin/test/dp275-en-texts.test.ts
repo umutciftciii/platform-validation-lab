@@ -267,6 +267,11 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     const dp391 = (k: string) =>
       k.startsWith("owner.emailSending.") || k.startsWith("nav.items.emailSending.");
     expect(Object.keys(before).filter(dp391)).toEqual([]);
+    // DP-404 (ADR-034) adds the notification center (one module, notifications.*) and the
+    // account menu's link to its settings; no existing text changes.
+    const dp404 = (k: string) =>
+      k.startsWith("notifications.") || k === "userMenu.notificationSettings";
+    expect(Object.keys(before).filter(dp404)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -283,7 +288,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !crmR4(k) &&
           !a1(k) &&
           !e1(k) &&
-          !dp391(k),
+          !dp391(k) &&
+          !dp404(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

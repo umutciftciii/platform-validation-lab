@@ -81,7 +81,7 @@ export const crmTasks: Messages["crmTasks"] = {
     peopleOfCompany: "Bu firmanın kişileri:",
     remove: "Kaldır",
     timeZoneHint: "Amsterdam saati (CET/CEST).",
-    remindHint: "Son tarihte veya öncesinde; CRM bildirimlerinde gösterilir.",
+    remindHint: "Son tarihte veya öncesinde; bildirimlerinizde (zil) gösterilir.",
     noReminder: "Hatırlatma yok",
     remindPresets: {
       atDue: "Son tarih saatinde",
@@ -151,32 +151,6 @@ export const crmTasks: Messages["crmTasks"] = {
     legendTask: "Görev (son tarih saati)",
     tasksTruncated: "Bu dönemde son tarihi olan görevlerin tamamı gösterilmiyor.",
     tasksFailed: "Görevler yüklenemedi.",
-  },
-  notifications: {
-    nav: "Bildirimler",
-    navUnread: "Bildirimler, {count} okunmamış",
-    title: "Bildirimler",
-    description:
-      "Toplantı ve görevlerinizin hatırlatmaları: yaklaşan toplantılar, görev hatırlatmaları ve geciken görevler. Yalnız burada, CRM içinde gösterilir; e-posta veya SMS gönderilmez.",
-    empty: "Bildirim yok.",
-    emptyText:
-      "Sorumlusu olduğunuz bir toplantı veya görevin zamanı geldiğinde hatırlatma burada görünür.",
-    unread: { one: "{count} okunmamış", other: "{count} okunmamış" },
-    markAll: "Tümünü okundu işaretle",
-    markRead: "Okundu işaretle",
-    read: "Okundu",
-    busy: "Kaydediliyor…",
-    failed: "Bildirimler değiştirilemedi. Lütfen tekrar deneyin.",
-    loadError: "Bildirimler yüklenemedi",
-    kinds: {
-      MEETING_REMINDER: "Yaklaşan toplantı",
-      TASK_REMINDER: "Görev hatırlatması",
-      TASK_OVERDUE: "Geciken görev",
-    },
-    meetingAt: "Başlangıç {date}",
-    taskDue: "Son tarih {date}",
-    dueAt: "Hatırlatma zamanı {date}",
-    gone: "Toplantı veya görev artık görüntülenemiyor.",
   },
   agenda: {
     label: "Ajanda",

@@ -1,6 +1,5 @@
 // CRM R4 (DP-354, ADR-032 D19): the task contract's rules and the CRM's calendar days.
 import {
-  CrmNotificationReadInputSchema,
   CrmTaskCreateInputSchema,
   CrmTaskStatusInputSchema,
   CrmTaskUpdateInputSchema,
@@ -57,13 +56,6 @@ describe("CRM R4 task contract", () => {
       CrmTaskUpdateInputSchema.safeParse({ ...rest, version: 2, status: "DONE" }).success,
     ).toBe(false);
     expect(CrmTaskStatusInputSchema.parse({ version: 0, status: "DONE" }).status).toBe("DONE");
-  });
-
-  it("marks given notifications or all as read", () => {
-    expect(CrmNotificationReadInputSchema.safeParse({ all: true }).success).toBe(true);
-    expect(CrmNotificationReadInputSchema.safeParse({ ids: [SITE] }).success).toBe(true);
-    expect(CrmNotificationReadInputSchema.safeParse({ ids: [] }).success).toBe(false);
-    expect(CrmNotificationReadInputSchema.safeParse({ all: false }).success).toBe(false);
   });
 });
 

@@ -31,6 +31,7 @@ import { crmMeetings } from "./crm-meetings/tr";
 import { crmCalendarSync } from "./crm-calendar-sync/tr";
 import { crmTasks } from "./crm-tasks/tr";
 import { account } from "./account/tr";
+import { notifications } from "./notifications/tr";
 import { staff } from "./staff/tr";
 import { owner } from "./owner/tr";
 import { dashboard } from "./dashboard/tr";
@@ -164,6 +165,7 @@ export const tr: Messages = {
     openMenu: "Hesap menüsü",
     menu: "Hesap",
     accountSettings: "Hesap ayarları",
+    notificationSettings: "Bildirim ayarları",
     signingOut: "Oturum kapatılıyor…",
     signOut: "Oturumu kapat",
   },
@@ -437,6 +439,8 @@ export const tr: Messages = {
   crmTasks,
   /** A1 (DP-117, ADR-033): Settings → Account (./account/). */
   account,
+  /** DP-404 (ADR-034): the notification center (./notifications/). */
+  notifications,
   staff,
   owner,
   dashboard,

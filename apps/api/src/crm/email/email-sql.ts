@@ -285,6 +285,10 @@ export async function sqlSyncStore(
     reads?: readonly ReadState[];
   },
 ): Promise<StoreResult> {
+  // DP-404 (ADR-034): tells the database which stream stores this page, for this transaction
+  // only — a new inbound copy of the current stream notifies the mailbox's owner, the history
+  // scan never does. Must run in the same transaction as the store below.
+  await tx.$queryRaw`SELECT notification_email_stream(${input.stream})::text AS "ok"`;
   const rows = await tx.$queryRaw<{ r: StoreResult | null }[]>`
     SELECT email_sync_store_read(${input.mailboxId}::uuid, ${input.lease}::uuid, ${input.stream},
       ${JSON.stringify(input.messages)}::jsonb, ${JSON.stringify(input.state)}::jsonb,

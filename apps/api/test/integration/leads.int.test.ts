@@ -74,9 +74,11 @@ import {
   CrmMeetingConflictsResponseSchema,
   CrmMeetingListResponseSchema,
   CrmMeetingResponseSchema,
+  NotificationCountResponseSchema,
+  NotificationListResponseSchema,
+  NotificationPreferencesResponseSchema,
+  NotificationSummaryResponseSchema,
   CrmAgendaResponseSchema,
-  CrmNotificationCountResponseSchema,
-  CrmNotificationListResponseSchema,
   CrmTaskListResponseSchema,
   CrmTaskResponseSchema,
   ErrorBodySchema,
@@ -439,6 +441,13 @@ async function visible(tx: Prisma.TransactionClient) {
 
 const lastAudit = (action: string) =>
   owner.auditEvent.findFirst({ where: { action }, orderBy: { occurredAt: "desc" } });
+
+/** DP-404: one round of the scheduled reminder worker, as its role (dp_app, no session). */
+async function reminderRound(): Promise<{ made: number; settled: number }> {
+  const rows = await asApp.$queryRaw<{ made: number; settled: number }[]>`
+    SELECT made, settled FROM notification_reminders_run()`;
+  return rows[0]!;
+}
 
 /** DP-076 revision (ADR-017 v2): the super admin (root) assigns a role directly. */
 async function assignRole(
@@ -12284,7 +12293,7 @@ describe("CRM R2 calendar integration: OAuth, queue, sync, conflicts, module swi
   });
 });
 
-describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354)", () => {
+describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354; reminders DP-404)", () => {
   let mgr: Staff; // sales_crm_user @ BV
   let mgr2: Staff; // sales_crm_user @ BV
   let mgrCom: Staff; // sales_crm_user @ CORPORATE
@@ -12318,11 +12327,6 @@ describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354)", 
     const r = await crm(who, "GET", `/tasks?${new URLSearchParams(q).toString()}`);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     return CrmTaskListResponseSchema.parse(r.body);
-  };
-  const notifications = async (who: Staff) => {
-    const r = await crm(who, "GET", "/notifications");
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    return CrmNotificationListResponseSchema.parse(r.body);
   };
 
   beforeAll(async () => {
@@ -12645,7 +12649,7 @@ describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354)", 
     expect((await lastAudit("crm.tasks_viewed"))?.metadata).toBeTruthy();
   });
 
-  it("makes due reminders once per moment, removes stale unread ones, keeps read ones", async () => {
+  it("makes due reminders once per moment in the scheduled round (DP-404), removes stale unread ones, keeps read ones", async () => {
     const who = await staff("r4-remind", [], root.userId, undefined, { memberships: [BV] });
     await assignRole(who, "sales_crm_user", BV);
     const overdue = (await create(mgr, {
@@ -12682,9 +12686,19 @@ describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354)", 
     });
     expect(meetingRes.status, JSON.stringify(meetingRes.body)).toBe(201);
     const meeting = CrmMeetingResponseSchema.parse(meetingRes.body).meeting;
+    const reminderTypes = ["TASK_REMINDER", "TASK_OVERDUE", "MEETING_REMINDER"] as const;
+    const reminders = async () =>
+      NotificationListResponseSchema.parse(
+        (await who.admin("GET", "/notifications")).body,
+      ).notifications.filter((n) => (reminderTypes as readonly string[]).includes(n.type));
 
-    const first = await notifications(who);
-    const kinds = first.notifications.map((n) => [n.kind, n.task?.id ?? n.meeting?.id]);
+    // Nothing is made at read time any more.
+    expect(await reminders()).toEqual([]);
+    expect((await crm(who, "GET", "/notifications")).status).toBe(404);
+    const first = await reminderRound();
+    expect(first.made).toBeGreaterThanOrEqual(3);
+    const made = await reminders();
+    const kinds = made.map((n) => [n.type, n.href.split("/").pop()]);
     expect(kinds).toEqual(
       expect.arrayContaining([
         ["TASK_OVERDUE", overdue.id],
@@ -12692,67 +12706,36 @@ describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354)", 
         ["MEETING_REMINDER", meeting.id],
       ]),
     );
+    expect(made).toHaveLength(3);
     // Overdue replaces the reminder; a reminder ahead is not made yet.
     expect(kinds).not.toContainEqual(["TASK_REMINDER", overdue.id]);
-    expect(first.notifications.some((n) => n.task?.id === notYet.id)).toBe(false);
-    expect(first.unread).toBe(3);
-    expect(first.notifications.find((n) => n.meeting)?.company).toMatchObject({ id: company });
-    // Reading again (list, count, agenda) never makes a second one for the same moment.
-    await notifications(who);
-    const count = CrmNotificationCountResponseSchema.parse(
-      (await crm(who, "GET", "/notifications/count")).body,
+    expect(made.some((n) => n.href.endsWith(notYet.id))).toBe(false);
+    expect(made.find((n) => n.type === "MEETING_REMINDER")?.title).toBe("Soon");
+    // Running again never makes a second one for the same moment; the agenda counts them.
+    await reminderRound();
+    await reminderRound();
+    expect(await reminders()).toHaveLength(3);
+    // The agenda counts the unread task and meeting notifications (assignments included).
+    const agenda = CrmAgendaResponseSchema.parse((await crm(who, "GET", "/agenda")).body);
+    const all = NotificationListResponseSchema.parse(
+      (await who.admin("GET", "/notifications")).body,
     );
-    expect(count.unread).toBe(3);
-    expect((await crm(who, "GET", "/agenda")).status).toBe(200);
-    expect(await owner.crmNotification.count({ where: { userId: who.userId } })).toBe(3);
-    // The database refuses a duplicate and a reminder that is not due.
-    await rejectsDb(
-      owner.crmNotification.create({
-        data: {
-          siteId: BV,
-          userId: who.userId,
-          kind: "TASK_REMINDER",
-          taskId: reminded.id,
-          dueAt: new Date(reminded.remindAt!),
-        },
-      }),
-      /Unique constraint|duplicate key/,
+    expect(agenda.counts.unreadNotifications).toBe(
+      all.notifications.filter(
+        (n) => n.readAt === null && (n.category === "TASKS" || n.category === "MEETINGS"),
+      ).length,
     );
-    await rejectsDb(
-      owner.crmNotification.create({
-        data: {
-          siteId: BV,
-          userId: who.userId,
-          kind: "TASK_REMINDER",
-          taskId: notYet.id,
-          dueAt: new Date(notYet.remindAt!),
-        },
-      }),
-      /made when it is due/,
-    );
-    await rejectsDb(
-      appIn({ staff: mgr.token }, (tx) =>
-        tx.crmNotification.create({
-          data: {
-            siteId: BV,
-            userId: who.userId,
-            kind: "TASK_OVERDUE",
-            taskId: overdue.id,
-            dueAt: new Date(overdue.dueAt),
-          },
-        }),
-      ),
-      /own reminders|row-level security/,
-    );
+    expect(all.notifications.filter((n) => n.type === "TASK_ASSIGNED")).toHaveLength(3);
     // Another staff member sees none of them.
-    expect((await notifications(mgr)).notifications.some((n) => n.task?.id === overdue.id)).toBe(
-      false,
+    const others = NotificationListResponseSchema.parse(
+      (await mgr.admin("GET", "/notifications")).body,
     );
+    expect(others.notifications.some((n) => n.href.endsWith(overdue.id))).toBe(false);
 
     // Mark the meeting's reminder as read; complete the reminded task (its unread reminder goes).
-    const meetingNote = first.notifications.find((n) => n.kind === "MEETING_REMINDER")!;
-    const read = await crm(who, "POST", "/notifications/read", { ids: [meetingNote.id] });
-    expect(CrmNotificationCountResponseSchema.parse(read.body).unread).toBe(2);
+    const meetingNote = made.find((n) => n.type === "MEETING_REMINDER")!;
+    const read = await who.admin("POST", "/notifications/read", { ids: [meetingNote.id] });
+    expect(NotificationCountResponseSchema.parse(read.body)).toMatchObject({ changed: 1 });
     const doneRes = await crm(mgr, "POST", `/tasks/${reminded.id}/status`, {
       status: "DONE",
       version: reminded.version,
@@ -12775,42 +12758,18 @@ describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354)", 
       (await crm(mgr, "POST", `/meetings/${meeting.id}/cancel`, { version: meeting.version }))
         .status,
     ).toBe(200);
-    const after = await notifications(who);
-    expect(after.notifications.some((n) => n.task?.id === reminded.id)).toBe(false);
-    const overdueNotes = after.notifications.filter((n) => n.task?.id === overdue.id);
+    // The round settles the unread reminders that are no longer due (marked read, kept as
+    // history; nothing is deleted) and makes the new moment's notice.
+    const second = await reminderRound();
+    expect(second.settled).toBeGreaterThanOrEqual(2);
+    const after = await reminders();
+    expect(after.filter((n) => n.href.endsWith(reminded.id)).every((n) => n.readAt)).toBe(true);
+    const overdueNotes = after.filter((n) => n.href.endsWith(overdue.id) && n.readAt === null);
     expect(overdueNotes).toHaveLength(1);
-    expect(Date.parse(overdueNotes[0]!.dueAt)).toBe(Date.parse(newDue));
-    expect(after.notifications.find((n) => n.id === meetingNote.id)?.readAt).not.toBeNull();
-    expect(after.unread).toBe(1);
-    // A read reminder is kept and marked once; all at once.
-    await rejectsDb(
-      owner.crmNotification.delete({ where: { id: meetingNote.id } }),
-      /read reminder is kept/,
-    );
-    await rejectsDb(
-      owner.crmNotification.update({ where: { id: meetingNote.id }, data: { readAt: new Date() } }),
-      /only marked as read, once/,
-    );
-    const all = await crm(who, "POST", "/notifications/read", { all: true });
-    expect(CrmNotificationCountResponseSchema.parse(all.body).unread).toBe(0);
-    expect((await lastAudit("crm.notifications_read"))?.metadata).toMatchObject({ all: true });
-    // No text in the table: ids and times only.
-    const cols = Object.keys(
-      await owner.crmNotification.findFirstOrThrow({ where: { userId: who.userId } }),
-    ).sort();
-    expect(cols).toEqual(
-      [
-        "createdAt",
-        "dueAt",
-        "id",
-        "kind",
-        "meetingId",
-        "readAt",
-        "siteId",
-        "taskId",
-        "userId",
-      ].sort(),
-    );
+    expect(Date.parse(overdueNotes[0]!.params.at!)).toBe(Date.parse(newDue));
+    expect(after.filter((n) => n.href.endsWith(overdue.id))).toHaveLength(2);
+    expect(after.find((n) => n.id === meetingNote.id)?.readAt).not.toBeNull();
+    expect(after.filter((n) => n.readAt === null)).toHaveLength(1);
   });
 
   it("reads the agenda: today's and upcoming meetings, my tasks, overdue tasks, upcoming reminders", async () => {
@@ -14506,5 +14465,575 @@ describe("DP-392 / DP-393 read state per copy, CRM ⇄ provider, the copy answer
     expect((await crm(s, "GET", `/email/messages/${randomUUID()}`)).status).toBe(404);
     const view = CrmEmailOverviewResponseSchema.parse((await crm(s, "GET", "/email")).body);
     expect(view.reviewCount).toBeLessThanOrEqual(CRM_EMAIL_REVIEW_COUNT_MAX + 1);
+  });
+});
+
+describe("DP-404 the notification center: events, isolation, no duplicates, e-mail streams, reminders, read state, switches (ADR-034)", () => {
+  interface FakeServer {
+    nextAccount(provider: "GMAIL" | "MICROSOFT", address: string, grant?: { send?: boolean }): void;
+    deliver(address: string, message: Record<string, unknown>): string;
+    failNext(address: string, code: string): void;
+  }
+  interface SyncService {
+    runOnce(): Promise<{ pages: number; stored: number; failed: number; reauth: number }>;
+  }
+  let fake: FakeServer;
+  let sync: SyncService;
+  let a: Staff; // sales_crm_user @ BV
+  let b: Staff; // sales_crm_user @ BV
+  let c: Staff; // sales_crm_user @ CORPORATE
+  let editor: Staff; // site_admin @ BV: no customer data
+  let company: string;
+  const PARTNER = "partner@client-dp404.example";
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const mine = async (who: Staff, q: Record<string, string> = {}) => {
+    const qs = new URLSearchParams(q).toString();
+    const r = await who.admin("GET", `/notifications${qs ? `?${qs}` : ""}`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return NotificationListResponseSchema.parse(r.body);
+  };
+  const summary = async (who: Staff) => {
+    const r = await who.admin("GET", "/notifications/summary");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return NotificationSummaryResponseSchema.parse(r.body);
+  };
+  const ofType = async (who: Staff, type: string) =>
+    owner.notification.findMany({ where: { userId: who.userId, type: type as never } });
+  const task = async (who: Staff, ownerUserId: string, title = "DP-404 task") => {
+    const r = await crm(who, "POST", "/tasks", {
+      siteId: BV,
+      title,
+      companyId: company,
+      ownerUserId,
+      dueAt: at(48),
+      priority: "NORMAL",
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return CrmTaskResponseSchema.parse(r.body).task;
+  };
+  const switchModule = async (enabled: boolean) => {
+    await owner.$executeRaw`UPDATE "PlatformModuleState"
+      SET "enabled" = ${enabled}, "version" = "version" + 1, "reason" = 'DP-404 integration test'
+      WHERE "moduleKey" = 'email_tracking'`;
+  };
+  const connectOAuth = async (who: Staff, address: string) => {
+    fake.nextAccount("GMAIL", address, { send: true });
+    const start = await crm(who, "POST", "/email/connect", { siteId: BV, provider: "GMAIL" });
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    const url = new URL(CrmEmailConnectResponseSchema.parse(start.body).authorizeUrl);
+    const back = await crm(who, "POST", "/email/callback", {
+      state: url.searchParams.get("state"),
+      code: url.searchParams.get("code"),
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    return CrmEmailCallbackResponseSchema.parse(back.body).mailbox.id;
+  };
+  const message = (to: string, over: Record<string, unknown>) => ({
+    providerThreadId: null,
+    internetMessageId: null,
+    subject: "DP-404",
+    from: { address: PARTNER, name: "Partner 404" },
+    to: [to],
+    cc: [],
+    sentAt: new Date(Date.now() - 86_400_000),
+    sent: null,
+    bodyText: "Metin",
+    bodyHtml: null,
+    attachments: [],
+    ...over,
+  });
+  const due = (id: string) =>
+    owner.crmMailbox.update({
+      where: { id },
+      data: { nextSyncAt: new Date(Date.now() - 1000), historyNextAt: new Date(Date.now() - 1000) },
+    });
+
+  beforeAll(async () => {
+    a = await staff("n404-a", [], root.userId, undefined, { memberships: [BV] });
+    b = await staff("n404-b", [], root.userId, undefined, { memberships: [BV] });
+    c = await staff("n404-c", [], root.userId, undefined, { memberships: [COM] });
+    editor = await staff("n404-editor", [{ role: "site_admin", site: BV }], root.userId);
+    await assignRole(a, "sales_crm_user", BV);
+    await assignRole(b, "sales_crm_user", BV);
+    await assignRole(c, "sales_crm_user", COM);
+    const r = await crm(a, "POST", "/companies", { siteId: BV, name: "DP-404 Lubes" });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    company = CrmCompanyResponseSchema.parse(r.body).company.id;
+    const adapters = app.get("DP_MAIL_ADAPTERS") as { fake: FakeServer | null };
+    fake = adapters.fake as FakeServer;
+    const mod = (await import(
+      pathToFileURL(path.join(API_DIR, "dist/crm/email/email-sync.service.js")).href
+    )) as { EmailSyncService: unknown };
+    sync = (app as unknown as { get(t: unknown): SyncService }).get(mod.EmailSyncService);
+  });
+
+  afterAll(async () => {
+    await switchModule(false);
+  });
+
+  it("notifies the responsible staff member once per event, never the one who acted; each sees only their own", async () => {
+    const t = await task(a, b.userId, "Assigned to b");
+    await task(a, a.userId, "Own task");
+    const bAssigned = await ofType(b, "TASK_ASSIGNED");
+    expect(bAssigned.map((n) => n.entityId)).toEqual([t.id]);
+    expect(bAssigned[0]).toMatchObject({
+      category: "TASKS",
+      siteId: BV,
+      href: `/crm/tasks/${t.id}`,
+      readAt: null,
+    });
+    expect(await ofType(a, "TASK_ASSIGNED")).toEqual([]);
+    // A change that is not of the responsible staff member makes nothing new.
+    const edit = await crm(a, "POST", `/tasks/${t.id}`, {
+      title: "Assigned to b (renamed)",
+      companyId: company,
+      ownerUserId: b.userId,
+      dueAt: t.dueAt,
+      priority: "HIGH",
+      version: t.version,
+    });
+    expect(edit.status, JSON.stringify(edit.body)).toBe(200);
+    expect(await ofType(b, "TASK_ASSIGNED")).toHaveLength(1);
+    // The list reads the title as b sees it now; a has none of b's.
+    const list = await mine(b, { category: "TASKS" });
+    const item = list.notifications.find((n) => n.href.endsWith(t.id))!;
+    expect(item).toMatchObject({
+      type: "TASK_ASSIGNED",
+      title: "Assigned to b (renamed)",
+      site: { key: "BV" },
+      readAt: null,
+    });
+    expect((await mine(a)).notifications.some((n) => n.id === item.id)).toBe(false);
+    // Corporate staff see nothing of the BV site; the title of a record they cannot read is null.
+    expect((await mine(c)).notifications.every((n) => n.site.key === "CORPORATE")).toBe(true);
+
+    // The database: the API role reads its session's rows only, never makes or deletes one,
+    // changes nothing but the read time, and cannot call the maker.
+    const seen = await appIn({ staff: a.token }, (tx) => tx.notification.findMany());
+    expect(seen.every((n) => n.userId === a.userId)).toBe(true);
+    await rejectsDb(
+      appIn({ staff: b.token }, (tx) =>
+        tx.notification.create({
+          data: {
+            userId: b.userId,
+            siteId: BV,
+            category: "TASKS",
+            type: "TASK_ASSIGNED",
+            entityType: "task",
+            entityId: t.id,
+            href: "/crm/tasks/x",
+            dedupeKey: "forged",
+          },
+        }),
+      ),
+      /permission denied/,
+    );
+    await rejectsDb(
+      appIn({ staff: b.token }, (tx) => tx.notification.deleteMany({ where: { id: item.id } })),
+      /permission denied/,
+    );
+    await rejectsDb(
+      appIn({ staff: b.token }, (tx) =>
+        tx.notification.update({ where: { id: item.id }, data: { href: "/elsewhere" } }),
+      ),
+      /only marked read or unread/,
+    );
+    const foreign = await appIn({ staff: a.token }, (tx) =>
+      tx.notification.updateMany({ where: { id: item.id }, data: { readAt: new Date() } }),
+    );
+    expect(foreign.count).toBe(0);
+    await rejectsDb(
+      appIn(
+        { staff: a.token },
+        (tx) =>
+          tx.$queryRaw`SELECT notification_emit(${b.userId}::uuid, ${BV}::uuid,
+          'TASK_ASSIGNED', 'task', ${t.id}::uuid, '/crm/tasks/x', '{}'::jsonb, 'forged')`,
+      ),
+      /permission denied/,
+    );
+    // The same event key twice: the second makes nothing.
+    const twice = await owner.$queryRaw<{ made: boolean }[]>`
+      SELECT notification_emit(${b.userId}::uuid, ${BV}::uuid, 'TASK_ASSIGNED', 'task',
+        ${t.id}::uuid, ${`/crm/tasks/${t.id}`}, '{}'::jsonb, ${bAssigned[0]!.dedupeKey}) AS made`;
+    expect(twice).toEqual([{ made: false }]);
+    expect(await ofType(b, "TASK_ASSIGNED")).toHaveLength(1);
+    // A staff member without a session is refused (401).
+    const anon = await fetch(`${base}/api/v1/admin/notifications/summary`, {
+      headers: { "x-dp-proxy-key": TEST_KEYS.admin },
+    });
+    expect(anon.status).toBe(401);
+  });
+
+  it("tells the staff working a site's leads about a new lead (source only), not a bulk load; the assignee about an assignment", async () => {
+    // A lead as a public form makes it: one row (later blocks moved the privacy notice on, so the
+    // row is written directly; the trigger is the same for every writer).
+    const email = "dp404.lead@client.example";
+    await owner.lead.create({
+      data: {
+        siteId: BV,
+        email,
+        fullName: "Grace 404",
+        company: "Client 404",
+        country: "NL",
+        source: "DOCUMENT_REQUEST",
+        firstRequestAt: new Date(),
+        lastRequestAt: new Date(),
+      },
+    });
+    const lead = await owner.lead.findFirstOrThrow({ where: { email, siteId: BV } });
+    const created = await ofType(a, "LEAD_CREATED");
+    const forLead = created.filter((n) => n.entityId === lead.id);
+    expect(forLead).toHaveLength(1);
+    expect(forLead[0]).toMatchObject({ category: "CRM", href: `/leads/${lead.id}` });
+    expect(forLead[0]!.data).toEqual({ source: "DOCUMENT_REQUEST" });
+    expect(JSON.stringify(forLead)).not.toMatch(/Grace|dp404\.lead|client\.example/);
+    // Corporate staff and a site admin without lead:read hear nothing of it.
+    expect((await ofType(c, "LEAD_CREATED")).some((n) => n.entityId === lead.id)).toBe(false);
+    expect((await ofType(editor, "LEAD_CREATED")).some((n) => n.entityId === lead.id)).toBe(false);
+    const shown = (await mine(a, { category: "CRM" })).notifications.find(
+      (n) => n.href === `/leads/${lead.id}`,
+    )!;
+    expect(shown).toMatchObject({ title: null, params: { source: "DOCUMENT_REQUEST" } });
+    // A bulk load of more than 20 leads in one statement (an import) is not news.
+    const before = await owner.notification.count({ where: { type: "LEAD_CREATED" } });
+    await owner.lead.createMany({
+      data: Array.from({ length: 21 }, (_, i) => ({
+        siteId: BV,
+        email: `dp404.bulk.${i}@client.example`,
+        fullName: `Bulk ${i}`,
+        company: "Bulk Ltd",
+        country: "NL",
+        source: "CONTACT_FORM" as const,
+        firstRequestAt: new Date(),
+        lastRequestAt: new Date(),
+      })),
+    });
+    expect(await owner.notification.count({ where: { type: "LEAD_CREATED" } })).toBe(before);
+    // a assigns it to b: b hears of it, a (the actor) does not.
+    const assigned = await a.admin("POST", `/leads/${lead.id}/workflow`, {
+      version: lead.workflowVersion,
+      assignedToId: b.userId,
+    });
+    expect(assigned.status, JSON.stringify(assigned.body)).toBe(200);
+    expect((await ofType(b, "LEAD_ASSIGNED")).map((n) => n.entityId)).toEqual([lead.id]);
+    expect(await ofType(a, "LEAD_ASSIGNED")).toEqual([]);
+  });
+
+  it("tells the new account owner of a company or a meeting, not the one who set it", async () => {
+    const co = await crm(a, "POST", "/companies", {
+      siteId: BV,
+      name: "DP-404 Owned",
+      ownerUserId: b.userId,
+    });
+    expect(co.status, JSON.stringify(co.body)).toBe(201);
+    const id = CrmCompanyResponseSchema.parse(co.body).company.id;
+    const owned = (await mine(b, { category: "CRM" })).notifications.find((n) =>
+      n.href.endsWith(id),
+    );
+    expect(owned).toMatchObject({ type: "COMPANY_OWNER_ASSIGNED", title: "DP-404 Owned" });
+    const m = await crm(a, "POST", "/meetings", {
+      siteId: BV,
+      title: "DP-404 meeting",
+      startsAt: at(30),
+      endsAt: at(31),
+      ownerUserId: b.userId,
+      companyId: company,
+      personIds: [],
+      allowConflict: true,
+    });
+    expect(m.status, JSON.stringify(m.body)).toBe(201);
+    expect((await ofType(b, "MEETING_ASSIGNED")).length).toBe(1);
+    expect(await ofType(a, "MEETING_ASSIGNED")).toEqual([]);
+  });
+
+  it("new inbound e-mail of the current stream notifies the mailbox's owner once; the history scan never", async () => {
+    const owner404 = await staff("n404-mail", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(owner404, "sales_crm_user", BV);
+    await switchModule(true);
+    const ADDR = "n404.mail@dream.test";
+    // 30 old messages wait in the mailbox before it is connected: the history scan stores them.
+    for (let i = 0; i < 30; i++) {
+      fake.deliver(
+        ADDR,
+        message(ADDR, { providerMessageId: `n404-old-${i}`, subject: `Old ${i}` }),
+      );
+    }
+    // Other blocks' mailboxes must not take this block's runs.
+    await owner.crmMailbox.updateMany({
+      where: { address: { not: ADDR } },
+      data: {
+        nextSyncAt: new Date(Date.now() + 3_600_000),
+        historyNextAt: new Date(Date.now() + 3_600_000),
+      },
+    });
+    const box = await connectOAuth(owner404, ADDR);
+    for (let i = 0; i < 20; i++) {
+      await due(box);
+      await sync.runOnce();
+      if (
+        (await owner.crmMailbox.findUniqueOrThrow({ where: { id: box } })).historyState === "DONE"
+      )
+        break;
+    }
+    expect((await owner.crmMailbox.findUniqueOrThrow({ where: { id: box } })).historyState).toBe(
+      "DONE",
+    );
+    expect(await owner.crmEmailMailboxMessage.count({ where: { mailboxId: box } })).toBe(30);
+    expect(await ofType(owner404, "EMAIL_RECEIVED")).toEqual([]);
+
+    // New mail arrives: the current stream stores it and its owner hears of it, once.
+    fake.deliver(
+      ADDR,
+      message(ADDR, { providerMessageId: "n404-new", subject: "Fresh offer", sentAt: new Date() }),
+    );
+    await due(box);
+    await sync.runOnce();
+    const fresh = await owner.crmEmailMessage.findFirstOrThrow({
+      where: { subject: "Fresh offer" },
+    });
+    const got = await ofType(owner404, "EMAIL_RECEIVED");
+    expect(got.map((n) => n.entityId)).toEqual([fresh.id]);
+    expect(got[0]).toMatchObject({
+      category: "EMAIL",
+      href: `/crm/email/messages/${fresh.id}?mailboxId=${box}`,
+    });
+    await due(box);
+    await sync.runOnce();
+    expect(await ofType(owner404, "EMAIL_RECEIVED")).toHaveLength(1);
+    const shown = (await mine(owner404, { category: "EMAIL" })).notifications[0]!;
+    expect(shown).toMatchObject({ title: "Fresh offer", secondary: "Partner 404" });
+    // Nobody else hears of another staff member's mailbox.
+    for (const other of [a, b, c]) {
+      expect((await ofType(other, "EMAIL_RECEIVED")).some((n) => n.entityId === fresh.id)).toBe(
+        false,
+      );
+    }
+    // The subject and sender come only from the reader's own mailbox copy: site e-mail access to
+    // a CRM-linked message is not enough, nor is a copy taken out of the owner's mailbox.
+    const link = await owner.crmEmailLink.create({
+      data: {
+        siteId: BV,
+        messageId: fresh.id,
+        companyId: company,
+        confirmed: true,
+        reason: "COMPANY_EMAIL",
+      },
+    });
+    const seen = (who: Staff) =>
+      appIn({ staff: who.token }, (tx) => tx.crmEmailMessage.count({ where: { id: fresh.id } }));
+    expect(await seen(b)).toBe(1); // b reads the linked message through the site rule …
+    const foreign = await owner.notification.create({
+      data: {
+        userId: b.userId,
+        siteId: BV,
+        category: "EMAIL",
+        type: "EMAIL_RECEIVED",
+        entityType: "email",
+        entityId: fresh.id,
+        href: `/crm/email/messages/${fresh.id}?mailboxId=${box}`,
+        data: { mailboxId: box },
+        dedupeKey: `dp404-test-foreign:${fresh.id}`,
+      },
+    });
+    // … but a notification naming another staff member's copy shows b no subject or sender.
+    const shownToB = (await mine(b, { category: "EMAIL" })).notifications.find(
+      (n) => n.id === foreign.id,
+    );
+    expect(shownToB).toMatchObject({ title: null, secondary: null });
+    const copy = { mailboxId_messageId: { mailboxId: box, messageId: fresh.id } };
+    await owner.crmEmailMailboxMessage.update({ where: copy, data: { detachedAt: new Date() } });
+    expect(await seen(owner404)).toBe(1); // still readable through the CRM link …
+    expect((await mine(owner404, { category: "EMAIL" })).notifications[0]).toMatchObject({
+      title: null,
+      secondary: null,
+    }); // … not through the notification
+    await owner.crmEmailMailboxMessage.update({ where: copy, data: { detachedAt: null } });
+    await owner.notification.delete({ where: { id: foreign.id } });
+    await owner.crmEmailLink.delete({ where: { id: link.id } });
+    expect((await mine(owner404, { category: "EMAIL" })).notifications[0]).toMatchObject({
+      title: "Fresh offer",
+    });
+    // Old mail found by the current stream (an IMAP folder read again) is not news.
+    fake.deliver(
+      ADDR,
+      message(ADDR, {
+        providerMessageId: "n404-late",
+        subject: "Late old",
+        sentAt: new Date(Date.now() - 10 * 86_400_000),
+      }),
+    );
+    await due(box);
+    await sync.runOnce();
+    expect(await ofType(owner404, "EMAIL_RECEIVED")).toHaveLength(1);
+
+    // A revoked grant: one connection notice to the owner, not one per failed run.
+    for (let i = 0; i < 2; i++) {
+      fake.failNext(ADDR, "token_revoked");
+      fake.failNext(ADDR, "token_revoked");
+      await owner.crmMailbox.update({
+        where: { id: box },
+        data: { status: "CONNECTED", nextSyncAt: new Date(Date.now() - 1000) },
+      });
+      await sync.runOnce();
+    }
+    expect((await owner.crmMailbox.findUniqueOrThrow({ where: { id: box } })).status).toBe(
+      "REAUTH_REQUIRED",
+    );
+    const problems = await ofType(owner404, "MAILBOX_PROBLEM");
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.data).toMatchObject({ status: "REAUTH_REQUIRED" });
+    const problem = (await mine(owner404, { category: "SYSTEM" })).notifications[0]!;
+    expect(problem).toMatchObject({
+      type: "MAILBOX_PROBLEM",
+      title: ADDR,
+      href: "/crm/email/settings",
+      params: { status: "REAUTH_REQUIRED" },
+    });
+    await crm(owner404, "POST", `/email/mailboxes/${box}/disconnect`);
+  });
+
+  it("reminder rounds make each reminder once, even two at the same time", async () => {
+    const who = await staff("n404-remind", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(who, "sales_crm_user", BV);
+    const r = await crm(a, "POST", "/tasks", {
+      siteId: BV,
+      title: "Remind me",
+      companyId: company,
+      ownerUserId: who.userId,
+      dueAt: at(5),
+      remindAt: at(-0.1),
+      priority: "NORMAL",
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    await Promise.all([reminderRound(), reminderRound(), reminderRound()]);
+    await reminderRound();
+    expect(await ofType(who, "TASK_REMINDER")).toHaveLength(1);
+  });
+
+  it("marks read and unread, all up to a moment; every tab reads the same state; filters and pages", async () => {
+    const who = await staff("n404-read", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(who, "sales_crm_user", BV);
+    for (let i = 0; i < 3; i++) await task(a, who.userId, `Read ${i}`);
+    let s = await summary(who);
+    expect(s.unread).toBe(3);
+    expect(s.notifications).toHaveLength(3);
+    const [newest, middle] = s.notifications;
+    // Tab 1 marks one read; tab 2 (same session, its next poll) sees it read.
+    const one = await who.admin("POST", "/notifications/read", { ids: [middle!.id] });
+    expect(NotificationCountResponseSchema.parse(one.body)).toEqual({ unread: 2, changed: 1 });
+    s = await summary(who);
+    expect(s.unread).toBe(2);
+    expect(s.notifications.find((n) => n.id === middle!.id)?.readAt).not.toBeNull();
+    // Marking it read again changes nothing and keeps its first time.
+    const firstRead = s.notifications.find((n) => n.id === middle!.id)!.readAt;
+    await who.admin("POST", "/notifications/read", { ids: [middle!.id] });
+    expect((await summary(who)).notifications.find((n) => n.id === middle!.id)?.readAt).toBe(
+      firstRead,
+    );
+    // Unread again; filters.
+    const back = await who.admin("POST", "/notifications/unread", { ids: [middle!.id] });
+    expect(NotificationCountResponseSchema.parse(back.body)).toEqual({ unread: 3, changed: 1 });
+    expect((await mine(who, { state: "read" })).notifications).toEqual([]);
+    expect((await mine(who, { state: "unread" })).notifications).toHaveLength(3);
+    expect((await mine(who, { category: "EMAIL" })).notifications).toEqual([]);
+    // "All" up to the moment the list was answered: one made after it stays unread.
+    const until = new Date(Date.parse(newest!.createdAt)).toISOString();
+    await task(a, who.userId, "Arrives later");
+    const all = await who.admin("POST", "/notifications/read", { all: true, until });
+    expect(NotificationCountResponseSchema.parse(all.body)).toEqual({ unread: 1, changed: 3 });
+    const audit = await lastAudit("notifications.marked_read");
+    expect(audit).toMatchObject({ actorUserId: who.userId, outcome: "SUCCESS" });
+    expect(JSON.stringify(audit)).not.toMatch(/Read \d|Arrives/);
+    const rest = await who.admin("POST", "/notifications/read", { all: true });
+    expect(NotificationCountResponseSchema.parse(rest.body)).toEqual({ unread: 0, changed: 1 });
+    // Pages: 35 notifications in pages of 30 with a cursor.
+    for (let i = 0; i < 32; i++) await task(a, who.userId, `Page ${i}`);
+    const p1 = await mine(who);
+    expect(p1.notifications).toHaveLength(30);
+    expect(p1.next).not.toBeNull();
+    const p2 = await mine(who, { before: p1.next! });
+    expect(p2.notifications.length).toBe(6);
+    expect(p2.next).toBeNull();
+    const ids = new Set([...p1.notifications, ...p2.notifications].map((n) => n.id));
+    expect(ids.size).toBe(36);
+    // Refused inputs.
+    expectError(await who.admin("GET", "/notifications?state=maybe"), 400, "VALIDATION_FAILED");
+    expectError(await who.admin("GET", "/notifications?before=x"), 400, "VALIDATION_FAILED");
+    expectError(
+      await who.admin("POST", "/notifications/read", { ids: [] }),
+      400,
+      "VALIDATION_FAILED",
+    );
+  });
+
+  it("switches: a category turned off makes nothing, the others go on; each switch is the owner's", async () => {
+    const who = await staff("n404-prefs", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(who, "sales_crm_user", BV);
+    const initial = NotificationPreferencesResponseSchema.parse(
+      (await who.admin("GET", "/notifications/preferences")).body,
+    );
+    expect(initial.preferences).toEqual({
+      EMAIL: true,
+      TASKS: true,
+      MEETINGS: true,
+      CRM: true,
+      SYSTEM: true,
+    });
+    const off = await who.admin("POST", "/notifications/preferences", {
+      preferences: { TASKS: false },
+    });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect(NotificationPreferencesResponseSchema.parse(off.body).preferences).toMatchObject({
+      TASKS: false,
+      MEETINGS: true,
+    });
+    await task(a, who.userId, "Silent");
+    expect(await ofType(who, "TASK_ASSIGNED")).toEqual([]);
+    const m = await crm(a, "POST", "/meetings", {
+      siteId: BV,
+      title: "Still heard",
+      startsAt: at(40),
+      endsAt: at(41),
+      ownerUserId: who.userId,
+      companyId: company,
+      personIds: [],
+      allowConflict: true,
+    });
+    expect(m.status, JSON.stringify(m.body)).toBe(201);
+    expect(await ofType(who, "MEETING_ASSIGNED")).toHaveLength(1);
+    // Back on: the next event is heard (nothing is made up for the quiet time).
+    await who.admin("POST", "/notifications/preferences", { preferences: { TASKS: true } });
+    await task(a, who.userId, "Heard again");
+    expect(await ofType(who, "TASK_ASSIGNED")).toHaveLength(1);
+    expect((await lastAudit("notifications.preferences_changed"))?.metadata).toMatchObject({
+      changes: { TASKS: true },
+    });
+    // Nobody changes another staff member's switch, in the API or in the database.
+    expect(
+      NotificationPreferencesResponseSchema.parse(
+        (await a.admin("GET", "/notifications/preferences")).body,
+      ).preferences.TASKS,
+    ).toBe(true);
+    await rejectsDb(
+      appIn({ staff: a.token }, (tx) =>
+        tx.notificationPreference.create({
+          data: { userId: who.userId, category: "EMAIL", enabled: false },
+        }),
+      ),
+      /row-level security/,
+    );
+    expectError(
+      await who.admin("POST", "/notifications/preferences", { preferences: {} }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(
+      await who.admin("POST", "/notifications/preferences", { preferences: { SMS: true } }),
+      400,
+      "VALIDATION_FAILED",
+    );
   });
 });

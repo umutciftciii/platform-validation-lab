@@ -11,6 +11,7 @@ import { LanguageSwitcher } from "./language-switcher";
 import { Sidebar } from "./sidebar";
 import { ThemeToggle } from "./theme-toggle";
 import { UserMenu, type ShellUser } from "./user-menu";
+import { NotificationBell } from "../notifications/notification-bell";
 
 /**
  * Console frame. Desktop (lg+): full brand-navy sidebar. Tablet (md): icon rail.
@@ -165,6 +166,8 @@ export function AppShell({
               <LanguageSwitcher />
               <ThemeToggle />
             </span>
+            {/* DP-404 (ADR-034): the notification center, on every screen size. */}
+            <NotificationBell />
             <UserMenu user={user} />
           </div>
         </header>

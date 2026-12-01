@@ -63,6 +63,14 @@ const EMAIL_INTEGRATIONS_NAV =
   /<li><a [^>]*href="\/owner\/email-integrations">[\s\S]*?<\/a><\/li>/g;
 /** DP-391 (ADR-032 D24): System administration → E-mail sending (owner only). */
 const EMAIL_SENDING_NAV = /<li><a [^>]*href="\/owner\/email-sending">[\s\S]*?<\/a><\/li>/g;
+/**
+ * DP-404 (ADR-034): the notification bell in the top bar (before the account menu) and the
+ * account menu's link to the notification settings.
+ */
+const NOTIFICATION_BELL =
+  /<div class="relative" data-notification-bell="">[\s\S]*?(?=<div class="relative"><button)/g;
+const NOTIFICATION_SETTINGS_ITEM =
+  /<a (?=[^>]*href="\/notifications\/settings")[^>]*>[\s\S]*?<\/a>/g;
 
 /**
  * Removes the ML-11 language switch (and its phone-only row), the DP-273 theme-switch tabindex,
@@ -77,6 +85,11 @@ export function normalize(html: string): string {
       .replace(SETTINGS_NAV, "")
       .replace(EMAIL_INTEGRATIONS_NAV, "")
       .replace(EMAIL_SENDING_NAV, "")
+      .replace(NOTIFICATION_BELL, "")
+      .replace(NOTIFICATION_SETTINGS_ITEM, "")
+      // DP-404: React's useId values follow the tree position; the bell before the account menu
+      // moves them (the ids themselves are not text the user sees).
+      .replace(/_R_[0-9a-zA-Z]+_/g, "_R_")
       .replace(
         /<div class="mt-3 flex items-center justify-between text-xs text-ink-3 sm:hidden"><span>Language<\/span><div role="radiogroup" aria-label="Language"[\s\S]*?<\/div><\/div>/g,
         "",

@@ -33,6 +33,7 @@ import { crmMeetings } from "./crm-meetings/en";
 import { crmCalendarSync } from "./crm-calendar-sync/en";
 import { crmTasks } from "./crm-tasks/en";
 import { account } from "./account/en";
+import { notifications } from "./notifications/en";
 import { staff } from "./staff/en";
 import { owner } from "./owner/en";
 import { dashboard } from "./dashboard/en";
@@ -153,6 +154,7 @@ export const en = {
     openMenu: "Account menu",
     menu: "Account",
     accountSettings: "Account settings",
+    notificationSettings: "Notification settings",
     signingOut: "Signing out…",
     signOut: "Sign out",
   },
@@ -429,6 +431,8 @@ export const en = {
   crmTasks,
   /** A1 (DP-117, ADR-033): Settings → Account (./account/). */
   account,
+  /** DP-404 (ADR-034): the notification center (./notifications/). */
+  notifications,
   staff,
   owner,
   dashboard,

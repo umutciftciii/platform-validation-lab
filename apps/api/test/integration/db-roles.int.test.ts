@@ -679,6 +679,18 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "leads_rls_staff_site_ids", owner: "dp_owner", lead: false },
       { f: "leads_rls_staff_user_id", owner: "dp_owner", lead: false },
       { f: "leads_rls_user_lead_sites", owner: "dp_owner", lead: false },
+      // DP-404 (ADR-034): the notification center — the maker (no EXECUTE for anyone), the
+      // triggers on the source records (they make the notifications of real events only) and the
+      // scheduled reminder round (dp_app, the worker).
+      { f: "notification_emit", owner: "dp_owner", lead: false },
+      { f: "notification_on_account_owner", owner: "dp_owner", lead: false },
+      { f: "notification_on_connection", owner: "dp_owner", lead: false },
+      { f: "notification_on_lead_added", owner: "dp_owner", lead: false },
+      { f: "notification_on_lead_assigned", owner: "dp_owner", lead: false },
+      { f: "notification_on_mailbox_message", owner: "dp_owner", lead: false },
+      { f: "notification_on_meeting", owner: "dp_owner", lead: false },
+      { f: "notification_on_task", owner: "dp_owner", lead: false },
+      { f: "notification_reminders_run", owner: "dp_owner", lead: false },
       // DP-287 (ADR-030 D1, D2): the platform-module switch as booleans and keys; the hold and
       // the owner's switch lock (advisory locks, no data).
       { f: "platform_module_enabled", owner: "dp_owner", lead: false },
@@ -1140,7 +1152,8 @@ describe("DP-103: what can step around row-level security", () => {
     );
     // Retention has nothing yet (DP-340 decides, as for meetings).
     expect(privileges).toEqual([
-      { t: "CrmNotification", who: "dp_app", p: "DELETE,INSERT,SELECT,UPDATE" },
+      // DP-404: the reminders moved to the notification center; the old table is read only.
+      { t: "CrmNotification", who: "dp_app", p: "SELECT" },
       { t: "CrmTask", who: "dp_app", p: "INSERT,SELECT,UPDATE" },
     ]);
     const policies = await su.$queryRawUnsafe<{ t: string; name: string; cmd: string }[]>(
@@ -1162,6 +1175,79 @@ describe("DP-103: what can step around row-level security", () => {
     expect(definer).toEqual([
       { f: "crm_notification_guard", d: false },
       { f: "crm_task_guard", d: false },
+    ]);
+    // Without a session context dp_app sees nothing (fail closed).
+    for (const t of TABLES) {
+      await expect(app.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${t}"`)).resolves.toEqual([
+        { n: 0 },
+      ]);
+    }
+  });
+
+  it("DP-404: notifications made by the database only, read and marked by their recipient; switches their own", async () => {
+    const TABLES = ["Notification", "NotificationPreference"];
+    const list = TABLES.map((t) => `'${t}'`).join(", ");
+    const rls = await su.$queryRawUnsafe<{ t: string; rls: boolean; force: boolean }[]>(
+      `SELECT relname::text AS t, relrowsecurity AS rls, relforcerowsecurity AS force FROM pg_class
+       WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname IN (${list}) ORDER BY 1`,
+    );
+    expect(rls).toEqual(TABLES.map((t) => ({ t, rls: true, force: false })));
+    const privileges = await su.$queryRawUnsafe<{ t: string; who: string; p: string }[]>(
+      `SELECT table_name::text AS t, grantee::text AS who,
+              string_agg(privilege_type, ',' ORDER BY privilege_type) AS p
+       FROM information_schema.role_table_grants
+       WHERE table_name IN (${list})
+         AND grantee IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention',
+                         'dp_migrator')
+       GROUP BY table_name, grantee ORDER BY 1, 2`,
+    );
+    // Retention has nothing yet (DP-406 decides).
+    expect(privileges).toEqual([
+      { t: "Notification", who: "dp_app", p: "SELECT,UPDATE" },
+      { t: "NotificationPreference", who: "dp_app", p: "INSERT,SELECT,UPDATE" },
+    ]);
+    const policies = await su.$queryRawUnsafe<{ t: string; name: string; cmd: string }[]>(
+      `SELECT tablename::text AS t, policyname::text AS name, cmd::text AS cmd FROM pg_policies
+       WHERE tablename IN (${list}) ORDER BY 1, 2`,
+    );
+    expect(policies).toEqual([
+      { t: "Notification", name: "notification_own_mark", cmd: "UPDATE" },
+      { t: "Notification", name: "notification_own_read", cmd: "SELECT" },
+      { t: "NotificationPreference", name: "notification_preference_own", cmd: "ALL" },
+    ]);
+    // Only the reminder round and the e-mail stream mark are callable by dp_app.
+    const exec = await su.$queryRawUnsafe<{ f: string; who: string | null }[]>(
+      `SELECT p.proname::text AS f,
+              string_agg(r.rolname, ',' ORDER BY r.rolname) FILTER (
+                WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')) AS who
+       FROM pg_proc p CROSS JOIN pg_roles r
+       WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ '^notification_(emit|on_|reminders_run|email_stream)'
+         AND r.rolname IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention')
+       GROUP BY p.proname ORDER BY 1`,
+    );
+    expect(exec).toEqual([
+      { f: "notification_email_stream", who: "dp_app" },
+      { f: "notification_emit", who: null },
+      { f: "notification_on_account_owner", who: null },
+      { f: "notification_on_connection", who: null },
+      { f: "notification_on_lead_added", who: null },
+      { f: "notification_on_lead_assigned", who: null },
+      { f: "notification_on_mailbox_message", who: null },
+      { f: "notification_on_meeting", who: null },
+      { f: "notification_on_task", who: null },
+      { f: "notification_reminders_run", who: "dp_app" },
+    ]);
+    // The guards run as the caller (no SECURITY DEFINER).
+    const definer = await su.$queryRawUnsafe<{ f: string; d: boolean }[]>(
+      `SELECT proname::text AS f, prosecdef AS d FROM pg_proc
+       WHERE pronamespace = 'public'::regnamespace
+         AND proname IN ('notification_guard', 'notification_preference_guard',
+                         'notification_email_stream') ORDER BY 1`,
+    );
+    expect(definer).toEqual([
+      { f: "notification_email_stream", d: false },
+      { f: "notification_guard", d: false },
+      { f: "notification_preference_guard", d: false },
     ]);
     // Without a session context dp_app sees nothing (fail closed).
     for (const t of TABLES) {

@@ -146,6 +146,8 @@ services:
       DP_EMAIL_SYNC_INTERVAL_SECONDS: ${DP_EMAIL_SYNC_INTERVAL_SECONDS:-}
       DP_EMAIL_INITIAL_DAYS: ${DP_EMAIL_INITIAL_DAYS:-}
       DP_EMAIL_PAGE_SIZE: ${DP_EMAIL_PAGE_SIZE:-}
+      # DP-404 (ADR-034): the notification center's reminder worker (seconds; unset = 60, 0 = off).
+      NOTIFICATION_REMINDER_INTERVAL_SECONDS: ${NOTIFICATION_REMINDER_INTERVAL_SECONDS:-}
       # PM-2: product images on a persistent named volume (local stack). Hosted environments
       # use DP_MEDIA_STORAGE=s3 with DP_S3_* (the API refuses filesystem storage there).
       DP_MEDIA_STORAGE: filesystem

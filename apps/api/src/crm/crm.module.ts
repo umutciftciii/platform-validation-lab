@@ -31,11 +31,7 @@ import { CrmManualService } from "./crm-manual.service.js";
 import { AdminCrmMeetingsController } from "./crm-meetings.controller.js";
 import { CrmMeetingsService } from "./crm-meetings.service.js";
 import { CrmPeopleService } from "./crm-people.service.js";
-import {
-  AdminCrmAgendaController,
-  AdminCrmNotificationsController,
-  AdminCrmTasksController,
-} from "./crm-tasks.controller.js";
+import { AdminCrmAgendaController, AdminCrmTasksController } from "./crm-tasks.controller.js";
 import { CrmTasksService } from "./crm-tasks.service.js";
 import { CrmTimelineService } from "./crm-timeline.service.js";
 
@@ -66,7 +62,6 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     AdminCrmController,
     AdminCrmMeetingsController,
     AdminCrmTasksController,
-    AdminCrmNotificationsController,
     AdminCrmAgendaController,
     AdminCrmEmailController,
     OwnerEmailIntegrationsController,

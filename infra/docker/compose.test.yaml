@@ -38,11 +38,14 @@ services:
       - ./postgres:/dp:ro
       - ${DP_INITDB_DIR:-./postgres/initdb}:/docker-entrypoint-initdb.d:ro
     # DP-042: eight empty *_test databases (one per integration suite) outgrew 128 MiB; DP-108
-    # adds a ninth.
+    # adds a ninth. DP-404: the leads suite now also writes a notification per event and staff
+    # member (lead, task, meeting, owner change, reminder) and filled 320 MiB during owner.int
+    # ("No space left on device", 2026-12-01): 448 MiB of data, the container +128 MiB with it
+    # (tmpfs pages count against the container's memory).
     tmpfs:
-      - /var/lib/postgresql/data:size=320m
-    mem_limit: 512m
-    memswap_limit: 512m
+      - /var/lib/postgresql/data:size=448m
+    mem_limit: 640m
+    memswap_limit: 640m
 
   migrate:
     container_name: dream-test-migrate

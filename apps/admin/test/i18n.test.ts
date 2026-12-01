@@ -141,6 +141,8 @@ const SAME_IN_TR = new Set([
   "translationPackages.export.site",
   "translationPackages.types.cms",
   "translationPackages.report.filterChip",
+  // DP-404: a format made only of parameters ("{source} · {site}").
+  "notifications.detail.lead",
 ]);
 
 describe("dictionary completeness (EN source, TR)", () => {

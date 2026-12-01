@@ -40,6 +40,10 @@ const INFRASTRUCTURE = [
   // CRM R2 (ADR-032 D17): the calendar sync worker, the same way (claim, tokens, done, fail).
   "src/crm/calendar/calendar-sync.service.ts",
   "src/crm/calendar/calendar-sql.ts",
+  // DP-404 (ADR-034): the notification center's reminder worker runs outside any request (one
+  // SECURITY DEFINER call, notification_reminders_run, under an advisory lock).
+  "src/notifications/notification-reminders.ts",
+  "src/notifications/notification-reminders.service.ts",
   "test/**",
 ];
 // DP-291 (ADR-030 D8; design §2): the AI module reads no lead, member or content data and cannot
@@ -112,6 +116,9 @@ const RAW_SQL_ALLOWED = [
   // (calendar_oauth_*, calendar_connection_*, calendar_link_*, calendar_meeting_*,
   // calendar_sync_*); tagged templates only, no table access.
   "src/crm/calendar/calendar-sql.ts",
+  // DP-404 (ADR-034): the reminder round's advisory lock and its SECURITY DEFINER call
+  // (notification_reminders_run); tagged templates only, no table access.
+  "src/notifications/notification-reminders.ts",
   "test/**",
 ];
 const RAW = "queryRaw|executeRaw|queryRawUnsafe|executeRawUnsafe|runCommandRaw|queryRawTyped";
