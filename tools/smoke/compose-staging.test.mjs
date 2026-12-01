@@ -174,3 +174,27 @@ test("the secrets template names keys only", () => {
     assert.match(line, /^[A-Z0-9_]+=$/, `no value allowed: ${line}`);
   }
 });
+
+test("DP-422: the edge serves the tailnet certificate read-only, staging CA as fallback", () => {
+  const edge = body("edge");
+  assert.match(edge, /\$\{STAGING_EDGE_TLS_DIR:\?[^}]*\}:\/tailnet-tls:ro/);
+  assert.match(edge, /STAGING_EDGE_CERT_FILE: \$\{STAGING_EDGE_CERT_FILE:-\/certs\/edge\.crt\}/);
+  assert.match(edge, /STAGING_EDGE_KEY_FILE: \$\{STAGING_EDGE_KEY_FILE:-\/certs\/edge\.key\}/);
+  const caddy = read("infra/docker/caddy/Caddyfile.staging");
+  assert.match(
+    caddy,
+    /tls \{\$STAGING_EDGE_CERT_FILE:\/certs\/edge\.crt\} \{\$STAGING_EDGE_KEY_FILE:\/certs\/edge\.key\}/,
+  );
+  const sh = read("infra/docker/staging/staging.sh");
+  const lines = sh
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  // TLS is always verified: no insecure curl/wget flags in the operator script.
+  assert.doesNotMatch(lines, /curl[^\n]*\s(-k|--insecure)\b/);
+  assert.doesNotMatch(lines, /--no-check-certificate/);
+  assert.match(sh, /cert --min-validity "\$min"/);
+  assert.match(sh, /up -d --no-deps --force-recreate edge/);
+  // The key never reaches stdout/stderr: tailscale cert output is discarded.
+  assert.match(sh, /--key-file "\$d\/edge\.key\.new" "\$STAGING_HOST" >\/dev\/null 2>&1/);
+});

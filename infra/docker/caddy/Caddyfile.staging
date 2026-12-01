@@ -1,6 +1,8 @@
-# STG-1 (DP-417): the staging edge. One HTTPS port per app, all with the staging CA certificate
-# (infra/docker/staging/make-certs.sh), so the site, admin and API cookies stay Secure/__Host-
-# exactly as in production. The host binds these ports to 127.0.0.1; the tailnet reaches them
+# STG-1 (DP-417): the staging edge. One HTTPS port per app, so the site, admin and API cookies
+# stay Secure/__Host- exactly as in production.
+# DP-422: browsers get the tailnet's publicly trusted certificate (Let's Encrypt, issued by
+# `tailscale cert`, renewed by `staging.sh tls-renew`) when staging.sh finds a valid one for
+# STAGING_HOST; otherwise the staging CA certificate (infra/docker/staging/make-certs.sh). The host binds these ports to 127.0.0.1; the tailnet reaches them
 # through `tailscale serve --tcp` (TLS passes through untouched).
 #
 # - No automatic HTTPS, no ACME, no admin endpoint, no access log (enrolment and preview tokens
@@ -18,7 +20,7 @@
 }
 
 (staging) {
-	tls /certs/edge.crt /certs/edge.key
+	tls {$STAGING_EDGE_CERT_FILE:/certs/edge.crt} {$STAGING_EDGE_KEY_FILE:/certs/edge.key}
 	header {
 		X-Robots-Tag "noindex, nofollow, noarchive"
 		Strict-Transport-Security "max-age=300"
