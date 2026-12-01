@@ -11,6 +11,9 @@
 #   staging.sh smoke                                           HTTP smoke over the edge (TLS verified)
 #   staging.sh fail-closed                                     API refuses to start without TLS/S3/https/…
 #   staging.sh serve on|off|status                             tailnet ports (tailscale serve --tcp)
+#   staging.sh tls-renew                                       tailnet certificate (DP-422, below)
+#   staging.sh tls-status                                      which certificate each port serves
+#   staging.sh tls-schedule install|status|remove              daily tls-renew (launchd agent)
 #   staging.sh status | budget | psql | export-ca <file> | stop | start
 #
 # Deploy order (STG-1 §8): backup → backup verified by a restore → image checked → migrate →
@@ -39,6 +42,28 @@ load_env() {
   set -a; . "$ENV_FILE"; set +a
   export DP_STAGING_IMAGE="${DP_STAGING_IMAGE:-$(cat "$STG_HOME/current-image" 2>/dev/null || true)}"
   [[ -n "$DP_STAGING_IMAGE" ]] || export DP_STAGING_IMAGE=unset:unset
+  # DP-422: the edge serves the tailnet certificate (Let's Encrypt via `tailscale cert`) when a
+  # valid one for STAGING_HOST is on the host; otherwise the staging CA certificate.
+  export STAGING_EDGE_TLS_DIR="$STG_HOME/tls"
+  mkdir -p "$STAGING_EDGE_TLS_DIR"; chmod 700 "$STAGING_EDGE_TLS_DIR"
+  if tailnet_cert_ok "$STAGING_EDGE_TLS_DIR/edge.crt" "$STAGING_EDGE_TLS_DIR/edge.key" 86400; then
+    export STAGING_EDGE_CERT_FILE=/tailnet-tls/edge.crt STAGING_EDGE_KEY_FILE=/tailnet-tls/edge.key
+  else
+    unset STAGING_EDGE_CERT_FILE STAGING_EDGE_KEY_FILE
+  fi
+}
+
+# A tailnet certificate is usable when it names STAGING_HOST, stays valid for <seconds> more and
+# belongs to the key next to it. Nothing about the key is printed.
+tailnet_cert_ok() { # cert key seconds
+  [[ -s "$1" && -s "$2" ]] || return 1
+  openssl x509 -in "$1" -noout -checkend "$3" >/dev/null 2>&1 || return 1
+  openssl x509 -in "$1" -noout -text 2>/dev/null | grep -qF "DNS:$STAGING_HOST" || return 1
+  [[ "$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null)" == "$(openssl pkey -in "$2" -pubout 2>/dev/null)" ]]
+}
+edge_cert_mode() { # tailnet | staging-ca | missing (what the running edge container was started with)
+  local env; env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' dream-staging-edge 2>/dev/null)" || { echo missing; return; }
+  if grep -q '^STAGING_EDGE_CERT_FILE=/tailnet-tls/' <<<"$env"; then echo tailnet; else echo staging-ca; fi
 }
 dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
 psql_q() { docker exec -i dream-staging-postgres psql -X -q -t -A -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"; }
@@ -232,15 +257,25 @@ cmd_deploy() {
 cmd_smoke() {
   load_env
   local ca; ca="$(mktemp)"; docker run --rm -v "${PROJECT}_certs:/c:ro" "$PG_IMAGE" cat /c/ca.crt > "$ca"
-  local pass=0 fail=0
+  local pass=0 fail=0 host=localhost
+  # DP-422: with the tailnet certificate the edge is checked under its real name against the
+  # system trust store (what a browser does); --resolve keeps the request on the loopback port.
+  local -a tls=(--cacert "$ca")
+  if [[ "$(edge_cert_mode)" == tailnet ]]; then
+    host="$STAGING_HOST"; tls=()
+    for p in "${STAGING_LOCAL_PORT_BV:-18443}" "${STAGING_LOCAL_PORT_CORPORATE:-18444}" "${STAGING_LOCAL_PORT_ADMIN:-18445}" "${STAGING_LOCAL_PORT_MAIL:-18446}"; do
+      tls+=(--resolve "$host:$p:127.0.0.1")
+    done
+    echo "  edge certificate: tailnet (verified against the system trust store as $host)"
+  fi
   chk() { # name expected_status url [grep]
     local code body; body="$(mktemp)"
-    code="$(curl -sS --cacert "$ca" -o "$body" -w '%{http_code}' --max-time 20 "$3" || echo 000)"
+    code="$(curl -sS "${tls[@]}" -o "$body" -w '%{http_code}' --max-time 20 "$3" || echo 000)"
     if [[ "$code" == "$2" ]] && { [[ -z "${4:-}" ]] || grep -qiE "$4" "$body"; }; then pass=$((pass+1)); printf '  PASS %-38s %s\n' "$1" "$code"
     else fail=$((fail+1)); printf '  FAIL %-38s %s (want %s%s)\n' "$1" "$code" "$2" "${4:+, /$4/}"; fi
     rm -f "$body"
   }
-  local BV="https://localhost:${STAGING_LOCAL_PORT_BV:-18443}" CO="https://localhost:${STAGING_LOCAL_PORT_CORPORATE:-18444}" AD="https://localhost:${STAGING_LOCAL_PORT_ADMIN:-18445}"
+  local BV="https://$host:${STAGING_LOCAL_PORT_BV:-18443}" CO="https://$host:${STAGING_LOCAL_PORT_CORPORATE:-18444}" AD="https://$host:${STAGING_LOCAL_PORT_ADMIN:-18445}"
   chk "bv health" 200 "$BV/api/health"
   chk "bv /en" 200 "$BV/en"
   chk "bv robots disallow" 200 "$BV/robots.txt" "Disallow: /"
@@ -253,8 +288,8 @@ cmd_smoke() {
   chk "admin health" 200 "$AD/api/health"
   chk "admin login page" 200 "$AD/login"
   chk "admin api session (no cookie)" 401 "$AD/api/v1/auth/staff/session"
-  chk "mailpit ui needs password" 401 "https://localhost:${STAGING_LOCAL_PORT_MAIL:-18446}/"
-  local h; h="$(curl -sS --cacert "$ca" -D - -o /dev/null "$BV/en" | tr -d '\r' | grep -i '^x-robots-tag' || true)"
+  chk "mailpit ui needs password" 401 "https://$host:${STAGING_LOCAL_PORT_MAIL:-18446}/"
+  local h; h="$(curl -sS "${tls[@]}" -D - -o /dev/null "$BV/en" | tr -d '\r' | grep -i '^x-robots-tag' || true)"
   if [[ "$h" == *noindex* ]]; then pass=$((pass+1)); echo "  PASS edge X-Robots-Tag noindex"; else fail=$((fail+1)); echo "  FAIL edge X-Robots-Tag missing"; fi
   if docker exec dream-staging-api node -e "fetch('http://localhost:3000/health').then(()=>process.exit(1),()=>process.exit(0))"; then
     pass=$((pass+1)); echo "  PASS api refuses plain HTTP"; else fail=$((fail+1)); echo "  FAIL api answered plain HTTP"; fi
@@ -324,6 +359,93 @@ cmd_export_ca() {
   openssl x509 -in "$1" -noout -subject -fingerprint -sha256
 }
 
+# DP-422: the tailnet certificate. `tailscale cert` returns the cached Let's Encrypt certificate
+# while it stays valid for --min-validity, else a renewed one. A changed certificate is moved in
+# (key first, each with mv), the edge is recreated to load it and every port is checked under the
+# real name against the system trust store (no -k, no --cacert). On any failure the current
+# certificate stays in place and the edge is left as it was. The key is never printed.
+cmd_tls_renew() {
+  load_env
+  local d="$STAGING_EDGE_TLS_DIR" min="${STAGING_TLS_MIN_VALIDITY:-720h}" changed=0
+  umask 077
+  rm -f "$d/edge.crt.new" "$d/edge.key.new"
+  "$TAILSCALE" cert --min-validity "$min" --cert-file "$d/edge.crt.new" --key-file "$d/edge.key.new" "$STAGING_HOST" >/dev/null 2>&1 \
+    || { rm -f "$d/edge.crt.new" "$d/edge.key.new"; tls_expiry_warning; die "tls-renew: tailscale cert failed (MagicDNS + HTTPS certificates on in the tailnet?)"; }
+  tailnet_cert_ok "$d/edge.crt.new" "$d/edge.key.new" 86400 \
+    || { rm -f "$d/edge.crt.new" "$d/edge.key.new"; die "tls-renew: tailscale returned an unusable certificate"; }
+  if cmp -s "$d/edge.crt.new" "$d/edge.crt" && cmp -s "$d/edge.key.new" "$d/edge.key"; then
+    rm -f "$d/edge.crt.new" "$d/edge.key.new"
+  else
+    mv -f "$d/edge.key.new" "$d/edge.key"; mv -f "$d/edge.crt.new" "$d/edge.crt"; chmod 600 "$d/edge.key"; chmod 644 "$d/edge.crt"
+    changed=1
+  fi
+  log "tls-renew: $([[ $changed == 1 ]] && echo 'new certificate' || echo 'certificate unchanged'), $(openssl x509 -in "$d/edge.crt" -noout -enddate), sha256 $(openssl x509 -in "$d/edge.crt" -noout -fingerprint -sha256 | cut -d= -f2 | cut -c1-23)…"
+  load_env # selects the tailnet certificate now that it is in place
+  if [[ $changed == 1 || "$(edge_cert_mode)" != tailnet ]]; then
+    log "tls-renew: recreating the edge to load it"
+    dc up -d --no-deps --force-recreate edge
+    wait_healthy dream-staging-edge 60
+  fi
+  cmd_tls_status
+}
+
+tls_expiry_warning() {
+  local c="$STAGING_EDGE_TLS_DIR/edge.crt"
+  [[ -s "$c" ]] && ! openssl x509 -in "$c" -noout -checkend $((7 * 86400)) >/dev/null 2>&1 \
+    && log "WARNING: the tailnet certificate expires within 7 days ($(openssl x509 -in "$c" -noout -enddate))"
+  return 0
+}
+
+# Every edge port, under the real name, against the system trust store: the certificate it serves
+# must be the one on disk and must verify. Exit 1 when any port fails.
+cmd_tls_status() {
+  load_env
+  local want ok=0 bad=0 p got code
+  echo "edge certificate mode: $(edge_cert_mode)"
+  want="$(openssl x509 -in "$STAGING_EDGE_TLS_DIR/edge.crt" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)"
+  for p in "${STAGING_LOCAL_PORT_BV:-18443}" "${STAGING_LOCAL_PORT_CORPORATE:-18444}" "${STAGING_LOCAL_PORT_ADMIN:-18445}" "${STAGING_LOCAL_PORT_MAIL:-18446}"; do
+    got="$(openssl s_client -connect "127.0.0.1:$p" -servername "$STAGING_HOST" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)"
+    code="$(curl -sS --resolve "$STAGING_HOST:$p:127.0.0.1" -o /dev/null -w '%{http_code}' --max-time 20 "https://$STAGING_HOST:$p/" 2>/dev/null || echo 000)"
+    if [[ -n "$want" && "$got" == "$want" && "$code" != 000 ]]; then ok=$((ok+1)); printf '  PASS %-6s served = on-disk tailnet certificate, verified (HTTP %s)\n' "$p" "$code"
+    else bad=$((bad+1)); printf '  FAIL %-6s served %s, HTTP %s\n' "$p" "${got:0:23}" "$code"; fi
+  done
+  openssl x509 -in "$STAGING_EDGE_TLS_DIR/edge.crt" -noout -issuer -enddate 2>/dev/null | sed 's/^/  /'
+  printf 'tls-status: %d passed, %d failed\n' "$ok" "$bad"
+  [[ "$bad" -eq 0 ]]
+}
+
+# A launchd agent of the staging user runs `tls-renew` daily (missed runs fire after wake). It calls
+# the script through `current`, so a new release is picked up without reinstalling.
+TLS_AGENT=nl.dreampetroleum.staging-tls-renew
+cmd_tls_schedule() {
+  local plist="$HOME/Library/LaunchAgents/$TLS_AGENT.plist" dom="gui/$(id -u)"
+  case "${1:-status}" in
+    install)
+      mkdir -p "$HOME/Library/LaunchAgents" "$STG_HOME/deploy-logs"
+      cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$TLS_AGENT</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/bash</string><string>$STG_HOME/current/infra/docker/staging/staging.sh</string><string>tls-renew</string>
+  </array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>17</integer></dict>
+  <key>StandardOutPath</key><string>$STG_HOME/deploy-logs/tls-renew.log</string>
+  <key>StandardErrorPath</key><string>$STG_HOME/deploy-logs/tls-renew.log</string>
+</dict></plist>
+PLIST
+      plutil -lint "$plist" >/dev/null || die "tls-schedule: invalid plist"
+      launchctl bootout "$dom/$TLS_AGENT" >/dev/null 2>&1 || true
+      launchctl bootstrap "$dom" "$plist" || die "tls-schedule: launchctl bootstrap failed"
+      log "tls-schedule: $TLS_AGENT installed (daily 04:17, log deploy-logs/tls-renew.log)" ;;
+    remove) launchctl bootout "$dom/$TLS_AGENT" >/dev/null 2>&1 || true; rm -f "$plist"; log "tls-schedule: removed" ;;
+    status) launchctl print "$dom/$TLS_AGENT" 2>/dev/null | grep -E '^\s*(state|last exit code|runs) =' || echo "tls-schedule: not installed" ;;
+    *) die "tls-schedule install|status|remove" ;;
+  esac
+}
+
 case "${1:-}" in
   init) shift; cmd_init "$@" ;;
   certs) cmd_certs ;;
@@ -333,6 +455,9 @@ case "${1:-}" in
   smoke) cmd_smoke ;;
   fail-closed) cmd_fail_closed ;;
   serve) shift; cmd_serve "$@" ;;
+  tls-renew) cmd_tls_renew ;;
+  tls-status) cmd_tls_status ;;
+  tls-schedule) shift; cmd_tls_schedule "$@" ;;
   status) cmd_status ;;
   budget) cmd_budget ;;
   psql) load_env; docker exec -it dream-staging-postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" ;;
