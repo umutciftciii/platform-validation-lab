@@ -6,8 +6,8 @@
  * Workspace: cool mist, never cream. Navigation rail: the Dream Petroleum brand navy (the deep
  * blue of dreampetroleumbv.com) in both themes.
  * Petrol blue carries interaction (links, focus, active state, charts).
- * Amber is reserved for things that need a person's attention: pending review, warnings and the
- * sample-data marker. It is never decoration.
+ * Amber is reserved for things that need a person's attention: pending review, overdue work and
+ * warnings. It is never decoration.
  * Brand orange (--brand, the DP ring) belongs to brand artwork only: the logo and the ring motif.
  * It never marks a status, so it can never be confused with amber.
  *
@@ -192,15 +192,6 @@ body {
   to {
     background-position: -100% 0;
   }
-}
-
-/* Sample-data marker: amber hatching that reads as "not real" even in greyscale. */
-.demo-hatch {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    color-mix(in srgb, var(--amber) 22%, transparent) 0 6px,
-    transparent 6px 12px
-  );
 }
 
 /*

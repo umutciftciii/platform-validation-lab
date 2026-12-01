@@ -2,12 +2,12 @@
 // is rendered twice on the server with the same data — once in English, once with the
 // `dp-admin-locale=tr` cookie (and the Turkish translator for the shared widgets) — and compared:
 //   1. no English UI text is left in Turkish: a visible text equal in both languages must be data
-//      (the user's name and e-mail, product names and codes, the BV domain, sample people) or a
-//      fixed term;
+//      (the user's name and e-mail, product names and codes, site names and domains, audit event
+//      codes) or a fixed term;
 //   2. the translation changes text only: the element structure, links and data-* attributes
-//      (the sample-data marker included) are identical;
-//   3. dates, greetings, relative times and numbers come from the format module in Turkish;
-//   4. the sample data keeps its shape and `demo: true`, only its texts are translated.
+//      are identical;
+//   3. dates, greetings, relative times and numbers come from the format module in Turkish.
+// ADM-1 (DP-083): the figures, recent activity and sites panel are live (no sample data).
 // English itself is covered byte for byte by the EN baseline (dashboard-en.test.tsx).
 import type { StaffSessionResponse } from "@dream/contracts";
 import type { ReactElement } from "react";
@@ -15,9 +15,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "../components/i18n/locale-provider";
 import type { AdminLocale } from "../lib/i18n/config";
-import { en as EN_MESSAGES } from "../lib/i18n/messages/en";
-import { tr as TR_MESSAGES } from "../lib/i18n/messages/tr";
 import { createTranslator } from "../lib/i18n/translate";
+import {
+  BV_SITE,
+  COM_SITE,
+  OVERVIEW_PATH,
+  PRODUCTS_ONLY,
+  RECENT_AUDIT_PATH,
+  auditPage,
+  overview as overviewData,
+} from "./support/overview-fixtures";
 
 const ui = vi.hoisted(() => ({ locale: "en" as AdminLocale }));
 const REVIEW_QUEUE = "/api/v1/admin/catalog/review-queue";
@@ -59,7 +66,6 @@ const { ProductReviewPanel, ProductReviewSkeleton } =
 const { QuickActions } = await import("../components/dashboard/quick-actions");
 const { SessionCard } = await import("../components/dashboard/session-card");
 const { SiteStatusPanel } = await import("../components/dashboard/site-status");
-const demoData = await import("../lib/demo-data");
 
 const T = { en: createTranslator("en"), tr: createTranslator("tr") } as const;
 
@@ -101,6 +107,12 @@ const REVIEW_ITEMS = [
 /** Names, codes and technical terms that are the same in English and Turkish on purpose. */
 const SAME_IN_BOTH = new Set([
   "dreampetroleumbv.com",
+  "dreampetroleum.com",
+  // Site names (SITE_SHORT) and their share of a reading ("Dream Petroleum BV 11").
+  "Dream Petroleum BV",
+  "Corporate",
+  // ADM-1: an audit entry without a site ("Platform", the same word in Turkish).
+  "Platform",
   "Sanne de Vries",
   "Jonas Peters",
   "JP", // the submitter's initials (avatar)
@@ -131,7 +143,7 @@ function data(): string[] {
     if (typeof v === "string") out.push(v);
     else if (v && typeof v === "object") Object.values(v).forEach(walk);
   };
-  walk([session, [...reads.values()], EN_MESSAGES.dashboard.demo.people]);
+  walk([session, [...reads.values()]]);
   return out;
 }
 
@@ -139,7 +151,11 @@ function isData(text: string, values: readonly string[]): boolean {
   if (SAME_IN_BOTH.has(text)) return true;
   if (values.some((d) => d === text)) return true;
   const rest = text.split(/\s*(?:·|,|:)\s*/).filter((p) => /[A-Za-z]{2,}/.test(p));
-  return rest.length > 0 && rest.every((p) => SAME_IN_BOTH.has(p) || values.includes(p));
+  // A site's share of a reading: its name and a number.
+  const share = (p: string) => SAME_IN_BOTH.has(p.replace(/\s+[\d.,]+$/, ""));
+  return (
+    rest.length > 0 && rest.every((p) => SAME_IN_BOTH.has(p) || values.includes(p) || share(p))
+  );
 }
 
 /** The markup without any visible text. */
@@ -197,8 +213,9 @@ describe("Overview page (TR)", () => {
     const { tr } = await compare(page);
     expect(tr).toContain("24 Kasım Salı");
     expect(tr).toContain("Günaydın, Sanne");
-    expect(tr).toContain("Örnek veri.");
+    expect(tr).not.toContain("Örnek veri");
     expect(tr).toContain("İnceleme kuyruğu yükleniyor");
+    expect(tr).toContain("Rakamlar yükleniyor");
     expect(tr).toContain("Sayfa yaz");
     vi.setSystemTime(NOW);
     expect((await compare(page)).tr).toContain("İyi günler, Sanne");
@@ -218,30 +235,43 @@ describe("Overview page (TR)", () => {
 });
 
 describe("Widgets (TR)", () => {
-  it("KPI strip: labels, numbers and trend labels", async () => {
-    const big = (l: AdminLocale) => {
-      const d = demoData.demoDatasets(T[l]).DEMO_KPIS;
-      return { demo: true as const, items: [{ ...d.items[0]!, value: 1234567 }, ...d.items] };
-    };
-    const { tr } = await compare((l) => <KpiStrip {...L(l)} data={big(l)} />);
-    expect(tr).toContain("Son 30 gün");
-    expect(tr).toContain("1.234.567");
-    expect(tr).toContain('aria-label="Yayındaki sayfalar, 12 haftalık eğilim"');
+  it("figures strip: labels, Turkish numbers, per-site shares, no access", async () => {
+    reads.set(OVERVIEW_PATH, overviewData(BV_SITE, COM_SITE));
+    const { tr } = await compare(async () => (await KpiStrip()) as ReactElement);
+    expect(tr).toContain("Bir bakışta");
+    expect(tr).toContain("Açık lead&#x27;ler");
+    expect(tr).toContain("1.240");
+    expect(tr).toContain("2 gecikmiş · 3 sizde");
+    reads.set(OVERVIEW_PATH, overviewData(PRODUCTS_ONLY));
+    expect((await compare(async () => (await KpiStrip()) as ReactElement)).tr).toContain(
+      "Erişim yok",
+    );
+    reads.set(OVERVIEW_PATH, overviewData());
+    expect((await compare(async () => (await KpiStrip()) as ReactElement)).tr).toContain(
+      "Rolleriniz için rakam yok",
+    );
+    reads.set(OVERVIEW_PATH, FAIL);
+    expect((await compare(async () => (await KpiStrip()) as ReactElement)).tr).toContain(
+      "Rakamlar yüklenemedi",
+    );
   });
 
-  it("activity: event texts, relative times, empty state; people unchanged", async () => {
-    const { tr } = await compare((l) => (
-      <ActivityFeed {...L(l)} data={demoData.demoDatasets(T[l]).DEMO_ACTIVITY} now={NOW} />
-    ));
-    expect(tr).toContain("Sanne de Vries");
-    expect(tr).toContain("yayınladı:");
-    expect(tr).toContain("34 dk önce");
-    expect(tr).toContain("3 gün önce");
-    expect(tr).toContain("data-demo-marker");
-    const empty = await compare((l) => (
-      <ActivityFeed {...L(l)} data={{ demo: true, items: [] }} now={NOW} />
-    ));
-    expect(empty.tr).toContain("Henüz etkinlik yok");
+  it("activity: audit entries, relative times, outcomes and every state; event codes unchanged", async () => {
+    reads.set(RECENT_AUDIT_PATH, auditPage());
+    const feed = async () => (await ActivityFeed({ now: NOW })) as ReactElement;
+    const { tr } = await compare(feed);
+    expect(tr).toContain("Jonas Peters");
+    expect(tr).toContain("cms.page_published");
+    expect(tr).toContain("37 dk önce");
+    expect(tr).toContain("Reddedildi");
+    expect(tr).toContain("Eski personel");
+    expect(tr).toContain("Denetim kaydını aç");
+    reads.set(RECENT_AUDIT_PATH, auditPage([]));
+    expect((await compare(feed)).tr).toContain("Henüz etkinlik yok");
+    reads.set(RECENT_AUDIT_PATH, FORBIDDEN);
+    expect((await compare(feed)).tr).toContain("Denetim kaydına erişiminiz yok");
+    reads.set(RECENT_AUDIT_PATH, FAIL);
+    expect((await compare(feed)).tr).toContain("Son etkinlikler yüklenemedi");
   });
 
   it("quick actions keep their links", async () => {
@@ -269,20 +299,12 @@ describe("Widgets (TR)", () => {
     expect(tr).toContain("Doğrulayıcı");
   });
 
-  it("site status: every state; the BV domain stays", async () => {
-    const sites = (l: AdminLocale) => {
-      const d = demoData.demoDatasets(T[l]).DEMO_SITES;
-      return {
-        demo: true as const,
-        items: [...d.items, { ...d.items[0]!, state: "maintenance" as const }],
-      };
-    };
-    const { tr } = await compare((l) => <SiteStatusPanel {...L(l)} data={sites(l)} now={NOW} />);
-    for (const text of ["Yayında", "Bakımda", "Hazırlanıyor", "Kurumsal site"])
-      expect(tr).toContain(text);
+  it("sites panel: each site apart; domains stay", async () => {
+    reads.set(OVERVIEW_PATH, overviewData(BV_SITE, COM_SITE));
+    const { tr } = await compare(async () => (await SiteStatusPanel()) as ReactElement);
+    expect(tr).toContain("31 sayfadan 24 yayında");
+    expect(tr).toContain("11 açık · 3 yeni");
     expect(tr).toContain("dreampetroleumbv.com");
-    expect(tr).toContain("34 dk önce yayınlandı");
-    expect(tr).toContain("henüz yayınlanmadı");
   });
 });
 
@@ -306,39 +328,7 @@ describe("Review queue panel (TR)", () => {
   });
 });
 
-describe("Sample data (TR)", () => {
-  it("keeps the shape and the demo flag; only texts change", () => {
-    const en = demoData.demoDatasets(T.en);
-    const tr = demoData.demoDatasets(T.tr);
-    const shape = (v: unknown): unknown =>
-      JSON.parse(JSON.stringify(v, (_, x) => (typeof x === "string" ? "" : x)));
-    for (const name of ["DEMO_KPIS", "DEMO_ACTIVITY", "DEMO_SITES"] as const) {
-      expect(tr[name].demo).toBe(true);
-      expect(shape(tr[name])).toEqual(shape(en[name]));
-    }
-    expect(tr.DEMO_ACTIVITY.items.map((e) => e.actor)).toEqual(
-      en.DEMO_ACTIVITY.items.map((e) => e.actor),
-    );
-    expect(tr.DEMO_KPIS.items.map((k) => k.id)).toEqual(en.DEMO_KPIS.items.map((k) => k.id));
-    expect(demoData.siteLabels(T.tr)).toEqual({
-      bv: "dreampetroleumbv.com",
-      corporate: "Kurumsal site",
-    });
-    expect(TR_MESSAGES.dashboard.demo.people).toEqual(EN_MESSAGES.dashboard.demo.people);
-  });
-
-  it("marks sample data in the UI language (components/demo-badge.tsx, ML-12e)", async () => {
-    const { DemoBadge } = await import("../components/ui");
-    const tr = await render(() => <DemoBadge />, "tr");
-    expect(tr).toContain(">Örnek veri<");
-    expect(tr).toContain(
-      'title="Tasarım prototipi için örnek veri. Hiçbir sisteme bağlı değildir."',
-    );
-    expect(tr).toContain("data-demo-marker");
-    const en = await render(() => <DemoBadge />, "en");
-    expect(en).toContain(">Sample data<");
-  });
-
+describe("Number formats (TR)", () => {
   it("writes the KPI change the Turkish way (+%4,2), English unchanged (+4.2%)", async () => {
     const { formatDelta } = await import("../lib/format");
     expect([4.2, -1, 0].map((n) => formatDelta(n, "tr"))).toEqual(["+%4,2", "−%1,0", "%0,0"]);

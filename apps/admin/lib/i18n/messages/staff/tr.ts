@@ -182,6 +182,34 @@ export const staff: Messages["staff"] = {
     confirmLabel: "Kaldırmayı onaylayın: {label}",
     keep: "Vazgeç",
   },
+  /** Hesap işlemleri (DP-317): askıya alma, yeniden etkinleştirme, kilit açma. */
+  lifecycle: {
+    group: "{name} için hesap işlemleri",
+    suspend: "Askıya al",
+    reactivate: "Yeniden etkinleştir",
+    unlock: "Kilidi aç",
+    suspendLabel: "{name} hesabını askıya al",
+    reactivateLabel: "{name} hesabını yeniden etkinleştir",
+    unlockLabel: "{name} için oturum açma kilidini aç",
+    suspendTitle: "{name} askıya alınsın",
+    reactivateTitle: "{name} yeniden etkinleştirilsin",
+    unlockTitle: "{name} için oturum açma kilidi açılsın",
+    suspendText:
+      "Kişi artık oturum açamaz ve açık tüm oturumları hemen kapanır. Roller korunur; hesabı daha sonra yeniden etkinleştirebilirsiniz. Site yöneticisi yalnız kendi sitesindeki erişimi askıya alır.",
+    reactivateText:
+      "Kişi kendi parolası ve doğrulama uygulamasıyla yeniden oturum açabilir. Hesap etkinleştirmesini hiç tamamlamamış bir hesap davet edildi durumuna döner.",
+    unlockText:
+      "Bu hesabın başarısız oturum açma denemelerini sıfırlar; kişi hemen yeniden deneyebilir. Parola, doğrulama uygulaması ve oturumlar değişmez.",
+    reason: "Gerekçe",
+    reasonHint: "En az 10 karakter. Denetim kaydına yazılır.",
+    cancel: "Vazgeç",
+    confirmSuspend: "Askıya al",
+    confirmReactivate: "Yeniden etkinleştir",
+    confirmUnlock: "Kilidi aç",
+    suspended: "{name} askıya alındı.",
+    reactivated: "{name} yeniden etkin.",
+    unlocked: "{name} için oturum açma kilidi açıldı.",
+  },
   /** Davet formu. */
   invite: {
     form: "Personel davet edin",

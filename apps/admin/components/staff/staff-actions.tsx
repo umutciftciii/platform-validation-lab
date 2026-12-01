@@ -4,15 +4,26 @@
  * (person → role → site → give), remove a role, invite a staff member. Role changes need only the
  * sign-in MFA; an invitation keeps its step-up, so that form can ask for an authenticator code.
  * The API decides every change (no-escalation, site scope, last administrator).
+ * DP-317: account actions (suspend, reactivate, unlock) with a reason and a fresh step-up; the
+ * buttons follow the list's `actions` (what the API would allow), the API decides each call.
  */
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import type { AssignableRole, StaffMember, StaffSite } from "@dream/contracts";
 import { staff as STAFF_EN } from "../../lib/i18n/messages/staff/en";
 import type { Translate } from "../../lib/i18n/types";
-import { assignRole, endOfDayIso, inviteStaff, revokeRole, stepUp } from "../../lib/staff-client";
-import { Field, FIELD, FormMessage } from "../catalog/parts";
-import { ConfirmDialog } from "../dialog";
+import {
+  accountAction,
+  assignRole,
+  endOfDayIso,
+  inviteStaff,
+  revokeRole,
+  stepUp,
+  type AccountAction,
+} from "../../lib/staff-client";
+import { Field, FIELD, FormMessage, TEXTAREA } from "../catalog/parts";
+import { ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogForm } from "../dialog";
+import { StepUpPrompt, useStepUp } from "../owner/owner-actions";
 import { useT } from "../i18n/locale-provider";
 import { buttonStyles, cx, Spinner } from "../ui";
 
@@ -375,5 +386,171 @@ export function InviteForm({
         <span>{needCode ? t("staff.invite.confirmSubmit") : t("staff.invite.submit")}</span>
       </button>
     </form>
+  );
+}
+
+const ACTION_ORDER: readonly AccountAction[] = ["suspend", "reactivate", "unlock"];
+
+/** DP-317: the account actions the API offers on one person, each behind a reason dialog. */
+export function AccountActions({
+  userId,
+  name,
+  actions,
+}: {
+  userId: string;
+  name: string;
+  actions: StaffMember["actions"];
+}) {
+  const t = useT();
+  const [done, setDone] = useState<string | null>(null);
+  const offered = ACTION_ORDER.filter((a) => actions[a]);
+  if (!offered.length) return null;
+  return (
+    <div className="mt-2 space-y-1.5">
+      <div
+        role="group"
+        aria-label={t("staff.lifecycle.group", { name })}
+        className="flex flex-wrap gap-1.5"
+      >
+        {offered.map((a) => (
+          <AccountActionButton
+            key={a}
+            userId={userId}
+            name={name}
+            action={a}
+            onDone={(text) => setDone(text)}
+          />
+        ))}
+      </div>
+      {done ? (
+        <p role="status" className="text-xs text-success">
+          {done}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The message of an action's done notice (staff.lifecycle.<done>). */
+const DONE = { suspend: "suspended", reactivate: "reactivated", unlock: "unlocked" } as const;
+const CONFIRM = {
+  suspend: "confirmSuspend",
+  reactivate: "confirmReactivate",
+  unlock: "confirmUnlock",
+} as const;
+
+function AccountActionButton({
+  userId,
+  name,
+  action,
+  onDone,
+}: {
+  userId: string;
+  name: string;
+  action: AccountAction;
+  onDone: (text: string) => void;
+}) {
+  const router = useRouter();
+  const t = useT();
+  const id = useId();
+  const step = useStepUp();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const danger = action === "suspend";
+  const valid = reason.trim().length >= 10;
+
+  function close() {
+    setOpen(false);
+    setError(null);
+    step.clear();
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!valid) return;
+    setBusy(true);
+    setError(null);
+    await step.run(
+      () => accountAction(userId, action, reason.trim()),
+      (res) => {
+        step.clear();
+        if (!res.ok) {
+          setError(res.message);
+          return;
+        }
+        setOpen(false);
+        setReason("");
+        onDone(t(`staff.lifecycle.${DONE[action]}`, { name }));
+        router.refresh();
+      },
+    );
+    setBusy(false);
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className={cx(buttonStyles.ghost, "h-8 px-2 text-sm", danger && "text-danger")}
+        onClick={() => setOpen(true)}
+        aria-label={t(`staff.lifecycle.${action}Label`, { name })}
+        aria-haspopup="dialog"
+      >
+        {t(`staff.lifecycle.${action}`)}
+      </button>
+      {open || step.pending ? (
+        <Dialog
+          title={t(`staff.lifecycle.${action}Title`, { name })}
+          description={<p>{t(`staff.lifecycle.${action}Text`)}</p>}
+          size="md"
+          danger={danger}
+          busy={busy}
+          dirty={reason.trim().length > 0}
+          closeLabel={t("common.dialog.close")}
+          onClose={close}
+        >
+          {step.pending ? (
+            <StepUpPrompt variant="dialog" retry={step.pending} onCancel={step.clear} />
+          ) : (
+            <DialogForm onSubmit={submit} label={t(`staff.lifecycle.${action}Title`, { name })}>
+              <DialogBody>
+                <Field
+                  label={t("staff.lifecycle.reason")}
+                  htmlFor={id}
+                  hint={t("staff.lifecycle.reasonHint")}
+                >
+                  <textarea
+                    id={id}
+                    required
+                    minLength={10}
+                    maxLength={1000}
+                    rows={3}
+                    className={TEXTAREA}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                  />
+                </Field>
+                {error ? <FormMessage kind="error">{error}</FormMessage> : null}
+              </DialogBody>
+              <DialogFooter>
+                <button type="button" className={buttonStyles.secondary} onClick={close}>
+                  {t("staff.lifecycle.cancel")}
+                </button>
+                <button
+                  type="submit"
+                  className={danger ? buttonStyles.danger : buttonStyles.primary}
+                  disabled={busy || !valid}
+                >
+                  {busy ? <Spinner size={14} /> : null}
+                  <span>{t(`staff.lifecycle.${CONFIRM[action]}`)}</span>
+                </button>
+              </DialogFooter>
+            </DialogForm>
+          )}
+        </Dialog>
+      ) : null}
+    </>
   );
 }

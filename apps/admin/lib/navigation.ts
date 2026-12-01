@@ -160,7 +160,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         label: en.nav.items.sites.label,
         icon: "sites",
         summary: en.nav.items.sites.summary,
-        ready: false,
+        // ADM-1 / DP-316: read-only Sites screen (site:read).
+        ready: true,
       },
     ],
   },
@@ -195,7 +196,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         label: en.nav.items.audit.label,
         icon: "audit",
         summary: en.nav.items.audit.summary,
-        ready: false,
+        // ADM-1 / DP-070 (A2): the audit log (audit:read).
+        ready: true,
       },
       {
         id: "settings",

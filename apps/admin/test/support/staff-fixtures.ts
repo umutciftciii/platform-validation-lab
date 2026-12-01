@@ -87,6 +87,13 @@ export const role = (
   ...extra,
 });
 
+/** DP-317: no account actions (the rendering tests before DP-317 show none). */
+export const NO_ACTIONS: StaffMember["actions"] = {
+  suspend: false,
+  reactivate: false,
+  unlock: false,
+};
+
 export const STAFF: StaffMember[] = [
   {
     id: VIEWER,
@@ -94,6 +101,7 @@ export const STAFF: StaffMember[] = [
     displayName: "Ada Admin",
     status: "ACTIVE",
     mfaEnrolled: true,
+    actions: NO_ACTIONS,
     memberships: [],
     roles: [role(1, "platform_super_admin", "Platform Super Admin", null, { grantedBy: null })],
   },
@@ -103,6 +111,7 @@ export const STAFF: StaffMember[] = [
     displayName: "Olga Owner",
     status: "ACTIVE",
     mfaEnrolled: true,
+    actions: NO_ACTIONS,
     memberships: [],
     roles: [
       role(2, "system_owner", "System Owner", null, { grantedBy: null, canRevoke: false }),
@@ -115,6 +124,7 @@ export const STAFF: StaffMember[] = [
     displayName: "Sam Sales",
     status: "ACTIVE",
     mfaEnrolled: true,
+    actions: NO_ACTIONS,
     memberships: [
       { siteId: BV, status: "ACTIVE" },
       { siteId: CORP, status: "SUSPENDED" },
@@ -139,6 +149,7 @@ export const STAFF: StaffMember[] = [
     displayName: "Pia Pending",
     status: "PENDING",
     mfaEnrolled: false,
+    actions: NO_ACTIONS,
     memberships: [{ siteId: BV, status: "INVITED" }],
     roles: [role(7, "content_editor", "Content Editor", BV)],
   },
@@ -148,6 +159,7 @@ export const STAFF: StaffMember[] = [
     displayName: "Sid Suspended",
     status: "SUSPENDED",
     mfaEnrolled: true,
+    actions: NO_ACTIONS,
     memberships: [
       { siteId: CORP, status: "SUSPENDED" },
       { siteId: UNKNOWN_SITE, status: "ACTIVE" },
@@ -160,6 +172,7 @@ export const STAFF: StaffMember[] = [
     displayName: "Cleo Closed",
     status: "DEACTIVATED",
     mfaEnrolled: false,
+    actions: NO_ACTIONS,
     memberships: [{ siteId: BV, status: "REVOKED" }],
     roles: [],
   },
@@ -169,6 +182,7 @@ export const STAFF: StaffMember[] = [
     displayName: "Pete Product",
     status: "ACTIVE",
     mfaEnrolled: true,
+    actions: NO_ACTIONS,
     memberships: [],
     roles: [
       role(9, "platform_product_manager", "Platform Product Manager", null, {

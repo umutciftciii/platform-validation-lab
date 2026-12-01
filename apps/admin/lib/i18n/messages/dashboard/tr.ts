@@ -9,24 +9,41 @@ export const dashboard: Messages["dashboard"] = {
   overview: {
     title: "Genel bakış",
     greeting: "{greeting}, {name}",
-    intro: "İki Dream Petroleum sitesinin sayfaları, ürün bilgi föyleri ve personel erişimi.",
+    intro: "Rollerinizin okuyabildiği Dream Petroleum sitelerinin güncel rakamları.",
     writePage: "Sayfa yaz",
-    sampleLabel: "Örnek veri.",
-    sampleText:
-      "Bu genel bakıştaki rakamlar, etkinlikler ve site durumu örnektir, hiçbir sisteme bağlı değildir. İnceleme kuyruğu ve oturum bilgileriniz gerçektir.",
   },
-  /** KPI şeridi. */
+  /** Rakam şeridi (ADM-1 / DP-083): okuyabildiğiniz sitelerin canlı sayıları. */
   kpi: {
-    title: "Son 30 gün",
-    trend: "12 haftalık eğilim",
-    trendLabel: "{label}, 12 haftalık eğilim",
+    title: "Bir bakışta",
+    description: "Okuyabildiğiniz sitelerin güncel rakamları",
+    noAccess: "Erişim yok",
+    bySite: "{site} {count}",
+    leads: { label: "Açık lead'ler", hint: "{count} yeni" },
+    customers: { label: "Müşteriler", hint: "CRM'deki firmalar" },
+    tasks: { label: "Açık görevler", hint: "{overdue} gecikmiş · {mine} sizde" },
+    products: { label: "Yayındaki ürünler", hint: "{listed} listelenmiş" },
+    content: { label: "Yayındaki sayfalar", hint: "{pages} sayfa · {news} haber yayında" },
+    loading: "Rakamlar yükleniyor",
+    errorTitle: "Rakamlar yüklenemedi",
+    errorText: "Biraz sonra tekrar deneyin.",
+    emptyTitle: "Rolleriniz için rakam yok",
+    emptyText:
+      "Rolleriniz henüz hiçbir sitenin lead, müşteri, görev, ürün veya sayfalarını okumuyor.",
   },
-  /** Son etkinlikler. */
+  /** Son etkinlikler: okuyabildiğiniz denetim kaydının en yeni girişleri (olay kodları olduğu gibi). */
   activity: {
     title: "Son etkinlikler",
-    description: "İki sitedeki değişiklikler ve erişim olayları",
+    description: "Okuyabildiğiniz denetim kaydının son girişleri",
+    open: "Denetim kaydını aç",
+    system: "Sistem",
+    unknownActor: "Eski personel",
     emptyTitle: "Henüz etkinlik yok",
     emptyText: "Yayınlar, düzenlemeler ve erişim değişiklikleri gerçekleştikçe burada görünür.",
+    forbiddenTitle: "Denetim kaydına erişiminiz yok",
+    forbiddenText: "Rolleriniz denetim kaydını okuma yetkisi içermiyor.",
+    errorTitle: "Son etkinlikler yüklenemedi",
+    errorText: "Biraz sonra tekrar deneyin.",
+    loading: "Son etkinlikler yükleniyor",
   },
   /** Hızlı işlemler. */
   quickActions: {
@@ -65,37 +82,21 @@ export const dashboard: Messages["dashboard"] = {
     recoveryNote:
       "Bir kurtarma koduyla oturum açtınız. Doğrulayıcınıza yeniden eriştiğinizde yeni kurtarma kodları oluşturun.",
   },
-  /** Site durumu paneli. */
+  /** Siteler paneli: her sitenin kendi rakamları. */
   sites: {
     title: "Siteler",
-    state: { live: "Yayında", maintenance: "Bakımda", preparing: "Hazırlanıyor" },
-    pages: "sayfa,",
-    drafts: "taslak,",
-    notPublished: "henüz yayınlanmadı",
-    published: "{time} yayınlandı",
-  },
-  /** Tasarım prototipinin örnek verisi; adlar kurgusaldır ve çevrilmez. */
-  demo: {
-    kpis: {
-      pages: { label: "Yayındaki sayfalar", hint: "İki sitede toplam" },
-      products: { label: "Ürün bilgi föyleri", hint: "Güncel sürümler" },
-      enquiries: { label: "Açık talepler", hint: "Yanıt bekliyor" },
-      reviews: { label: "İnceleme bekleyenler", hint: "En eskisi 3 gün önce gönderildi" },
-    },
-    people: {
-      sanne: "Sanne de Vries",
-      jonas: "Jonas Peters",
-      lotte: "Lotte Bakker",
-      mehmet: "Mehmet Kaya",
-    },
-    activity: {
-      ev1: { text: "yayınladı:", target: "İletişim ve ofisler" },
-      ev2: { text: "incelemeye gönderdi:", target: "Kalite ve sertifikasyon" },
-      ev3: { text: "editör rolü aldı:", target: "Kurumsal site" },
-      ev4: { text: "güncelledi:", target: "Baz yağ SN 500 bilgi föyü" },
-      ev5: { text: "yeni bir doğrulayıcı kurdu:", target: "kendi hesabı" },
-      ev6: { text: "yayınladı:", target: "Denizcilik yakıtlarına genel bakış (taslak 3)" },
-    },
-    sites: { corporate: "Kurumsal site" },
+    description: "Her site ayrı",
+    pages: "Sayfalar",
+    pagesValue: "{total} sayfadan {published} yayında",
+    news: "Haberler",
+    newsValue: "{total} haberden {published} yayında",
+    products: "Ürünler",
+    productsValue: "{listed} listelenmişten {published} yayında",
+    leads: "Lead'ler",
+    leadsValue: "{open} açık · {new} yeni",
+    customers: "Müşteriler",
+    tasks: "Görevler",
+    tasksValue: "{open} açık · {overdue} gecikmiş",
+    loading: "Siteler yükleniyor",
   },
 };

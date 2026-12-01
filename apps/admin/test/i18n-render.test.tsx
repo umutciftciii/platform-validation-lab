@@ -129,9 +129,10 @@ describe("console shell, 404 and the error boundary", () => {
       "Ortam: Yerel geliştirme",
       "Hesap menüsü",
       "Oturumu kapat",
-      "Yakında",
     ])
       expect(html, text).toContain(text);
+    // ADM-1: no module is "soon" any more (Sites and the audit log are built).
+    expect(html).not.toContain("Yakında");
     // Owner console only for the system owner (unchanged rule).
     expect(html).not.toContain("Sistem sahibi konsolu");
     // The breadcrumb names the current page in Turkish.
@@ -142,8 +143,8 @@ describe("console shell, 404 and the error boundary", () => {
     const notFound = await render("tr", () => NotFound());
     expect(notFound).toContain("Sayfa bulunamadı");
     expect(notFound).toContain("Genel bakışa dön");
-    const audit = await render("tr", () => sectionModule.default(section("audit")));
-    expect(audit).toContain("Denetim kaydı henüz kullanılamıyor");
+    // ADM-1: the audit log has its own screen; the placeholder page answers 404 for it.
+    await expect(sectionModule.default(section("audit"))).rejects.toThrow("NEXT_NOT_FOUND");
     cookieValue = "tr";
     expect((await sectionModule.generateMetadata(section("nope"))).title).toBe("Bulunamadı");
   });
