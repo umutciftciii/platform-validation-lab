@@ -1,0 +1,410 @@
+# STG-1 (DP-417): the staging stack, DP_DEPLOY_ENV=staging.
+#   infra/docker/staging/staging.sh <command>   (never call compose directly; see docs/ops/staging-runbook.md)
+#
+# A standalone Compose project, not an overlay: own project name, container names, volumes and
+# network ("dream-petroleum-staging"). It shares nothing with the local stack or any other project
+# on the host: no port, network, volume or database of theirs is used.
+#
+# Staging mode is what the code enforces outside local development:
+#   - the API serves HTTPS only (DP_API_REQUIRE_TLS=true) with a certificate of the staging CA, and
+#     the sites/admin reach it at https://api:3000 and verify it (NODE_EXTRA_CA_CERTS);
+#   - every allowed origin is https; product media live in S3 (MinIO here, DP_MEDIA_STORAGE=s3);
+#   - mail goes over SMTP with STARTTLS to Mailpit, a capture server that never relays;
+#   - robots/sitemap/noindex follow DP_DEPLOY_ENV=staging (nothing is indexable).
+# TLS for browsers is terminated by the edge (Caddy) with a certificate of the same staging CA.
+# Host ports are bound to 127.0.0.1 only; the tailnet reaches them through `tailscale serve --tcp`
+# (staging.sh serve). Nothing is published to the internet.
+#
+# Images are never built here: the app image is built from a commit elsewhere, loaded on the host
+# and named by DP_STAGING_IMAGE (staging.sh deploy checks its revision label).
+#
+# Resource budget: every service has a hard memory limit (no swap) and a CPU cap, and every Node
+# process a V8 heap cap below it, because the Docker VM is shared with other projects.
+name: dream-petroleum-staging
+
+x-node-app: &node-app
+  image: ${DP_STAGING_IMAGE:?set DP_STAGING_IMAGE (staging.sh sets it)}
+  pull_policy: never
+  restart: unless-stopped
+  init: true
+  networks: [staging]
+  volumes:
+    - certs:/certs:ro
+  environment: &node-env
+    NODE_ENV: production
+    NEXT_TELEMETRY_DISABLED: "1"
+    PORT: "3000"
+    HOSTNAME: 0.0.0.0
+    DP_DEPLOY_ENV: staging
+    # The staging CA: the API certificate (sites, admin) and Mailpit's STARTTLS certificate (API).
+    NODE_EXTRA_CA_CERTS: /certs/ca.crt
+
+x-next-healthcheck: &next-healthcheck
+  test:
+    - CMD
+    - node
+    - -e
+    - "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+  interval: 15s
+  timeout: 5s
+  retries: 5
+  start_period: 30s
+
+x-migrate-url: &migrate-url postgresql://dp_migrator:${DP_MIGRATOR_PASSWORD:?set DP_MIGRATOR_PASSWORD}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB}?schema=public
+
+services:
+  # One-shot: the staging CA and the service certificates in the certs volume (staging.sh certs).
+  # Idempotent: an existing CA is kept, so browsers that trust it keep trusting it.
+  certs:
+    image: ${DP_STAGING_IMAGE}
+    pull_policy: never
+    profiles: [tools]
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["bash", "/scripts/make-certs.sh"]
+    environment:
+      STAGING_HOST: ${STAGING_HOST:?set STAGING_HOST}
+      STAGING_TAILNET_IP: ${STAGING_TAILNET_IP:-}
+    volumes:
+      - certs:/certs
+      - ./staging/make-certs.sh:/scripts/make-certs.sh:ro
+    mem_limit: 128m
+    memswap_limit: 128m
+
+  postgres:
+    image: postgres:17.11-alpine
+    pull_policy: never
+    container_name: dream-staging-postgres
+    restart: unless-stopped
+    networks: [staging]
+    labels:
+      com.dream-petroleum.platform.db-env: staging
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 1.0
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      # ADR-012A roles, created by the init hook on the empty data directory (profile prod:
+      # NOCREATEDB, strong passwords only). No application service connects as the superuser.
+      DP_ROLES_PROFILE: prod
+      DP_APP_PASSWORD: ${DP_APP_PASSWORD:?set DP_APP_PASSWORD}
+      DP_MIGRATOR_PASSWORD: ${DP_MIGRATOR_PASSWORD}
+      DP_IAM_BOOTSTRAP_PASSWORD: ${DP_IAM_BOOTSTRAP_PASSWORD:?set DP_IAM_BOOTSTRAP_PASSWORD}
+    # No host port: backups and checks go through `docker exec` (staging.sh backup/psql).
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./postgres:/dp:ro
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # S3-compatible media store (DP_MEDIA_STORAGE=s3). Reached only on the staging network; the
+  # console is not published. The API uses its own access key (minio-init), not the root user.
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    pull_policy: never
+    container_name: dream-staging-minio
+    restart: unless-stopped
+    networks: [staging]
+    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+      MINIO_BROWSER: "off"
+      GOMEMLIMIT: 200MiB
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null || mc ready local >/dev/null 2>&1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # One-shot: the media bucket (private) and the API's access key with read/write on it only.
+  minio-init:
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
+    pull_policy: never
+    restart: "no"
+    networks: [staging]
+    mem_limit: 128m
+    memswap_limit: 128m
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      DP_S3_BUCKET: ${DP_S3_BUCKET:-dream-staging-media}
+      DP_S3_ACCESS_KEY_ID: ${DP_S3_ACCESS_KEY_ID:?set DP_S3_ACCESS_KEY_ID}
+      DP_S3_SECRET_ACCESS_KEY: ${DP_S3_SECRET_ACCESS_KEY:?set DP_S3_SECRET_ACCESS_KEY}
+    entrypoint: ["sh", "/scripts/minio-init.sh"]
+    volumes:
+      - ./staging/minio-init.sh:/scripts/minio-init.sh:ro
+    depends_on:
+      minio:
+        condition: service_healthy
+
+  # Mail capture: SMTP with mandatory STARTTLS (the API refuses plain SMTP), no relay configured,
+  # so nothing ever leaves. The web UI is behind the edge (TLS) and its own password.
+  mailpit:
+    image: axllent/mailpit:v1.28.0
+    pull_policy: never
+    container_name: dream-staging-mailpit
+    restart: unless-stopped
+    networks: [staging]
+    mem_limit: 96m
+    memswap_limit: 96m
+    cpus: 0.25
+    environment:
+      MP_SMTP_TLS_CERT: /certs/mailpit.crt
+      MP_SMTP_TLS_KEY: /certs/mailpit.key
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_UI_AUTH: ${MAILPIT_UI_AUTH:?set MAILPIT_UI_AUTH}
+      MP_MAX_MESSAGES: "2000"
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - certs:/certs:ro
+      - mailpit-data:/data
+
+  # Migrations (ADR-010): the committed migrations baked into the image, as dp_migrator. The API
+  # never starts unless this exited 0 (and iam-sync after it).
+  migrate:
+    <<: *node-app
+    container_name: dream-staging-migrate
+    restart: "no"
+    working_dir: /repo/apps/api
+    command: ["node_modules/.bin/prisma", "migrate", "deploy"]
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 1.0
+    environment:
+      <<: *node-env
+      NODE_OPTIONS: --max-old-space-size=256
+      MIGRATE_DATABASE_URL: *migrate-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The IAM catalogue mirrored into the database after every migration (roles, permissions).
+  iam-sync:
+    <<: *node-app
+    container_name: dream-staging-iam-sync
+    restart: "no"
+    working_dir: /repo/apps/api
+    command: ["node", "dist/iam/iam-cli.js", "sync", "--confirm-database", "${POSTGRES_DB}"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 1.0
+    environment:
+      <<: *node-env
+      NODE_OPTIONS: --max-old-space-size=160
+      MIGRATE_DATABASE_URL: *migrate-url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    <<: *node-app
+    container_name: dream-staging-api
+    working_dir: /repo/apps/api
+    command: ["node", "dist/main.js"]
+    # 512m: measured 325 MiB RSS after the acceptance run with a 192 MiB heap (TLS, S3, SMTP
+    # clients and the workers live outside the V8 heap).
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    environment:
+      <<: *node-env
+      NODE_OPTIONS: --max-old-space-size=192
+      DATABASE_URL: postgresql://dp_app:${DP_APP_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      DB_ENV: staging
+      DB_EXPECTED_NAME: ${POSTGRES_DB}
+      DP_API_REQUIRE_TLS: "true"
+      DP_API_TLS_CERT_FILE: /certs/api.crt
+      DP_API_TLS_KEY_FILE: /certs/api.key
+      DP_PROXY_KEY_ADMIN: ${DP_PROXY_KEY_ADMIN:?set DP_PROXY_KEY_ADMIN}
+      DP_PROXY_KEY_WEB_BV: ${DP_PROXY_KEY_WEB_BV:?set DP_PROXY_KEY_WEB_BV}
+      DP_PROXY_KEY_WEB_CORPORATE: ${DP_PROXY_KEY_WEB_CORPORATE:?set DP_PROXY_KEY_WEB_CORPORATE}
+      IAM_MFA_ENC_KEYS: ${IAM_MFA_ENC_KEYS:?set IAM_MFA_ENC_KEYS}
+      IAM_HMAC_KEY: ${IAM_HMAC_KEY:?set IAM_HMAC_KEY}
+      # https origins only (staging refuses http). The tailnet address and the loopback address
+      # of the same edge port (SSH tunnel, browser tests on the host).
+      DP_ALLOWED_ORIGINS_ADMIN: https://${STAGING_HOST}:${STAGING_PORT_ADMIN:-8445},https://localhost:${STAGING_LOCAL_PORT_ADMIN:-18445}
+      DP_ALLOWED_ORIGINS_WEB_BV: https://${STAGING_HOST}:${STAGING_PORT_BV:-8443},https://localhost:${STAGING_LOCAL_PORT_BV:-18443}
+      DP_ALLOWED_ORIGINS_WEB_CORPORATE: https://${STAGING_HOST}:${STAGING_PORT_CORPORATE:-8444},https://localhost:${STAGING_LOCAL_PORT_CORPORATE:-18444}
+      DP_ADMIN_BASE_URL: https://${STAGING_HOST}:${STAGING_PORT_ADMIN:-8445}
+      # Mail: Mailpit over STARTTLS. Never a real provider in this file (MAIL-1 / DP-224).
+      DP_MAIL_TRANSPORT: smtp
+      DP_MAIL_FROM: ${DP_MAIL_FROM:-Dream Petroleum Staging <no-reply@staging.dream-petroleum.test>}
+      DP_SMTP_HOST: mailpit
+      DP_SMTP_PORT: "1025"
+      DP_SMTP_SECURITY: starttls
+      # CRM e-mail and external calendars start switched off (no OAuth app, no real mailbox).
+      DP_EMAIL_TRANSPORT: "off"
+      DP_EMAIL_ENC_KEYS: ${DP_EMAIL_ENC_KEYS:?set DP_EMAIL_ENC_KEYS}
+      DP_CALENDAR_TRANSPORT: "off"
+      DP_CALENDAR_ENC_KEYS: ${DP_CALENDAR_ENC_KEYS:?set DP_CALENDAR_ENC_KEYS}
+      DP_CALENDAR_INVITES: "off"
+      # AI stays off: no provider key exists in staging.
+      DP_AI_TRANSPORT: "off"
+      DP_AI_ENC_KEYS: ${DP_AI_ENC_KEYS:?set DP_AI_ENC_KEYS}
+      # Media in S3 (MinIO on the staging network; the API refuses filesystem storage here).
+      DP_MEDIA_STORAGE: s3
+      DP_S3_ENDPOINT: http://minio:9000
+      DP_S3_REGION: ${DP_S3_REGION:-eu-west-1}
+      DP_S3_BUCKET: ${DP_S3_BUCKET:-dream-staging-media}
+      DP_S3_ACCESS_KEY_ID: ${DP_S3_ACCESS_KEY_ID}
+      DP_S3_SECRET_ACCESS_KEY: ${DP_S3_SECRET_ACCESS_KEY}
+      DP_S3_FORCE_PATH_STYLE: "true"
+      NOTIFICATION_REMINDER_INTERVAL_SECONDS: ${NOTIFICATION_REMINDER_INTERVAL_SECONDS:-60}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      iam-sync:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    healthcheck:
+      <<: *next-healthcheck
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('https://localhost:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+
+  web-bv:
+    <<: *node-app
+    container_name: dream-staging-web-bv
+    working_dir: /repo/apps/web-bv
+    command: ["node_modules/.bin/next", "start", "--port", "3000", "--hostname", "0.0.0.0"]
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    environment:
+      <<: *node-env
+      NODE_OPTIONS: --max-old-space-size=320
+      DP_API_URL: https://api:3000
+      DP_PROXY_KEY_WEB_BV: ${DP_PROXY_KEY_WEB_BV}
+      DP_PUBLIC_ORIGIN_BV: https://${STAGING_HOST}:${STAGING_PORT_BV:-8443}
+      DP_SEO_INDEXING: "off"
+      # The edge (Caddy) appends the client address to X-Forwarded-For (DP-100).
+      DP_TRUSTED_PROXY_HOPS: "1"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck: *next-healthcheck
+
+  web-corporate:
+    <<: *node-app
+    container_name: dream-staging-web-corporate
+    working_dir: /repo/apps/web-corporate
+    command: ["node_modules/.bin/next", "start", "--port", "3000", "--hostname", "0.0.0.0"]
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 1.0
+    environment:
+      <<: *node-env
+      NODE_OPTIONS: --max-old-space-size=256
+      DP_API_URL: https://api:3000
+      DP_PROXY_KEY_WEB_CORPORATE: ${DP_PROXY_KEY_WEB_CORPORATE}
+      DP_PUBLIC_ORIGIN_CORPORATE: https://${STAGING_HOST}:${STAGING_PORT_CORPORATE:-8444}
+      DP_SEO_INDEXING: "off"
+      DP_TRUSTED_PROXY_HOPS: "1"
+      # No GA4 in staging (no cookie banner, nothing loaded).
+      DP_GA4_MEASUREMENT_ID_CORPORATE: ""
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck: *next-healthcheck
+
+  admin:
+    <<: *node-app
+    container_name: dream-staging-admin
+    working_dir: /repo/apps/admin
+    command: ["node_modules/.bin/next", "start", "--port", "3000", "--hostname", "0.0.0.0"]
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 1.0
+    environment:
+      <<: *node-env
+      NODE_OPTIONS: --max-old-space-size=256
+      DP_API_URL: https://api:3000
+      DP_PROXY_KEY_ADMIN: ${DP_PROXY_KEY_ADMIN}
+      DP_TRUSTED_PROXY_HOPS: "1"
+      DP_PUBLIC_ORIGIN_BV: https://${STAGING_HOST}:${STAGING_PORT_BV:-8443}
+      DP_PUBLIC_ORIGIN_CORPORATE: https://${STAGING_HOST}:${STAGING_PORT_CORPORATE:-8444}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck: *next-healthcheck
+
+  # The edge: TLS for browsers (staging CA certificate), one port per app, noindex on everything.
+  # Bound to loopback; `tailscale serve --tcp` forwards the tailnet ports (staging.sh serve).
+  edge:
+    image: caddy:2.11.6-alpine
+    pull_policy: never
+    container_name: dream-staging-edge
+    restart: unless-stopped
+    init: true
+    networks: [staging]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    environment:
+      STAGING_HOST: ${STAGING_HOST}
+    ports:
+      - "127.0.0.1:${STAGING_LOCAL_PORT_BV:-18443}:8443"
+      - "127.0.0.1:${STAGING_LOCAL_PORT_CORPORATE:-18444}:8444"
+      - "127.0.0.1:${STAGING_LOCAL_PORT_ADMIN:-18445}:8445"
+      - "127.0.0.1:${STAGING_LOCAL_PORT_MAIL:-18446}:8446"
+    volumes:
+      - ./caddy/Caddyfile.staging:/etc/caddy/Caddyfile:ro
+      - certs:/certs:ro
+      - edge-data:/data
+      - edge-config:/config
+    depends_on:
+      web-bv:
+        condition: service_healthy
+      web-corporate:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "--no-check-certificate",
+          "https://127.0.0.1:8445/api/health",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+networks:
+  staging:
+    name: dream-petroleum-staging
+
+volumes:
+  pg-data:
+  minio-data:
+  mailpit-data:
+  certs:
+  edge-data:
+  edge-config:
