@@ -350,7 +350,9 @@ services:
         condition: service_healthy
     healthcheck: *next-healthcheck
 
-  # The edge: TLS for browsers (staging CA certificate), one port per app, noindex on everything.
+  # The edge: TLS for browsers, one port per app, noindex on everything. Certificate: the tailnet's
+  # Let's Encrypt certificate from the host's tls directory when staging.sh selected it (DP-422),
+  # else the staging CA certificate.
   # Bound to loopback; `tailscale serve --tcp` forwards the tailnet ports (staging.sh serve).
   edge:
     image: caddy:2.11.6-alpine
@@ -364,6 +366,8 @@ services:
     cpus: 0.5
     environment:
       STAGING_HOST: ${STAGING_HOST}
+      STAGING_EDGE_CERT_FILE: ${STAGING_EDGE_CERT_FILE:-/certs/edge.crt}
+      STAGING_EDGE_KEY_FILE: ${STAGING_EDGE_KEY_FILE:-/certs/edge.key}
     ports:
       - "127.0.0.1:${STAGING_LOCAL_PORT_BV:-18443}:8443"
       - "127.0.0.1:${STAGING_LOCAL_PORT_CORPORATE:-18444}:8444"
@@ -372,6 +376,8 @@ services:
     volumes:
       - ./caddy/Caddyfile.staging:/etc/caddy/Caddyfile:ro
       - certs:/certs:ro
+      # DP-422: tailnet certificate written on the host by `staging.sh tls-renew` (dir mode 700)
+      - ${STAGING_EDGE_TLS_DIR:?staging.sh sets STAGING_EDGE_TLS_DIR}:/tailnet-tls:ro
       - edge-data:/data
       - edge-config:/config
     depends_on:
