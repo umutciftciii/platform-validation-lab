@@ -217,7 +217,8 @@ const inbox = async (
 
 const { default: MessagePage } = await import("../app/(console)/crm/email/messages/[id]/page");
 const ComposeModule = await import("../app/(console)/crm/email/compose/page");
-const { ReadState, openingMarksRead } = await import("../components/crm/email-client-actions");
+const { ReadState, openingMarksRead, requestOpening, restoredView, copyKey } =
+  await import("../components/crm/email-client-actions");
 const { messageHref } = await import("../components/crm/email-parts");
 const { ComposeForm } = await import("../components/crm/email-compose");
 const { MailboxList, ConnectMailbox } = await import("../components/crm/email-mailboxes");
@@ -519,5 +520,98 @@ describe("DP-402 the conversation as seen from the shown copy", () => {
     expect(out).toMatch(/lab@dream\.test<\/span><time/);
     expect(messageHref(MSG2, BOX)).toBe(`/crm/email/messages/${MSG2}?mailboxId=${BOX}`);
     expect(messageHref(MSG2)).toBe(`/crm/email/messages/${MSG2}`);
+  });
+});
+
+describe("DP-414 a copy marked unread stays unread through reloads; only a real opening reads it", () => {
+  const A = `${MSG}:${BOX}`;
+  const B = `${MSG2}:${BOX}`;
+  const ORIGIN = "https://localhost:3114";
+  const reloadOf = (path: string) => ({ type: "reload", name: `${ORIGIN}${path}` });
+
+  it("knows a reload or a history step of the page that showed this copy (pane and full page)", () => {
+    expect(restoredView(A, reloadOf(`/crm/email/inbox?m=${MSG}&mb=${BOX}`))).toBe(true);
+    expect(
+      restoredView(A, {
+        type: "back_forward",
+        name: `${ORIGIN}/crm/email/inbox?m=${MSG}&mb=${BOX}`,
+      }),
+    ).toBe(true);
+    expect(restoredView(A, reloadOf(`/crm/email/messages/${MSG}?mailboxId=${BOX}`))).toBe(true);
+    // Without a mailbox in the address the page shows the default copy: the same view.
+    expect(restoredView(A, reloadOf(`/crm/email/inbox?m=${MSG}`))).toBe(true);
+    // Another copy, another message, the list only, or a fresh navigation: an opening.
+    expect(restoredView(A, reloadOf(`/crm/email/inbox?m=${MSG}&mb=${BOX2}`))).toBe(false);
+    expect(restoredView(A, reloadOf(`/crm/email/inbox?m=${MSG2}&mb=${BOX}`))).toBe(false);
+    expect(restoredView(A, reloadOf("/crm/email/inbox"))).toBe(false);
+    expect(
+      restoredView(A, { type: "navigate", name: `${ORIGIN}/crm/email/inbox?m=${MSG}&mb=${BOX}` }),
+    ).toBe(false);
+    expect(restoredView(A, undefined)).toBe(false);
+  });
+
+  it("follows the decision: F5, refresh and polling keep it unread; another message and back, or the list, read it", () => {
+    // The page was reloaded (F5) while it showed A, which the user had marked unread.
+    const state = { key: null as string | null };
+    const reloadedA = (key: string) => key === A;
+    expect(openingMarksRead(A, true, state, reloadedA)).toBe(false);
+    // router.refresh / Refresh / any later render of the same copy: still nothing.
+    for (let i = 0; i < 5; i++) expect(openingMarksRead(A, true, state, reloadedA)).toBe(false);
+    // Another message, then back: an opening — read.
+    expect(openingMarksRead(B, false, state, reloadedA)).toBe(false);
+    expect(openingMarksRead(A, true, state, reloadedA)).toBe(true);
+    // Marked unread again; a click on its row in the list (the copy already shown) reads it.
+    expect(openingMarksRead(A, true, state, reloadedA)).toBe(false);
+    requestOpening(A, state);
+    expect(openingMarksRead(A, true, state, reloadedA)).toBe(true);
+    // The request is used up: the refresh after reading changes nothing.
+    expect(openingMarksRead(A, true, state, reloadedA)).toBe(false);
+  });
+
+  it("asks only the clicked copy: the copy still shown while the next one loads is not read", () => {
+    const state = { key: A as string | null };
+    requestOpening(B, state);
+    // A re-checks first (the click wakes the trackers): not the requested copy, nothing happens.
+    expect(openingMarksRead(A, true, state, () => false)).toBe(false);
+    expect(openingMarksRead(B, true, state, () => false)).toBe(true);
+    // A row without a mailbox asks for whichever copy of that message is then shown.
+    const s2 = { key: A as string | null };
+    requestOpening(copyKey(MSG, null), s2);
+    expect(openingMarksRead(A, true, s2, () => false)).toBe(true);
+  });
+
+  it("a reload of the list (no message in the address) does not stop the first opening", () => {
+    const state = { key: null as string | null };
+    const listReload = (key: string) => restoredView(key, reloadOf("/crm/email/inbox"));
+    expect(openingMarksRead(A, true, state, listReload)).toBe(true);
+  });
+
+  it("keeps each tab's openings apart (one tab neither reads for nor blocks another)", () => {
+    const tab1 = { key: null as string | null };
+    const tab2 = { key: null as string | null };
+    // Tab 1 opens A (reads it); tab 2 then shows A after the user marked it unread there and
+    // reloaded: tab 1's opening does not count in tab 2, and tab 2's reload keeps it unread.
+    expect(openingMarksRead(A, true, tab1, () => false)).toBe(true);
+    expect(openingMarksRead(A, true, tab2, (k) => k === A)).toBe(false);
+    // Tab 2 asking from its list reads it; tab 1 is unaffected (no request of its own).
+    requestOpening(A, tab2);
+    expect(openingMarksRead(A, true, tab1, () => false)).toBe(false);
+    expect(openingMarksRead(A, true, tab2, () => false)).toBe(true);
+  });
+
+  it("renders the list rows as plain links (an opening request on click; the address unchanged)", async () => {
+    const out = await inbox();
+    expect(out).toMatch(/<a [^>]*href="\/crm\/email\/inbox\?m=/);
+  });
+});
+
+describe("DP-403 the narrow screen is no wider than the phone", () => {
+  it("makes the scrolling folder and account rows the containing block of their screen-reader texts", async () => {
+    const out = await inbox();
+    // The rows (shown below xl) clip the absolutely positioned sr-only counts inside them.
+    const rows =
+      out.match(/<ul[^>]*class="relative -mx-1 flex gap-1 overflow-x-auto px-1 pb-1"/g) ?? [];
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    expect(out).not.toMatch(/class="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1"/);
   });
 });

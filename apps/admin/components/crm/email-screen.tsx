@@ -40,7 +40,7 @@ import { requireStaffSession } from "../../lib/server-session";
 import { PageHeader, SITE_SHORT } from "../catalog/parts";
 import { Icon, type IconKey } from "../icons";
 import { buttonStyles, cx, EmptyState, ErrorState, StatusPill } from "../ui";
-import { MarkRead, ReadState, RefreshButton } from "./email-client-actions";
+import { MarkRead, OpenMessageLink, ReadState, RefreshButton } from "./email-client-actions";
 import { EmailLinks } from "./email-links";
 import { OutboxList } from "./email-outbox";
 import { linkLabel, MessageBody } from "./email-parts";
@@ -58,6 +58,12 @@ const FOLDER_ICON: Record<MailFolder, IconKey> = {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CURSOR = /^[A-Za-z0-9_-]{1,300}$/;
 const KB = 1024;
+/**
+ * The folder / account chips of the narrow screen: one row that scrolls sideways. DP-403:
+ * `relative`, so the row is the containing block of the absolutely positioned screen-reader texts
+ * inside it and clips them like the rest of its content.
+ */
+const ROW_LIST = "relative -mx-1 flex gap-1 overflow-x-auto px-1 pb-1";
 
 export interface MailQuery {
   account: string | null;
@@ -213,7 +219,10 @@ function FolderNav({
   const filterable = folder === "inbox" || folder === "sent";
   return (
     <nav aria-label={t("crmEmail.client.folders")} className={row ? "space-y-2" : "space-y-5"}>
-      <ul className={row ? "-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" : "space-y-0.5"}>
+      {/* DP-403: `relative` makes the scrolling row the containing block of the screen-reader
+          counts inside it (`sr-only` is absolutely positioned); without it they escaped the row's
+          clipping and widened the page past a 390 px screen (521 px). */}
+      <ul className={row ? ROW_LIST : "space-y-0.5"}>
         {MAIL_FOLDERS.map((f) => {
           const active = f === folder;
           const count = folderCount(f, overview);
@@ -270,10 +279,7 @@ function FolderNav({
           >
             {t("crmEmail.client.accounts")}
           </p>
-          <ul
-            aria-label={t("crmEmail.client.accounts")}
-            className={row ? "-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" : "space-y-0.5"}
-          >
+          <ul aria-label={t("crmEmail.client.accounts")} className={row ? ROW_LIST : "space-y-0.5"}>
             {[null, ...accounts].map((b) => {
               const active = (b?.id ?? null) === query.account;
               return (
@@ -345,7 +351,9 @@ function MessageList({
               : (m.from.name ?? m.from.address);
           return (
             <li key={m.id}>
-              <Link
+              <OpenMessageLink
+                messageId={m.id}
+                mailboxId={m.mailboxId}
                 href={mailHref(folder, { ...query, m: m.id, mb: m.mailboxId })}
                 aria-current={current ? "true" : undefined}
                 className={cx(
@@ -432,7 +440,7 @@ function MessageList({
                     </span>
                   ) : null}
                 </span>
-              </Link>
+              </OpenMessageLink>
             </li>
           );
         })}
