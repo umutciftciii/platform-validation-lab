@@ -1,0 +1,51 @@
+# STG-1 (DP-417): the staging edge. One HTTPS port per app, all with the staging CA certificate
+# (infra/docker/staging/make-certs.sh), so the site, admin and API cookies stay Secure/__Host-
+# exactly as in production. The host binds these ports to 127.0.0.1; the tailnet reaches them
+# through `tailscale serve --tcp` (TLS passes through untouched).
+#
+# - No automatic HTTPS, no ACME, no admin endpoint, no access log (enrolment and preview tokens
+#   travel in URLs).
+# - Every response carries X-Robots-Tag: staging is never indexed (robots.txt says the same).
+# - The edge appends the client address to X-Forwarded-For; the apps count one hop
+#   (DP_TRUSTED_PROXY_HOPS=1, DP-100).
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		protocols h1 h2
+	}
+}
+
+(staging) {
+	tls /certs/edge.crt /certs/edge.key
+	header {
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Strict-Transport-Security "max-age=300"
+		-Server
+	}
+}
+
+# BV site
+https://:8443 {
+	import staging
+	reverse_proxy web-bv:3000
+}
+
+# Corporate site
+https://:8444 {
+	import staging
+	reverse_proxy web-corporate:3000
+}
+
+# Admin console (its server-side proxy is the only way to the API)
+https://:8445 {
+	import staging
+	reverse_proxy admin:3000
+}
+
+# Mailpit (captured staging mail; its own password)
+https://:8446 {
+	import staging
+	reverse_proxy mailpit:8025
+}
