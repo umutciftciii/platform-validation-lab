@@ -15036,4 +15036,232 @@ describe("DP-404 the notification center: events, isolation, no duplicates, e-ma
       "VALIDATION_FAILED",
     );
   });
+
+  // ---------------------------------------------------------------------------------------------
+  // DP-415 (DP-411 B1, ADR-034 D7): a reminder whose moment fell while its category was off is
+  // never made, not by any later round and not after the switch is on again; a later moment of
+  // the same task or meeting is made as usual. The moments are real (a few seconds ahead), so the
+  // database's own clock decides, as in production.
+  // ---------------------------------------------------------------------------------------------
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const soon = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const setSwitch = async (who: Staff, prefs: Record<string, boolean>) => {
+    const r = await who.admin("POST", "/notifications/preferences", { preferences: prefs });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  };
+  const quietPeriods = (who: Staff, category: "TASKS" | "MEETINGS") =>
+    owner.notificationQuietPeriod.findMany({
+      where: { userId: who.userId, category },
+      orderBy: { startedAt: "asc" },
+    });
+  const forEntity = async (who: Staff, type: string, id: string) =>
+    (await ofType(who, type)).filter((n) => n.entityId === id);
+  const rounds = async (n: number) => {
+    for (let i = 0; i < n; i += 1) await reminderRound();
+  };
+  const crmStaff = async (name: string) => {
+    const who = await staff(name, [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(who, "sales_crm_user", BV);
+    return who;
+  };
+
+  it("DP-415 TASKS: on makes, off makes nothing, on again never makes the missed moment; a later moment is made once; read state and the other staff member are untouched", async () => {
+    const who = await crmStaff("n415-tasks");
+    const other = await crmStaff("n415-tasks-other");
+    const newTask = async (owner: Staff, title: string, dueAt: string, remindAt: string | null) => {
+      const r = await crm(a, "POST", "/tasks", {
+        siteId: BV,
+        title,
+        companyId: company,
+        ownerUserId: owner.userId,
+        dueAt,
+        remindAt,
+        priority: "NORMAL",
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return CrmTaskResponseSchema.parse(r.body).task;
+    };
+
+    // TASKS on (no switch row yet): the reminder is made, once, however many rounds run.
+    const reminded = await newTask(who, "DP-415 reminded", at(24), at(-0.01));
+    await Promise.all([reminderRound(), reminderRound()]);
+    await rounds(2);
+    const reminder = await forEntity(who, "TASK_REMINDER", reminded.id);
+    expect(reminder).toHaveLength(1);
+    const read = await who.admin("POST", "/notifications/read", { ids: [reminder[0]!.id] });
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    const readAt = (await owner.notification.findUnique({ where: { id: reminder[0]!.id } }))!
+      .readAt;
+    expect(readAt).not.toBeNull();
+    expect(await quietPeriods(who, "TASKS")).toEqual([]);
+
+    // TASKS off (the first switch row, created off: one open quiet period). The task falls due
+    // while it is off: nothing, in any round. The other staff member's task, due at the same
+    // time, is made for them (their own switch is on).
+    await setSwitch(who, { TASKS: false });
+    const opened = await quietPeriods(who, "TASKS");
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.endedAt).toBeNull();
+    const missed = await newTask(who, "DP-415 missed", soon(2_000), null);
+    const theirs = await newTask(other, "DP-415 theirs", soon(2_000), null);
+    await pause(3_000);
+    await rounds(2);
+    expect(await forEntity(who, "TASK_OVERDUE", missed.id)).toEqual([]);
+    expect(await forEntity(other, "TASK_OVERDUE", theirs.id)).toHaveLength(1);
+
+    // TASKS on again: the missed moment stays missed, in this round and in later ones.
+    await setSwitch(who, { TASKS: true });
+    const closed = await quietPeriods(who, "TASKS");
+    expect(closed).toHaveLength(1);
+    expect(closed[0]!.endedAt).not.toBeNull();
+    await Promise.all([reminderRound(), reminderRound()]);
+    await rounds(2);
+    expect(await forEntity(who, "TASK_OVERDUE", missed.id)).toEqual([]);
+    // The earlier reminder keeps its read state.
+    expect(
+      (await owner.notification.findUnique({ where: { id: reminder[0]!.id } }))!.readAt,
+    ).toEqual(readAt);
+
+    // A later, separate moment of the same task (a new due time, after the switch is on): made,
+    // once, however many rounds run.
+    const newDue = soon(1_500);
+    const moved = await crm(a, "POST", `/tasks/${missed.id}`, {
+      title: "DP-415 missed",
+      companyId: company,
+      ownerUserId: who.userId,
+      dueAt: newDue,
+      remindAt: null,
+      priority: "NORMAL",
+      version: missed.version,
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    await pause(2_500);
+    await Promise.all([reminderRound(), reminderRound(), reminderRound()]);
+    await rounds(2);
+    const late = await forEntity(who, "TASK_OVERDUE", missed.id);
+    expect(late).toHaveLength(1);
+    expect(Date.parse((late[0]!.data as { at: string }).at)).toBe(Date.parse(newDue));
+    const dupes = await owner.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM (
+        SELECT 1 FROM "Notification" WHERE "userId" IN (${who.userId}::uuid, ${other.userId}::uuid)
+        GROUP BY "userId", "dedupeKey" HAVING count(*) > 1) d`;
+    expect(dupes).toEqual([{ n: 0 }]);
+  });
+
+  it("DP-415 MEETINGS: the same rules for meeting reminders", async () => {
+    const who = await crmStaff("n415-meetings");
+    const meeting = async (title: string, startsAt: Date, reminderMinutes: number) => {
+      const r = await crm(a, "POST", "/meetings", {
+        siteId: BV,
+        title,
+        startsAt: startsAt.toISOString(),
+        endsAt: new Date(startsAt.getTime() + 3_600_000).toISOString(),
+        ownerUserId: who.userId,
+        companyId: company,
+        personIds: [],
+        reminderMinutes,
+        allowConflict: true,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return CrmMeetingResponseSchema.parse(r.body).meeting;
+    };
+    const FIVE = 5 * 60_000;
+
+    // MEETINGS on: the reminder (5 minutes before) is made once.
+    const heard = await meeting("DP-415 heard", new Date(Date.now() + FIVE - 60_000), 5);
+    await rounds(3);
+    expect(await forEntity(who, "MEETING_REMINDER", heard.id)).toHaveLength(1);
+
+    // MEETINGS off: a reminder moment 2 s ahead passes while off. Nothing, in any round.
+    await setSwitch(who, { MEETINGS: false });
+    const missed = await meeting("DP-415 missed", new Date(Date.now() + FIVE + 2_000), 5);
+    await pause(3_000);
+    await rounds(2);
+    expect(await forEntity(who, "MEETING_REMINDER", missed.id)).toEqual([]);
+
+    // MEETINGS on again: still nothing for the missed moment.
+    await setSwitch(who, { MEETINGS: true });
+    await Promise.all([reminderRound(), reminderRound()]);
+    await rounds(2);
+    expect(await forEntity(who, "MEETING_REMINDER", missed.id)).toEqual([]);
+
+    // The meeting moves: its new reminder moment comes after the switch is on → made, once.
+    const startsAt = new Date(Date.now() + FIVE + 1_500);
+    const moved = await crm(a, "POST", `/meetings/${missed.id}`, {
+      title: "DP-415 missed",
+      startsAt: startsAt.toISOString(),
+      endsAt: new Date(startsAt.getTime() + 3_600_000).toISOString(),
+      ownerUserId: who.userId,
+      companyId: company,
+      personIds: [],
+      reminderMinutes: 5,
+      allowConflict: true,
+      version: missed.version,
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    await pause(2_500);
+    await Promise.all([reminderRound(), reminderRound()]);
+    await rounds(2);
+    expect(await forEntity(who, "MEETING_REMINDER", missed.id)).toHaveLength(1);
+    expect(await forEntity(who, "MEETING_REMINDER", heard.id)).toHaveLength(1);
+  });
+
+  it("DP-415 switches: created on opens nothing, every off/on pair is its own period, the same value changes nothing, each staff member's periods are their own", async () => {
+    const one = await crmStaff("n415-switch-1");
+    const two = await crmStaff("n415-switch-2");
+    // First switch rows created on: no quiet period.
+    await setSwitch(one, { TASKS: true, MEETINGS: true });
+    expect(await quietPeriods(one, "TASKS")).toEqual([]);
+    // Off, off again (same value), on, on again, off, on: two periods, both ended.
+    await setSwitch(one, { TASKS: false });
+    await setSwitch(one, { TASKS: false });
+    await setSwitch(one, { TASKS: true });
+    await setSwitch(one, { TASKS: true });
+    await setSwitch(one, { TASKS: false });
+    await setSwitch(one, { TASKS: true });
+    const periods = await quietPeriods(one, "TASKS");
+    expect(periods).toHaveLength(2);
+    for (const p of periods) {
+      expect(p.endedAt).not.toBeNull();
+      expect(p.endedAt!.getTime()).toBeGreaterThanOrEqual(p.startedAt.getTime());
+    }
+    expect(periods[1]!.startedAt.getTime()).toBeGreaterThanOrEqual(periods[0]!.endedAt!.getTime());
+    // The other categories and the other staff member are untouched.
+    expect(await quietPeriods(one, "MEETINGS")).toEqual([]);
+    expect(await quietPeriods(two, "TASKS")).toEqual([]);
+    await setSwitch(two, { TASKS: false });
+    expect(await quietPeriods(two, "TASKS")).toHaveLength(1);
+    expect(await quietPeriods(one, "TASKS")).toHaveLength(2);
+    // A task due while two is off is made for one (on), not for two.
+    const due = soon(1_500);
+    const forOne = await task(a, one.userId, "DP-415 one");
+    const forTwo = await task(a, two.userId, "DP-415 two");
+    for (const [t, ownerUserId, title] of [
+      [forOne, one.userId, "DP-415 one"],
+      [forTwo, two.userId, "DP-415 two"],
+    ] as const) {
+      const r = await crm(a, "POST", `/tasks/${t.id}`, {
+        title,
+        companyId: company,
+        ownerUserId,
+        dueAt: due,
+        remindAt: null,
+        priority: "NORMAL",
+        version: t.version,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+    }
+    await pause(2_500);
+    await rounds(2);
+    expect(await forEntity(one, "TASK_OVERDUE", forOne.id)).toHaveLength(1);
+    expect(await forEntity(two, "TASK_OVERDUE", forTwo.id)).toEqual([]);
+    await setSwitch(two, { TASKS: true });
+    await rounds(2);
+    expect(await forEntity(two, "TASK_OVERDUE", forTwo.id)).toEqual([]);
+    // The API role cannot read or write the periods.
+    await rejectsDb(
+      appIn({ staff: one.token }, (tx) => tx.notificationQuietPeriod.findMany()),
+      /permission denied/,
+    );
+  });
 });

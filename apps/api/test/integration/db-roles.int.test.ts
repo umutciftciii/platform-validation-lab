@@ -689,6 +689,7 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "notification_on_lead_assigned", owner: "dp_owner", lead: false },
       { f: "notification_on_mailbox_message", owner: "dp_owner", lead: false },
       { f: "notification_on_meeting", owner: "dp_owner", lead: false },
+      { f: "notification_on_switch", owner: "dp_owner", lead: false },
       { f: "notification_on_task", owner: "dp_owner", lead: false },
       { f: "notification_reminders_run", owner: "dp_owner", lead: false },
       // DP-287 (ADR-030 D1, D2): the platform-module switch as booleans and keys; the hold and
@@ -1234,6 +1235,7 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "notification_on_lead_assigned", who: null },
       { f: "notification_on_mailbox_message", who: null },
       { f: "notification_on_meeting", who: null },
+      { f: "notification_on_switch", who: null },
       { f: "notification_on_task", who: null },
       { f: "notification_reminders_run", who: "dp_app" },
     ]);
@@ -1255,6 +1257,43 @@ describe("DP-103: what can step around row-level security", () => {
         { n: 0 },
       ]);
     }
+  });
+
+  it("DP-415: the quiet periods of the switches are the database's own (no API access), kept by a trigger", async () => {
+    const rls = await su.$queryRawUnsafe<{ rls: boolean }[]>(
+      `SELECT relrowsecurity AS rls FROM pg_class
+       WHERE relnamespace = 'public'::regnamespace AND relname = 'NotificationQuietPeriod'`,
+    );
+    expect(rls).toEqual([{ rls: true }]);
+    const privileges = await su.$queryRawUnsafe<{ who: string; p: string }[]>(
+      `SELECT grantee::text AS who, string_agg(privilege_type, ',' ORDER BY privilege_type) AS p
+       FROM information_schema.role_table_grants
+       WHERE table_name = 'NotificationQuietPeriod'
+         AND grantee IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention')
+       GROUP BY grantee ORDER BY 1`,
+    );
+    expect(privileges).toEqual([]);
+    const policies = await su.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT count(*)::int AS n FROM pg_policies WHERE tablename = 'NotificationQuietPeriod'`,
+    );
+    expect(policies).toEqual([{ n: 0 }]);
+    await expect(
+      app.$queryRawUnsafe(`SELECT count(*) FROM "NotificationQuietPeriod"`),
+    ).rejects.toThrow(/permission denied/);
+    const exec = await su.$queryRawUnsafe<{ f: string; who: string | null; d: boolean }[]>(
+      `SELECT p.proname::text AS f, p.prosecdef AS d,
+              string_agg(r.rolname, ',' ORDER BY r.rolname) FILTER (
+                WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')) AS who
+       FROM pg_proc p CROSS JOIN pg_roles r
+       WHERE p.pronamespace = 'public'::regnamespace
+         AND p.proname IN ('notification_on_switch', 'notification_quiet_at')
+         AND r.rolname IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention')
+       GROUP BY p.proname, p.prosecdef ORDER BY 1`,
+    );
+    expect(exec).toEqual([
+      { f: "notification_on_switch", d: true, who: null },
+      { f: "notification_quiet_at", d: false, who: null },
+    ]);
   });
 
   it("CRM R2: keeps calendar connections, consents and meeting mappings behind row-level security; tokens and leases unselectable, writes only by functions", async () => {

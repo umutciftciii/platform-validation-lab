@@ -218,6 +218,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     // DP-404: the user's notifications and their category switches.
     notifications: { model: "Notification", list: true },
     notificationPreferences: { model: "NotificationPreference", list: true },
+    notificationQuietPeriods: { model: "NotificationQuietPeriod", list: true },
   },
   SystemOwner: {
     user: { model: "User", list: false },
@@ -794,6 +795,10 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     site: { model: "Site", list: false },
   },
   NotificationPreference: {
+    user: { model: "User", list: false },
+  },
+  // DP-415 (ADR-034 D7): the switches' quiet periods (no API access; written by a trigger).
+  NotificationQuietPeriod: {
     user: { model: "User", list: false },
   },
 };

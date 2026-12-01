@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { NAV_ITEMS, isActive, type NavFeatures } from "../../lib/navigation";
+import { breadcrumbLabel, type NavFeatures } from "../../lib/navigation";
 import { trapTab } from "../dialog";
 import { BrandMark, Icon } from "../icons";
 import { buttonStyles, cx } from "../ui";
@@ -40,7 +40,8 @@ export function AppShell({
   const closeRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
-  const current = NAV_ITEMS.find((i) => isActive(i, pathname));
+  // DP-416: the page's own name (a navigation item or a top-bar page such as the notifications).
+  const page = breadcrumbLabel(pathname);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -153,12 +154,16 @@ export function AppShell({
             </span>
             <nav aria-label={t("shell.breadcrumb")} className="min-w-0 flex-1">
               <ol className="flex items-center gap-1.5 text-sm">
-                <li className="hidden text-ink-3 sm:block">{t("shell.admin")}</li>
-                <li className="hidden text-ink-3 sm:block" aria-hidden="true">
-                  <Icon name="chevron" size={14} />
-                </li>
+                {page ? (
+                  <>
+                    <li className="hidden text-ink-3 sm:block">{t("shell.admin")}</li>
+                    <li className="hidden text-ink-3 sm:block" aria-hidden="true">
+                      <Icon name="chevron" size={14} />
+                    </li>
+                  </>
+                ) : null}
                 <li className="truncate font-medium text-ink" aria-current="page">
-                  {current ? t(`nav.items.${current.id}.label`) : t("shell.admin")}
+                  {t(page ?? "shell.admin")}
                 </li>
               </ol>
             </nav>

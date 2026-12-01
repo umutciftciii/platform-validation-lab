@@ -100,6 +100,8 @@ const { default: NotificationsPage } = await import("../app/(console)/notificati
 const { default: SettingsPage } = await import("../app/(console)/notifications/settings/page");
 const { default: OldCrmPage } = await import("../app/(console)/crm/notifications/page");
 const { UserMenu } = await import("../components/shell/user-menu");
+const { AppShell } = await import("../components/shell/app-shell");
+const { breadcrumbLabel } = await import("../lib/navigation");
 
 function html(node: ReactElement, locale: AdminLocale = ui.locale): string {
   return renderToStaticMarkup(<LocaleProvider locale={locale}>{node}</LocaleProvider>);
@@ -354,5 +356,43 @@ describe("DP-404 tab to tab", () => {
     for (const fn of listeners) fn({ key: key! });
     for (const fn of listeners) fn({ key: "unrelated" });
     expect(heard).toBe(1);
+  });
+});
+
+describe("DP-416 the breadcrumb names the notification pages", () => {
+  const crumb = (pathname: string, locale: AdminLocale) => {
+    ui.pathname = pathname;
+    const out = html(
+      <AppShell user={{ name: "Mira", email: "mira@dream.test" }} environmentLabel="Test">
+        <p>page</p>
+      </AppShell>,
+      locale,
+    );
+    const nav =
+      /<nav aria-label="(?:Breadcrumb|Konum)"[^>]*>([\s\S]*?)<\/nav>/.exec(out)?.[1] ?? "";
+    return nav
+      .replace(/<svg[\s\S]*?<\/svg>/g, "")
+      .replace(/<[^>]+>/g, "|")
+      .split("|")
+      .filter(Boolean);
+  };
+
+  it.each([
+    ["/notifications", "tr", ["Yönetim", "Bildirimler"]],
+    ["/notifications", "en", ["Admin", "Notifications"]],
+    ["/notifications/settings", "tr", ["Yönetim", "Bildirim ayarları"]],
+    ["/notifications/settings", "en", ["Admin", "Notification settings"]],
+  ] as const)("%s (%s) → %j", (pathname, locale, expected) => {
+    expect(crumb(pathname, locale)).toEqual(expected);
+  });
+
+  it("never repeats the console's name; navigation items keep their own name", () => {
+    expect(breadcrumbLabel("/notifications")).toBe("notifications.page.title");
+    expect(breadcrumbLabel("/notifications/settings")).toBe("notifications.settings.title");
+    expect(breadcrumbLabel("/staff")).toBe("nav.items.staff.label");
+    // A page that is neither: the console's name once.
+    expect(breadcrumbLabel("/unknown-page")).toBeNull();
+    expect(crumb("/unknown-page", "tr")).toEqual(["Yönetim"]);
+    expect(crumb("/unknown-page", "en")).toEqual(["Admin"]);
   });
 });
