@@ -283,6 +283,29 @@ export function findSection(slug: string): NavItem | undefined {
   return NAV_ITEMS.find((item) => item.slug === slug && item.slug !== "" && !item.feature);
 }
 
+/**
+ * DP-416: console pages that are not items of the navigation (reached from the top bar), with the
+ * message key that names them in the breadcrumb. The most specific path comes first.
+ */
+type ShellPageLabel = "notifications.settings.title" | "notifications.page.title";
+export type BreadcrumbLabel = `nav.items.${NavItemId}.label` | ShellPageLabel;
+
+const SHELL_PAGES: readonly { href: string; label: ShellPageLabel }[] = [
+  { href: "/notifications/settings", label: "notifications.settings.title" },
+  { href: "/notifications", label: "notifications.page.title" },
+];
+
+/**
+ * DP-416: the message key that names the current page in the breadcrumb: the navigation item, a
+ * top-bar page, or null (the breadcrumb then shows only the console's name, never twice).
+ */
+export function breadcrumbLabel(pathname: string): BreadcrumbLabel | null {
+  const item = NAV_ITEMS.find((i) => isActive(i, pathname));
+  if (item) return `nav.items.${item.id}.label`;
+  const page = SHELL_PAGES.find((p) => pathname === p.href || pathname.startsWith(`${p.href}/`));
+  return page ? page.label : null;
+}
+
 export function isActive(item: NavItem, pathname: string): boolean {
   if (item.href === "/") return pathname === "/";
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
