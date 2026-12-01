@@ -9,7 +9,13 @@
 // provision.mjs; their TOTP codes are computed here. No real e-mail, no OAuth, no real customer.
 //
 // Result per check: PASS, FAIL, or BLOCKED (cannot be tested because content is missing on
-// purpose, e.g. Corporate pages not published until CON-1); BLOCKED never counts as passed.
+// purpose); BLOCKED never counts as passed.
+//
+// CON-1 / DATA-1 (2026-12-01): the real BV catalogue and the Corporate content are published on
+// staging. The product flows use a real product (`--product <slug>`, one with a lead-gated PDF);
+// the E2E test page and the "[TEST] E2E" product are unpublished again at the end of their flow,
+// so repeated runs never leave test content on the public sites. Flow 11 edits, unpublishes and
+// republishes a real Corporate page and a real product, and restores them exactly.
 import { createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -23,6 +29,11 @@ const CREDS = JSON.parse(readFileSync(arg("creds"), "utf8")).users;
 const BV = arg("bv", "https://localhost:18443");
 const CO = arg("corporate", "https://localhost:18444");
 const AD = arg("admin", "https://localhost:18445");
+const PRODUCT = arg("product", "base-oil-2-150n");
+const CORP_ARTICLE = arg(
+  "article",
+  "/en/news/why-are-oil-prices-rising-again-impacts-on-the-base-oil-industry",
+);
 const WIDTHS = [390, 606, 1440];
 mkdirSync(OUT, { recursive: true });
 const STAMP = new Date().toISOString().replace(/\D/g, "").slice(0, 12);
@@ -209,7 +220,7 @@ async function loginUi(page, user, lang = "en") {
     ["home", "/en"],
     ["about-us", "/en/about-us"],
     ["products", "/en/products"],
-    ["product", "/en/products/stg-test-engine-oil-10w-40"],
+    ["product", `/en/products/${PRODUCT}`],
     ["news", "/en/news"],
     ["contact", "/en/contact"],
     ["privacy", "/en/privacy"],
@@ -219,8 +230,8 @@ async function loginUi(page, user, lang = "en") {
   const sm = await p.eval(`fetch('/sitemap.xml').then(r => r.text())`).catch(() => "");
   pass(
     "1-bv",
-    "sitemap lists published pages + test products",
-    /stg-test-engine-oil/.test(sm) && /about-us/.test(sm),
+    "sitemap lists published pages + real products",
+    sm.includes(`/products/${PRODUCT}`) && /about-us/.test(sm) && !/stg-test-/.test(sm),
     `${(sm.match(/<loc>/g) ?? []).length} URLs`,
   );
   pass(
@@ -235,31 +246,41 @@ async function loginUi(page, user, lang = "en") {
 {
   const p = await newPage();
   for (const w of WIDTHS) await pageCheck(p, "2-corporate", `${CO}/en/privacy`, "privacy", w);
-  for (const [n, u] of [
-    ["home", "/en"],
-    ["about-us", "/en/about-us"],
-    ["products", "/en/products"],
-    ["news", "/en/news"],
-    ["contact", "/en/contact"],
-  ]) {
-    await p.viewport(1440);
-    const st = await p.go(`${CO}${u}`);
-    if (st === 200) pass("2-corporate", n, true, "200");
-    else
-      rec(
-        "2-corporate",
-        "BLOCKED",
-        n,
-        `HTTP ${st}: Corporate content imported as drafts only, not published (CON-1 / DP-003)`,
-      );
+  for (const w of WIDTHS)
+    for (const [n, u] of [
+      ["home", "/en"],
+      ["about-us", "/en/about-us"],
+      ["products", "/en/products"],
+      ["news", "/en/news"],
+      ["article", CORP_ARTICLE],
+      ["contact", "/en/contact"],
+    ])
+      await pageCheck(p, "2-corporate", `${CO}${u}`, n, w);
+  await p.viewport(1440);
+  await p.go(`${CO}/en`);
+  const nav = await p.eval(
+    `[...new Set([...document.querySelectorAll('header a[href], footer a[href]')].map(a => a.getAttribute('href')).filter(h => h.startsWith('/') && !h.startsWith('//')))]`,
+  );
+  let broken = [];
+  for (const h of nav) {
+    const st = await p.eval(
+      `fetch(${JSON.stringify(h)}, { redirect: 'follow' }).then(r => r.status, () => 0)`,
+    );
+    if (st !== 200) broken.push(`${h}:${st}`);
   }
+  pass(
+    "2-corporate",
+    "every header/footer link answers 200",
+    nav.length > 0 && broken.length === 0,
+    `${nav.length} links${broken.length ? `, broken ${broken.join(" ")}` : ""}`,
+  );
   await pageCheck(p, "2-corporate", `${CO}/tr`, "tr not public (fail closed)", 1440, 404);
   const sm = await p.eval(`fetch('/sitemap.xml').then(r => r.text())`).catch(() => "");
-  rec(
+  pass(
     "2-corporate",
-    (sm.match(/<loc>/g) ?? []).length > 0 ? "PASS" : "BLOCKED",
-    "sitemap",
-    `${(sm.match(/<loc>/g) ?? []).length} URLs (empty until Corporate pages are published)`,
+    "sitemap lists the published pages and articles",
+    /about-us/.test(sm) && sm.includes(CORP_ARTICLE.replace(/^\/en/, "")),
+    `${(sm.match(/<loc>/g) ?? []).length} URLs`,
   );
 }
 
@@ -332,6 +353,17 @@ const slug = `stg-e2e-${STAMP}`;
     pass("4-cms", "publish (content:publish)", pb.status === 200, `HTTP ${pb.status}`);
     const pg = await newPage();
     await pageCheck(pg, "4-cms", `${BV}/en/${slug}`, "published page on BV", 1440);
+    const cur = (await pub.api("GET", `/api/v1/admin/cms/pages/${id}`)).json.page;
+    const un = await pub.api("POST", `/api/v1/admin/cms/pages/${id}/unpublish`, {
+      publicationVersion: cur.publication?.version,
+    });
+    const gone = await pg.go(`${BV}/en/${slug}`);
+    pass(
+      "4-cms",
+      "test page unpublished again (404)",
+      un.status === 200 && gone === 404,
+      `HTTP ${un.status}, page ${gone}`,
+    );
   }
 }
 
@@ -396,6 +428,29 @@ const slug = `stg-e2e-${STAMP}`;
       `(async () => { await new Promise(r => setTimeout(r, 1500)); const i = [...document.images].find(x => /images|media|_next\\/image/.test(x.currentSrc)); return i ? (i.complete && i.naturalWidth > 0) : false; })()`,
     );
     pass("5-product", "product image served (S3 → site)", imgOk);
+    // The E2E product leaves the public catalogue and the active admin list again (data kept).
+    const wf = (await pub.api("GET", `/api/v1/admin/catalog/products/${id}/workflow`)).json;
+    const pubn = wf.sites.find((x) => x.siteId === bv)?.publication;
+    const un = await pub.api(
+      "POST",
+      `/api/v1/admin/catalog/products/${id}/publications/${bv}/unpublish`,
+      {
+        version: pubn?.version,
+        comment: "E2E test product: removed again",
+      },
+    );
+    const v2 = (await pub.api("GET", `/api/v1/admin/catalog/products/${id}?siteId=${bv}`)).json
+      .product.version;
+    const ar = await pub.api("POST", `/api/v1/admin/catalog/products/${id}/archive`, {
+      version: v2,
+    });
+    const gone = await v.go(`${BV}/en/products/${pslug}`);
+    pass(
+      "5-product",
+      "E2E product unpublished + archived (404)",
+      un.status === 200 && ar.status === 200 && gone === 404,
+      `unpublish ${un.status}, archive ${ar.status}, page ${gone}`,
+    );
   }
 }
 
@@ -404,7 +459,7 @@ const leadEmail = `e2e.pdf.${STAMP}@acme-lubricants.example`;
 {
   const p = await newPage();
   await p.viewport(390);
-  await p.go(`${BV}/en/products/stg-test-engine-oil-10w-40`);
+  await p.go(`${BV}/en/products/${PRODUCT}`);
   const href = await p.eval(
     `[...document.querySelectorAll('a')].map(a => a.getAttribute('href')).find(h => /\\/documents\\//.test(h ?? '')) ?? null`,
   );
@@ -654,6 +709,146 @@ pass("8-crm", "sales-bv signs in (UI)", await loginUi(sales, "sales-bv", "tr"));
     (lo.status === 204 || lo.status === 200) && after.status === 401,
     `logout ${lo.status}, session ${after.status}`,
   );
+}
+
+// =============================== 11. Edit → unpublish → republish (real content) ===============================
+{
+  const corp = ctx.sites.find((s) => s.key === "CORPORATE").id;
+  const list = (await pub.api("GET", `/api/v1/admin/cms/sites/${corp}/pages?locale=en`)).json.items;
+  const about = list.find((x) => x.path === "/about-us");
+  const v = await newPage();
+  if (!about) rec("11-edit", "FAIL", "Corporate about-us page", "not found");
+  else {
+    const page = (await pub.api("GET", `/api/v1/admin/cms/pages/${about.id}`)).json.page;
+    const body = (title, version) => ({
+      version,
+      title,
+      slug: page.slug,
+      seo: page.seo,
+      content: page.content,
+    });
+    const marked = `${page.title} (staging edit check)`;
+    const d1 = await pub.api(
+      "POST",
+      `/api/v1/admin/cms/pages/${about.id}/draft`,
+      body(marked, page.version),
+    );
+    const p1 = await pub.api("POST", `/api/v1/admin/cms/pages/${about.id}/publish`, {
+      version: d1.json?.page?.version,
+    });
+    await v.go(`${CO}/en/about-us`);
+    const shown = await v.eval(
+      `document.title + ' ' + (document.querySelector('h1')?.textContent ?? '')`,
+    );
+    pass(
+      "11-edit",
+      "Corporate: edit + publish shows on the site",
+      d1.status === 200 && p1.status === 200 && shown.includes("staging edit check"),
+      `draft ${d1.status}, publish ${p1.status}`,
+    );
+    const un = await pub.api("POST", `/api/v1/admin/cms/pages/${about.id}/unpublish`, {
+      publicationVersion: p1.json?.page?.publication?.version,
+    });
+    const gone = await v.go(`${CO}/en/about-us`);
+    pass(
+      "11-edit",
+      "Corporate: unpublish → 404",
+      un.status === 200 && gone === 404,
+      `unpublish ${un.status}, page ${gone}`,
+    );
+    const d2 = await pub.api(
+      "POST",
+      `/api/v1/admin/cms/pages/${about.id}/draft`,
+      body(page.title, un.json?.page?.version ?? d1.json.page.version),
+    );
+    const p2 = await pub.api("POST", `/api/v1/admin/cms/pages/${about.id}/publish`, {
+      version: d2.json?.page?.version,
+    });
+    const back = await v.go(`${CO}/en/about-us`);
+    const restored = await v.eval(`!document.title.includes('staging edit check')`);
+    pass(
+      "11-edit",
+      "Corporate: original restored + republished (200)",
+      d2.status === 200 && p2.status === 200 && back === 200 && restored,
+      `draft ${d2.status}, publish ${p2.status}, page ${back}`,
+    );
+  }
+  const cat = (await pub.api("GET", "/api/v1/admin/catalog/context")).json;
+  const bv = cat.sites.find((s) => s.key === "BV").id;
+  const found = (
+    await pub.api("GET", `/api/v1/admin/catalog/products?siteId=${bv}&q=${PRODUCT}`)
+  ).json.items?.find((x) => x.slug === PRODUCT);
+  if (!found) rec("11-edit", "FAIL", "real product", `${PRODUCT} not found`);
+  else {
+    const P = `/api/v1/admin/catalog/products/${found.id}`;
+    const cur = (await pub.api("GET", `${P}?siteId=${bv}`)).json;
+    const L = cur.listing;
+    const listingBody = (title, version) => ({
+      version,
+      categoryId: L.categoryId ?? null,
+      visibility: L.visibility,
+      sortOrder: L.sortOrder ?? 0,
+      title,
+      summary: L.summary ?? null,
+      description: L.description ?? null,
+    });
+    const e1 = await pub.api(
+      "POST",
+      `${P}/listings/${bv}`,
+      listingBody(`${L.title ?? found.name} (staging edit check)`, L.version),
+    );
+    const c1 = (await pub.api("GET", `${P}?siteId=${bv}`)).json;
+    const pb1 = await pub.api("POST", `${P}/publications/${bv}/publish`, {
+      version: c1.product.version,
+      listingVersion: c1.listing.version,
+      approvalMode: "DIRECT",
+      makeVisible: true,
+    });
+    await v.go(`${BV}/en/products/${PRODUCT}`);
+    const shown = await v.eval(`document.querySelector('h1')?.textContent ?? ''`);
+    pass(
+      "11-edit",
+      "Product: edit + publish shows on the site",
+      e1.status === 200 && pb1.status === 200 && shown.includes("staging edit check"),
+      `listing ${e1.status}, publish ${pb1.status}`,
+    );
+    const wf = (await pub.api("GET", `${P}/workflow`)).json;
+    const pubn = wf.sites.find((x) => x.siteId === bv)?.publication;
+    const un = await pub.api("POST", `${P}/publications/${bv}/unpublish`, {
+      version: pubn?.version,
+      comment: "E2E edit check",
+    });
+    const gone = await v.go(`${BV}/en/products/${PRODUCT}`);
+    pass(
+      "11-edit",
+      "Product: unpublish → 404",
+      un.status === 200 && gone === 404,
+      `unpublish ${un.status}, page ${gone}`,
+    );
+    const c2 = (await pub.api("GET", `${P}?siteId=${bv}`)).json;
+    const e2 = await pub.api(
+      "POST",
+      `${P}/listings/${bv}`,
+      listingBody(L.title ?? null, c2.listing.version),
+    );
+    const c3 = (await pub.api("GET", `${P}?siteId=${bv}`)).json;
+    const pb2 = await pub.api("POST", `${P}/publications/${bv}/publish`, {
+      version: c3.product.version,
+      listingVersion: c3.listing.version,
+      approvalMode: "DIRECT",
+      makeVisible: true,
+    });
+    const back = await v.go(`${BV}/en/products/${PRODUCT}`);
+    const restored = await v.eval(
+      `!(document.querySelector('h1')?.textContent ?? '').includes('staging edit check')`,
+    );
+    pass(
+      "11-edit",
+      "Product: original restored + republished (200)",
+      e2.status === 200 && pb2.status === 200 && back === 200 && restored,
+      `listing ${e2.status}, publish ${pb2.status}, page ${back}`,
+    );
+  }
 }
 
 const summary = results.reduce((a, r) => ({ ...a, [r.status]: (a[r.status] ?? 0) + 1 }), {});
