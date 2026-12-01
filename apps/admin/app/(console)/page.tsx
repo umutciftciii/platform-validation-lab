@@ -1,17 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { ActivityFeed } from "../../components/dashboard/activity-feed";
-import { KpiStrip } from "../../components/dashboard/kpi-strip";
+import { ActivityFeed, ActivityFeedSkeleton } from "../../components/dashboard/activity-feed";
+import { KpiStrip, KpiStripSkeleton } from "../../components/dashboard/kpi-strip";
 import { QuickActions } from "../../components/dashboard/quick-actions";
 import {
   ProductReviewPanel,
   ProductReviewSkeleton,
 } from "../../components/dashboard/product-review";
 import { SessionCard } from "../../components/dashboard/session-card";
-import { SiteStatusPanel } from "../../components/dashboard/site-status";
+import { SiteStatusPanel, SiteStatusSkeleton } from "../../components/dashboard/site-status";
 import { Icon, RingMotif } from "../../components/icons";
-import { demoDatasets } from "../../lib/demo-data";
 import { formatLongDate, greeting } from "../../lib/format";
 import { ADMIN_TIME_ZONE } from "../../lib/i18n/config";
 import { getAdminLocale, getTranslator } from "../../lib/i18n/server";
@@ -27,7 +26,6 @@ export default async function OverviewPage() {
   const session = await requireStaffSession();
   const now = new Date();
   const [t, locale] = [await getTranslator(), await getAdminLocale()];
-  const { DEMO_ACTIVITY, DEMO_KPIS, DEMO_SITES } = demoDatasets(t);
   const firstName =
     session.user.displayName?.split(/\s+/)[0] ?? session.user.email.split("@")[0] ?? "";
 
@@ -71,18 +69,11 @@ export default async function OverviewPage() {
         </div>
       </header>
 
-      <div
-        role="note"
-        className="demo-hatch flex items-start gap-3 rounded-xl border border-amber/35 bg-amber-soft/70 px-4 py-2.5 text-[0.8125rem] leading-snug text-amber-ink sm:py-3 sm:text-sm"
-      >
-        <Icon name="alert" size={17} className="mt-px shrink-0" />
-        <p>
-          <span className="font-semibold">{t("dashboard.overview.sampleLabel")}</span>{" "}
-          {t("dashboard.overview.sampleText")}
-        </p>
-      </div>
-
-      <KpiStrip data={DEMO_KPIS} t={t} locale={locale} />
+      {/* ADM-1 / DP-083: live figures of the sites the viewer reads; each part streams in its own
+          boundary with its own loading, empty and error states. */}
+      <Suspense fallback={<KpiStripSkeleton t={t} />}>
+        <KpiStrip />
+      </Suspense>
 
       <QuickActions t={t} />
 
@@ -91,11 +82,15 @@ export default async function OverviewPage() {
           <Suspense fallback={<ProductReviewSkeleton t={t} />}>
             <ProductReviewPanel now={now} />
           </Suspense>
-          <ActivityFeed data={DEMO_ACTIVITY} now={now} t={t} locale={locale} />
+          <Suspense fallback={<ActivityFeedSkeleton t={t} />}>
+            <ActivityFeed now={now} />
+          </Suspense>
         </div>
         <div className="space-y-6">
           <SessionCard session={session} now={now} t={t} locale={locale} />
-          <SiteStatusPanel data={DEMO_SITES} now={now} t={t} locale={locale} />
+          <Suspense fallback={<SiteStatusSkeleton t={t} />}>
+            <SiteStatusPanel />
+          </Suspense>
         </div>
       </div>
     </div>

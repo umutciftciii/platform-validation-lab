@@ -185,6 +185,37 @@ export const staff = {
     confirmLabel: "Confirm removing {label}",
     keep: "Keep",
   },
+  /**
+   * components/staff/staff-actions.tsx: AccountActions (DP-317). {name} = the person. Each action
+   * needs a reason (10+ characters, recorded in the audit log) and a fresh confirmation code.
+   */
+  lifecycle: {
+    group: "Account actions for {name}",
+    suspend: "Suspend",
+    reactivate: "Reactivate",
+    unlock: "Unlock",
+    suspendLabel: "Suspend {name}",
+    reactivateLabel: "Reactivate {name}",
+    unlockLabel: "Unlock sign-in for {name}",
+    suspendTitle: "Suspend {name}",
+    reactivateTitle: "Reactivate {name}",
+    unlockTitle: "Unlock sign-in for {name}",
+    suspendText:
+      "The person can no longer sign in and every open session ends at once. Roles stay; you can reactivate the account later. A site administrator suspends the access to their own site only.",
+    reactivateText:
+      "The person can sign in again with their own password and authenticator. An account that never finished its enrolment goes back to invited.",
+    unlockText:
+      "Clears the failed sign-in attempts of this account, so the person can try again at once. Password, authenticator and sessions do not change.",
+    reason: "Reason",
+    reasonHint: "At least 10 characters. Recorded in the audit log.",
+    cancel: "Cancel",
+    confirmSuspend: "Suspend",
+    confirmReactivate: "Reactivate",
+    confirmUnlock: "Unlock",
+    suspended: "{name} is suspended.",
+    reactivated: "{name} is active again.",
+    unlocked: "Sign-in for {name} is unlocked.",
+  },
   /** components/staff/staff-actions.tsx: InviteForm */
   invite: {
     form: "Invite a staff member",

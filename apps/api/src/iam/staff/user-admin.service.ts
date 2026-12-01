@@ -25,17 +25,17 @@ import {
   type MfaResetResponse,
 } from "@dream/contracts";
 import { PrismaService } from "../../prisma/prisma.service.js";
-import {
-  decide,
-  heldPermissions,
-  isGrantActive,
-  type AuthorizationSnapshot,
-  type Target,
-} from "../authorization.js";
+import { decide, type AuthorizationSnapshot, type Target } from "../authorization.js";
 import { AuthThrottleService, throttleKeys } from "../auth/throttle.js";
-import { PERMISSION_BY_KEY, ROLE_BY_KEY } from "../catalog.js";
+import { ROLE_BY_KEY } from "../catalog.js";
 import type { Db } from "../db.js";
-import { canActOnUser, canAssignRole, type ActDecision, type ActTarget } from "../escalation.js";
+import {
+  canActOnUser,
+  canAssignRole,
+  userAdminRequestTarget,
+  type ActDecision,
+  type ActTarget,
+} from "../escalation.js";
 import { API_CONFIG, type ApiConfig } from "../http/api-config.js";
 import { ApiError, parseBody } from "../http/api-error.js";
 import { Clock, FaultInjector } from "../http/clock.js";
@@ -182,33 +182,6 @@ export class UserAdminService {
     return new ApiError("FORBIDDEN");
   }
 
-  /**
-   * The scope a request acts in: the named site; the platform when the permission is platform-
-   * scoped or held platform-wide; otherwise a site of the target where the actor holds it; else
-   * any site where the actor holds it (so an out-of-scope target answers 404, NT-R2).
-   */
-  private requestTarget(
-    actor: Actor,
-    target: ActTarget,
-    permission: string,
-    siteId?: string,
-  ): Target {
-    const platform: Target = { scope: "platform" };
-    if (siteId) return { scope: "site", siteId };
-    const now = this.clock.now();
-    if (PERMISSION_BY_KEY.get(permission)?.scopeType === "PLATFORM") return platform;
-    if (heldPermissions(actor.snapshot, platform, now).has(permission)) return platform;
-    const targetSites = new Set(target.membershipSiteIds);
-    for (const g of target.grants) if (g.siteId && isGrantActive(g, now)) targetSites.add(g.siteId);
-    const holds = (s: string) =>
-      heldPermissions(actor.snapshot, { scope: "site", siteId: s }, now).has(permission);
-    for (const s of targetSites) if (holds(s)) return { scope: "site", siteId: s };
-    for (const s of actor.snapshot.activeMembershipSiteIds) {
-      if (holds(s)) return { scope: "site", siteId: s };
-    }
-    return platform;
-  }
-
   /** Loads the target and runs `canActOnUser`; denies (audited) or returns what the action needs. */
   private async authorizeOnTarget(
     ctx: RequestContext,
@@ -234,7 +207,13 @@ export class UserAdminService {
         error: new ApiError("NOT_FOUND"),
       });
     }
-    const requestTarget = this.requestTarget(actor, target, permission, siteId);
+    const requestTarget = userAdminRequestTarget(
+      actor.snapshot,
+      target,
+      permission,
+      this.clock.now(),
+      siteId,
+    );
     if (requestTarget.scope === "site") {
       const site = await this.prisma.site.findUnique({
         where: { id: requestTarget.siteId },

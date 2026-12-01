@@ -10,7 +10,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { gunzipSync } from "node:zlib";
 import { en } from "../lib/i18n/messages/en";
+import { ADM1_CHANGED, adm1Removed } from "./support/adm1-texts";
 import { listFiles, scanFiles } from "./support/ui-literals";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -34,7 +36,10 @@ export const ML12E_SCOPES = {
     "app/(console)/loading.tsx",
     "app/(console)/[section]",
     "components/dashboard",
-    "lib/demo-data.ts",
+    // ADM-1: the sample data is gone (lib/demo-data.ts); the audit log and Sites screens are new.
+    "app/(console)/audit",
+    "app/(console)/sites",
+    "lib/audit-view.ts",
   ],
 } as const;
 
@@ -83,7 +88,8 @@ describe("Leads, Staff, Owner, Overview: no hard-coded UI text (ML-12e)", () => 
       // EMAIL-SETUP E1: + app/(console)/owner/email-integrations, components/owner/email-integrations.tsx.
       // DP-391: + app/(console)/owner/email-sending, components/owner/email-sending.tsx.
       owner: 9,
-      dashboard: 11,
+      // ADM-1: − lib/demo-data.ts; + the audit log and Sites pages and lib/audit-view.ts.
+      dashboard: 13,
     });
   });
 
@@ -119,6 +125,26 @@ describe("Leads, Staff, Owner, Overview: no hard-coded UI text (ML-12e)", () => 
         }
       }
     }
-    expect(missing).toEqual([]);
+    // ADM-1: the sample data and its marker were removed with their texts (approved, see
+    // support/adm1-texts.ts); only those may be missing.
+    const before = JSON.parse(
+      gunzipSync(
+        readFileSync(path.join(ROOT, "test", "fixtures", "dp275-en", "en-dictionary.json.gz")),
+      ).toString("utf8"),
+    ) as Record<string, string>;
+    const removed = Object.entries(before)
+      .filter(([k]) => adm1Removed(k) || k in ADM1_CHANGED)
+      .map(([, v]) => v);
+    const fromRemoved = (entry: string) => {
+      const [file, part] = [
+        entry.slice(0, entry.indexOf(": ")),
+        entry.slice(entry.indexOf(": ") + 2),
+      ];
+      return (
+        file === "lib/demo-data.ts" ||
+        removed.some((v) => v === part || v.replace(/\{\w+\}/g, "").includes(part))
+      );
+    };
+    expect(missing.filter((m) => !fromRemoved(m))).toEqual([]);
   });
 });

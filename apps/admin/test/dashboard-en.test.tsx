@@ -1,17 +1,29 @@
 // ML-12e (DP-243) EN regression of the Overview (dashboard): the overview page (date, greeting per
-// time of day, with and without a display name, masthead, sample-data note, metadata), the KPI strip
-// (every tone and delta direction), recent activity (every event kind, relative times, empty), quick
-// actions, the review queue panel (full, more than five, empty, no catalogue access, load error,
-// skeleton), the session card (every variant), the site status panel (every state), the sample
-// data itself, the [section] placeholder page, the console error boundary and the loading screen.
-// Every render goes through support/en-baseline-render: it is compared with the HTML recorded on
-// private main 10dec17 (before ML-12e) in fixtures/catalog-en/dashboard-en.json.gz (record with
-// ML12E_RECORD_EN=1, this file only).
+// time of day, with and without a display name, masthead, metadata), the figures strip, recent
+// activity, quick actions, the review queue panel (full, more than five, empty, no catalogue
+// access, load error, skeleton), the session card (every variant), the sites panel, the [section]
+// placeholder page, the console error boundary and the loading screen.
+// Every render goes through support/en-baseline-render: it is compared with the HTML recorded in
+// fixtures/catalog-en/dashboard-en.json.gz.
+// ADM-1 (DP-083): the sample data is gone; the figures strip, recent activity and the sites panel
+// read the API (support/overview-fixtures.ts), each with its loading, empty, no-access and error
+// state. This file was recorded again with ADM1_RECORD_EN=1; the ML-12e recording it replaces is
+// kept in fixtures/adm1-en, and test/adm1-en-texts.test.ts checks that every render of the
+// unchanged widgets is identical and that no sample data is left.
 import type { StaffSessionResponse } from "@dream/contracts";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTranslator } from "../lib/i18n/translate";
 import { renderToStaticMarkup } from "./support/en-baseline-render";
+import {
+  BV_SITE,
+  COM_SITE,
+  OVERVIEW_PATH,
+  PRODUCTS_ONLY,
+  RECENT_AUDIT_PATH,
+  auditPage,
+  overview as overviewData,
+} from "./support/overview-fixtures";
 
 const REVIEW_QUEUE = "/api/v1/admin/catalog/review-queue";
 const reads = new Map<string, unknown>();
@@ -46,24 +58,17 @@ const OverviewPage = overviewModule.default;
 const { default: Loading } = await import("../app/(console)/loading");
 const { default: ConsoleError } = await import("../app/(console)/error");
 const sectionModule = await import("../app/(console)/[section]/page");
-const { ActivityFeed } = await import("../components/dashboard/activity-feed");
-const { KpiStrip } = await import("../components/dashboard/kpi-strip");
+const { ActivityFeed, ActivityFeedSkeleton } =
+  await import("../components/dashboard/activity-feed");
+const { KpiStrip, KpiStripSkeleton } = await import("../components/dashboard/kpi-strip");
 const { ProductReviewPanel, ProductReviewSkeleton } =
   await import("../components/dashboard/product-review");
 const { QuickActions } = await import("../components/dashboard/quick-actions");
 const { SessionCard } = await import("../components/dashboard/session-card");
-const { SiteStatusPanel } = await import("../components/dashboard/site-status");
-const demoData = await import("../lib/demo-data");
+const { SiteStatusPanel, SiteStatusSkeleton } = await import("../components/dashboard/site-status");
 
-// ML-12e Aşama 2: the widgets take the translator and language; the sample texts are resolved
-// from the dictionary (the same English values and shape as before).
 const EN = createTranslator("en");
 const L = { t: EN, locale: "en" } as const;
-const demo = { ...demoData.demoDatasets(EN), SITE_LABELS: demoData.siteLabels(EN) };
-
-type Kpi = import("../lib/demo-data").Kpi;
-type ActivityEvent = import("../lib/demo-data").ActivityEvent;
-type SiteStatus = import("../lib/demo-data").SiteStatus;
 
 // Europe/Amsterdam is UTC+1 on these dates.
 const MORNING = new Date("2026-11-24T08:05:00.000Z"); // 09:05
@@ -162,65 +167,55 @@ describe("Overview page (EN)", () => {
   });
 });
 
-// --- KPI strip --------------------------------------------------------------------------------------
+// --- Figures strip (ADM-1) -------------------------------------------------------------------------
 
-describe("KPI strip (EN)", () => {
-  it("renders the sample KPIs", () => {
-    expect(html(<KpiStrip {...L} data={demo.DEMO_KPIS} />)).toContain("Last 30 days");
+const kpis = async () => html((await KpiStrip()) as ReactElement);
+
+describe("Figures strip (EN)", () => {
+  it("adds up both sites and names each site's share", async () => {
+    reads.set(OVERVIEW_PATH, overviewData(BV_SITE, COM_SITE));
+    const out = await kpis();
+    expect(out).toContain("At a glance");
+    expect(out).toContain("Open leads");
+    expect(out).toContain("1,240");
   });
 
-  it("renders every tone and delta direction", () => {
-    const base = demo.DEMO_KPIS.items[0]!;
-    const k = (id: string, over: Partial<Kpi>): Kpi => ({ ...base, id, ...over });
-    const items = [
-      k("up-good", { deltaPercent: 12.5, higherIsBetter: true, value: 1234567 }),
-      k("up-bad", { deltaPercent: 3, higherIsBetter: false, tone: "attention" }),
-      k("down-good", { deltaPercent: -4.44, higherIsBetter: false }),
-      k("down-bad", { deltaPercent: -0.05, higherIsBetter: true, tone: "attention" }),
-      k("flat", { deltaPercent: 0, value: 0 }),
-    ];
-    html(<KpiStrip {...L} data={{ demo: true, items }} />);
-    // Not sample data (no marker) and no readings at all.
-    html(<KpiStrip {...L} data={{ demo: false, items: items.slice(0, 2) } as never} />);
-    html(<KpiStrip {...L} data={{ demo: true, items: [] }} />);
+  it("says No access for a module the viewer reads nowhere", async () => {
+    reads.set(OVERVIEW_PATH, overviewData(PRODUCTS_ONLY));
+    expect(await kpis()).toContain("No access");
+  });
+
+  it("shows the empty, error and loading states", async () => {
+    reads.set(OVERVIEW_PATH, overviewData());
+    expect(await kpis()).toContain("No figures for your roles");
+    reads.set(OVERVIEW_PATH, FAIL);
+    expect(await kpis()).toContain("The figures could not be loaded");
+    expect(html(<KpiStripSkeleton t={EN} />)).toContain("Loading the figures");
   });
 });
 
-// --- Recent activity --------------------------------------------------------------------------------
+// --- Recent activity (ADM-1: the audit log) -----------------------------------------------------------
+
+const activity = async () => html((await ActivityFeed({ now: NOW })) as ReactElement);
 
 describe("Recent activity (EN)", () => {
-  it("renders the sample events", () => {
-    expect(html(<ActivityFeed {...L} data={demo.DEMO_ACTIVITY} now={NOW} />)).toContain(
-      "Recent activity",
-    );
+  it("renders every kind of entry", async () => {
+    reads.set(RECENT_AUDIT_PATH, auditPage());
+    const out = await activity();
+    expect(out).toContain("Open the audit log");
+    expect(out).toContain("Former staff member");
+    expect(out).toContain("System");
+    expect(out).toContain("Denied");
   });
 
-  it("renders every event kind and relative time", () => {
-    const e = (id: string, kind: ActivityEvent["kind"], minutesAgo: number): ActivityEvent => ({
-      id,
-      actor: "Lotte Bakker",
-      kind,
-      text: `did ${kind}`,
-      target: `Target ${id}`,
-      minutesAgo,
-    });
-    const items = [
-      e("a", "publish", 0),
-      e("b", "edit", 1),
-      e("c", "access", 59),
-      e("d", "security", 60),
-      e("e", "publish", 23 * 60),
-      e("f", "edit", 24 * 60),
-      e("g", "access", 3 * 24 * 60),
-      e("h", "security", -15),
-    ];
-    html(<ActivityFeed {...L} data={{ demo: true, items }} now={NOW} />);
-  });
-
-  it("shows its empty state", () => {
-    expect(html(<ActivityFeed {...L} data={{ demo: true, items: [] }} now={NOW} />)).toContain(
-      "No activity yet",
-    );
+  it("shows its empty, no-access, error and loading states", async () => {
+    reads.set(RECENT_AUDIT_PATH, auditPage([]));
+    expect(await activity()).toContain("No activity yet");
+    reads.set(RECENT_AUDIT_PATH, FORBIDDEN);
+    expect(await activity()).toContain("No access to the audit log");
+    reads.set(RECENT_AUDIT_PATH, FAIL);
+    expect(await activity()).toContain("Recent activity could not be loaded");
+    expect(html(<ActivityFeedSkeleton t={EN} />)).toContain("Loading recent activity");
   });
 });
 
@@ -290,43 +285,29 @@ describe("Session card (EN)", () => {
   });
 });
 
-// --- Site status ------------------------------------------------------------------------------------
+// --- Sites panel (ADM-1) ---------------------------------------------------------------------------
 
-describe("Site status (EN)", () => {
-  it("renders the sample sites", () => {
-    expect(html(<SiteStatusPanel {...L} data={demo.DEMO_SITES} now={NOW} />)).toContain(
-      "In preparation",
-    );
+const sitesPanel = async () => {
+  const el = (await SiteStatusPanel()) as ReactElement | null;
+  return el ? html(el) : "";
+};
+
+describe("Sites panel (EN)", () => {
+  it("shows each site on its own, only the blocks it reads", async () => {
+    reads.set(OVERVIEW_PATH, overviewData(BV_SITE, COM_SITE));
+    const out = await sitesPanel();
+    expect(out).toContain("24 of 31 published");
+    expect(out).toContain("dreampetroleum.com");
+    reads.set(OVERVIEW_PATH, overviewData(PRODUCTS_ONLY));
+    expect(await sitesPanel()).not.toContain("Leads");
   });
 
-  it("renders every state and publication time", () => {
-    const s = (over: Partial<SiteStatus>): SiteStatus => ({
-      key: "bv",
-      name: demo.SITE_LABELS.bv,
-      state: "live",
-      lastPublishedMinutesAgo: 5,
-      pages: 1,
-      drafts: 0,
-      ...over,
-    });
-    const items = [
-      s({ state: "live", lastPublishedMinutesAgo: 0 }),
-      s({ state: "maintenance", lastPublishedMinutesAgo: 3 * 60, pages: 1200, drafts: 1 }),
-      s({ key: "corporate", name: demo.SITE_LABELS.corporate, state: "preparing" }),
-      s({ state: "live", lastPublishedMinutesAgo: 1440 }),
-      s({ state: "preparing", lastPublishedMinutesAgo: null, pages: 0, drafts: 0 }),
-    ];
-    html(<SiteStatusPanel {...L} data={{ demo: true, items }} now={NOW} />);
-    html(<SiteStatusPanel {...L} data={{ demo: true, items: [] }} now={NOW} />);
-  });
-});
-
-// --- Sample data (dashboard UI text, recorded as plain values) --------------------------------------
-
-describe("Sample data (EN)", () => {
-  it("records every sample dataset and site label", () => {
-    html(<pre>{JSON.stringify(demoData.demoDatasets(EN))}</pre>);
-    html(<pre>{JSON.stringify(demo.SITE_LABELS)}</pre>);
+  it("shows nothing without figures (the strip says why) and has a skeleton", async () => {
+    reads.set(OVERVIEW_PATH, overviewData());
+    expect(await sitesPanel()).toBe("");
+    reads.set(OVERVIEW_PATH, FAIL);
+    expect(await sitesPanel()).toBe("");
+    expect(html(<SiteStatusSkeleton t={EN} />)).toContain("Loading the sites");
   });
 });
 
@@ -334,8 +315,9 @@ describe("Sample data (EN)", () => {
 
 describe("Console placeholders (EN)", () => {
   it("renders the placeholder page of every module not built yet, and its titles", async () => {
+    // ADM-1: Sites and the audit log have their own screens; no module is left to show here.
     for (const slug of ["sites", "audit"]) {
-      html((await sectionModule.default(section(slug))) as ReactElement);
+      await expect(sectionModule.default(section(slug))).rejects.toThrow("NEXT_NOT_FOUND");
       html(<pre>{JSON.stringify(await sectionModule.generateMetadata(section(slug)))}</pre>);
     }
     // A1 (DP-117): Settings is a real page now (app/(console)/settings); its placeholder render
