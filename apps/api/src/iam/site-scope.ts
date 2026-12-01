@@ -121,6 +121,9 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   CrmCalendarConnection: { nullable: false },
   CrmCalendarOAuthState: { nullable: false },
   CrmCalendarEventLink: { nullable: false },
+  // DP-404 (ADR-034): a staff member's notifications (about one site's records; read and marked
+  // by their recipient only, made by the database only).
+  Notification: { nullable: false },
 };
 
 export interface RelationDef {
@@ -212,6 +215,9 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmCalendarConnectionsOwned: { model: "CrmCalendarConnection", list: true },
     crmCalendarConnectionsEnded: { model: "CrmCalendarConnection", list: true },
     crmCalendarOAuthStates: { model: "CrmCalendarOAuthState", list: true },
+    // DP-404: the user's notifications and their category switches.
+    notifications: { model: "Notification", list: true },
+    notificationPreferences: { model: "NotificationPreference", list: true },
   },
   SystemOwner: {
     user: { model: "User", list: false },
@@ -270,6 +276,8 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     crmMeetingPeople: { model: "CrmMeetingPerson", list: true },
     crmTasks: { model: "CrmTask", list: true },
     crmNotifications: { model: "CrmNotification", list: true },
+    // DP-404: notifications about this site's records.
+    notifications: { model: "Notification", list: true },
     crmCalendarConnections: { model: "CrmCalendarConnection", list: true },
     crmCalendarEventLinks: { model: "CrmCalendarEventLink", list: true },
   },
@@ -780,6 +788,14 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     meeting: { model: "CrmMeeting", list: false },
     task: { model: "CrmTask", list: false },
   },
+  // DP-404 (ADR-034).
+  Notification: {
+    user: { model: "User", list: false },
+    site: { model: "Site", list: false },
+  },
+  NotificationPreference: {
+    user: { model: "User", list: false },
+  },
 };
 
 /** Json columns: their content is data, never relation arguments. */
@@ -792,6 +808,8 @@ const JSON_FIELDS: Readonly<Record<string, readonly string[]>> = {
   CmsPage: ["content"],
   CmsPageRevision: ["content"],
   ProductContentProposal: ["reviewData"],
+  // DP-404: a notification's non-personal details.
+  Notification: ["data"],
 };
 
 export const RAW_METHODS = [

@@ -1536,7 +1536,8 @@ describe("CRM-1 static rules", () => {
     // EMAIL-SETUP E2: the IMAP / SMTP account wizard (+1).
     // DP-391: the Inbox, Sent, To link, Sending status and E-mail settings pages, the mail client
     // screen and its browser actions (+7).
-    expect(files.length).toBe(70);
+    // DP-404: the CRM's own notification list moved to the notification center (−1).
+    expect(files.length).toBe(69);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });

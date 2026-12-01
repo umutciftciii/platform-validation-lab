@@ -5,12 +5,9 @@
  * (`crmTasks.errors`).
  */
 import {
-  ADMIN_CRM_NOTIFICATIONS_API,
   ADMIN_CRM_TASKS_API,
   CRM_TASK_RULES,
   ErrorBodySchema,
-  type CrmNotificationCountResponse,
-  type CrmNotificationReadInput,
   type CrmTaskCreateInput,
   type CrmTaskResponse,
   type CrmTaskStatusInput,
@@ -118,9 +115,3 @@ export const updateTask = (id: string, body: CrmTaskUpdateInput) =>
 
 export const setTaskStatus = (id: string, body: CrmTaskStatusInput) =>
   call<CrmTaskResponse>("POST", `${ADMIN_CRM_TASKS_API}/${enc(id)}/status`, body);
-
-export const markNotificationsRead = (body: CrmNotificationReadInput) =>
-  call<CrmNotificationCountResponse>("POST", `${ADMIN_CRM_NOTIFICATIONS_API}/read`, body);
-
-export const notificationCount = () =>
-  call<CrmNotificationCountResponse>("GET", `${ADMIN_CRM_NOTIFICATIONS_API}/count`);

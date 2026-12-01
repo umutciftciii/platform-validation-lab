@@ -194,6 +194,9 @@ model User {
   crmTasksCreated             CrmTask[]                     @relation("CrmTaskCreatedBy")
   crmTasksUpdated             CrmTask[]                     @relation("CrmTaskUpdatedBy")
   crmNotifications            CrmNotification[]
+  // DP-404: the staff member's in-app notifications and their choices per category.
+  notifications               Notification[]
+  notificationPreferences     NotificationPreference[]
   // CRM R2 (DP-352, ADR-032 D17): calendar accounts this staff user connected, disconnected.
   crmCalendarConnectionsOwned CrmCalendarConnection[]       @relation("CrmCalendarConnectionOwner")
   crmCalendarConnectionsEnded CrmCalendarConnection[]       @relation("CrmCalendarConnectionDisconnectedBy")
@@ -276,6 +279,8 @@ model Site {
   crmMeetingPeople             CrmMeetingPerson[]
   crmTasks                     CrmTask[]
   crmNotifications             CrmNotification[]
+  // DP-404: in-app notifications about this site's records.
+  notifications                Notification[]
   // CRM R2 (ADR-032 D17): the site's connected calendars and the meetings mapped to them.
   crmCalendarConnections       CrmCalendarConnection[]
   crmCalendarEventLinks        CrmCalendarEventLink[]
@@ -3561,4 +3566,79 @@ model CrmNotification {
   @@index([meetingId, siteId])
   @@index([taskId, siteId])
   @@index([siteId])
+}
+
+// =============================================================================================
+// DP-404 (ADR-034): the central in-app notification center.
+// =============================================================================================
+
+/// DP-404: what a staff member can switch off (one switch per category).
+enum NotificationCategory {
+  EMAIL
+  TASKS
+  MEETINGS
+  CRM
+  SYSTEM
+}
+
+/// DP-404: the event a notification is about (its category follows from it).
+enum NotificationType {
+  EMAIL_RECEIVED
+  LEAD_CREATED
+  LEAD_ASSIGNED
+  TASK_ASSIGNED
+  TASK_REMINDER
+  TASK_OVERDUE
+  MEETING_ASSIGNED
+  MEETING_REMINDER
+  COMPANY_OWNER_ASSIGNED
+  PERSON_OWNER_ASSIGNED
+  MAILBOX_PROBLEM
+  CALENDAR_PROBLEM
+}
+
+/// DP-404: one in-app notification of one staff member. Made only by the database (triggers on
+/// the source records and the reminder function), never by the API role; once per (staff member,
+/// event key). Ids, kinds, codes and times only: the title and description are composed when it
+/// is read, from the record under the reader's own row-level security (no customer text here).
+model Notification {
+  id         String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String               @db.Uuid
+  siteId     String               @db.Uuid
+  category   NotificationCategory
+  type       NotificationType
+  /// The record it is about: its kind (task, meeting, lead, company, person, email, mailbox,
+  /// calendar) and id.
+  entityType String               @db.VarChar(32)
+  entityId   String               @db.Uuid
+  /// Where the admin console opens it (a path of the console).
+  href       String               @db.VarChar(500)
+  /// Non-personal details (source, status, error code, the moment a reminder is about).
+  data       Json                 @default("{}")
+  /// The event: the same event never makes a second notification for the same staff member.
+  dedupeKey  String               @db.VarChar(200)
+  createdAt  DateTime             @default(now()) @db.Timestamptz(3)
+  readAt     DateTime?            @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  site Site @relation(fields: [siteId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt, createdAt])
+  @@index([userId, createdAt])
+  @@index([userId, category, createdAt])
+  @@index([siteId])
+  @@index([entityType, entityId])
+}
+
+/// DP-404: a staff member's switch for one category (no row = on).
+model NotificationPreference {
+  userId    String               @db.Uuid
+  category  NotificationCategory
+  enabled   Boolean
+  updatedAt DateTime             @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([userId, category])
 }

@@ -27,5 +27,7 @@ export function apiTestEnv(): Record<string, string> {
     DP_ADMIN_BASE_URL: ADMIN_ORIGIN,
     IAM_CLEANUP_INTERVAL_MINUTES: "0",
     LEAD_RETENTION_REPORT_INTERVAL_MINUTES: "0",
+    // DP-404: the reminder worker stays off; the tests run notification_reminders_run themselves.
+    NOTIFICATION_REMINDER_INTERVAL_SECONDS: "0",
   };
 }

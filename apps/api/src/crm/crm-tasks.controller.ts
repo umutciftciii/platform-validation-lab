@@ -4,13 +4,7 @@
  * change a POST to `/:id/status`. No delete route: tasks are never deleted.
  */
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from "@nestjs/common";
-import type {
-  CrmAgendaResponse,
-  CrmNotificationCountResponse,
-  CrmNotificationListResponse,
-  CrmTaskListResponse,
-  CrmTaskResponse,
-} from "@dream/contracts";
+import type { CrmAgendaResponse, CrmTaskListResponse, CrmTaskResponse } from "@dream/contracts";
 import { Ctx, type RequestContext } from "../iam/http/request-context.js";
 import { CrmTasksService } from "./crm-tasks.service.js";
 
@@ -72,28 +66,6 @@ export class AdminCrmTasksController {
     @Body() body: unknown,
   ): Promise<CrmTaskResponse> {
     return this.tasks.setStatus(ctx, id, body);
-  }
-}
-
-@Controller("api/v1/admin/crm/notifications")
-export class AdminCrmNotificationsController {
-  constructor(@Inject(CrmTasksService) private readonly tasks: CrmTasksService) {}
-
-  @Get()
-  list(@Ctx() ctx: RequestContext): Promise<CrmNotificationListResponse> {
-    return this.tasks.notifications(ctx);
-  }
-
-  @Get("count")
-  count(@Ctx() ctx: RequestContext): Promise<CrmNotificationCountResponse> {
-    return this.tasks.unreadCount(ctx);
-  }
-
-  /** Marks the caller's notifications as read (`{ ids }` or `{ all: true }`). */
-  @Post("read")
-  @HttpCode(200)
-  read(@Ctx() ctx: RequestContext, @Body() body: unknown): Promise<CrmNotificationCountResponse> {
-    return this.tasks.markRead(ctx, body);
   }
 }
 

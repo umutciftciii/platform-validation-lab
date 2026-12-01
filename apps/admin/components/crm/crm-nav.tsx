@@ -1,14 +1,12 @@
 "use client";
 /**
  * CRM-3 (ADR-032 D11): the sections of the CRM — overview, companies, people, calendar (CRM R1),
- * tasks and notifications (CRM R4) — as one bar on top of every CRM page. Links, so each section
- * has its own address. CRM R4: "Notifications" shows the caller's unread count (read again on
- * every CRM page, which also makes the reminders that have become due).
+ * tasks (CRM R4) and e-mail — as one bar on top of every CRM page. Links, so each section has its
+ * own address. DP-404 (ADR-034): the reminders moved to the console-wide notification center (the
+ * bell in the top bar), so the CRM bar no longer has its own notifications section.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { notificationCount } from "../../lib/crm-tasks-client";
 import { useT } from "../i18n/locale-provider";
 import { Icon, type IconKey } from "../icons";
 import { cx } from "../ui";
@@ -34,20 +32,9 @@ const SECTIONS: readonly {
 export function CrmNav({ email = false }: { email?: boolean }) {
   const t = useT();
   const pathname = usePathname();
-  const [unread, setUnread] = useState<number | null>(null);
-  useEffect(() => {
-    let live = true;
-    void notificationCount().then((r) => {
-      if (live && r.ok) setUnread(r.data.unread);
-    });
-    return () => {
-      live = false;
-    };
-  }, [pathname]);
   const sections = [
     ...SECTIONS,
     ...(email ? [{ href: "/crm/email", key: "email" as const, icon: "mail" as const }] : []),
-    { href: "/crm/notifications", key: "notifications" as const, icon: "bell" as const },
   ];
   return (
     <nav
@@ -74,24 +61,9 @@ export function CrmNav({ email = false }: { email?: boolean }) {
                   <span key="label">{t("crmEmail.nav")}</span>
                 ) : s.key === "tasks" ? (
                   <span key="label">{t("crmTasks.nav")}</span>
-                ) : s.key === "notifications" ? (
-                  <span key="label">{t("crmTasks.notifications.nav")}</span>
                 ) : (
                   <span key="label">{t(`crm.nav.${s.key}`)}</span>
                 )}
-                {s.key === "notifications" && unread ? (
-                  <span key="unread" className="inline-flex items-center">
-                    <span
-                      aria-hidden="true"
-                      className="inline-flex min-w-5 items-center justify-center rounded-full bg-petrol px-1.5 text-xs font-semibold tabular-nums text-petrol-ink"
-                    >
-                      {unread > 99 ? "99+" : unread}
-                    </span>
-                    <span className="sr-only">
-                      {t("crmTasks.notifications.navUnread", { count: unread })}
-                    </span>
-                  </span>
-                ) : null}
               </Link>
             </li>
           );

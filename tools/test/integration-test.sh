@@ -28,7 +28,8 @@ source "$ROOT/infra/docker/lib.sh"
 cd "$ROOT"
 
 RUNNER_MEM="${INTEGRATION_RUNNER_MEM:-1536m}"
-PG_MB=512
+# DP-404: the test Postgres container is 640 MiB (compose.test.yaml).
+PG_MB=640
 TEST_URL="postgresql://dp_app:test-only-dp-app-password@postgres:5432/dream_platform_test?schema=public"
 MIGRATE_URL="postgresql://dp_migrator:test-only-dp-migrator-pw@postgres:5432/dream_platform_test?schema=public"
 BOOTSTRAP_URL="postgresql://dp_iam_bootstrap:test-only-dp-bootstrap-pw@postgres:5432/dream_platform_test?schema=public"

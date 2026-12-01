@@ -98,6 +98,15 @@ export function UserMenu({ user }: { user: ShellUser }) {
           <Icon name="settings" size={17} />
           {t("userMenu.accountSettings")}
         </Link>
+        <Link
+          role="menuitem"
+          href="/notifications/settings"
+          onClick={() => setOpen(false)}
+          className="flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+        >
+          <Icon name="bell" size={17} />
+          {t("userMenu.notificationSettings")}
+        </Link>
         <button
           role="menuitem"
           type="button"

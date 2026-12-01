@@ -11,10 +11,9 @@
  * - Overdue: open and the due time has passed (`overdue` is computed by the API at the moment of
  *   reading). "Today" is the calendar day of the admin's time zone (Europe/Amsterdam).
  * - Reminders are in-app notifications of the responsible staff member: a meeting's reminder
- *   (CRM R1 `reminderMinutes`), a task's reminder time and a task becoming overdue. They are made
- *   when the staff member reads them (`GET …/notifications`): one per (person, kind, subject,
- *   moment), so a reminder is never shown twice; a reminder whose task or meeting changed or
- *   closed before it was read disappears. No e-mail or SMS is sent.
+ *   (CRM R1 `reminderMinutes`), a task's reminder time and a task becoming overdue. Since DP-404
+ *   (ADR-034) the notification center (`notifications.ts`) makes them on a schedule; the agenda
+ *   counts the unread ones. No e-mail or SMS is sent.
  * - Read with crm:read and lead:read on the site (people are named through their leads, as the
  *   meetings), written with crm:manage and lead:read; the database checks the same again
  *   (row-level security, guard triggers). Optimistic concurrency with `version`.
@@ -30,7 +29,6 @@ const IsoDate = z.iso.datetime({ offset: true });
 const Day = z.iso.date();
 
 export const ADMIN_CRM_TASKS_API = `${ADMIN_CRM_API}/tasks`;
-export const ADMIN_CRM_NOTIFICATIONS_API = `${ADMIN_CRM_API}/notifications`;
 export const ADMIN_CRM_AGENDA_API = `${ADMIN_CRM_API}/agenda`;
 
 export const CRM_TASK_STATUSES = ["TODO", "IN_PROGRESS", "DONE", "CANCELLED"] as const;
@@ -64,8 +62,6 @@ export const CRM_TASK_CALENDAR_MAX = 500;
 export const CRM_AGENDA_ROWS = 5;
 /** Upcoming meetings and reminders on the agenda: the next 7 days. */
 export const CRM_AGENDA_DAYS = 7;
-/** Notifications one answer holds (newest first). */
-export const CRM_NOTIFICATION_MAX = 50;
 
 const SINGLE_LINE = /^[^\p{Cc}\p{Cf}]*$/u;
 const MULTI_LINE = /^(?:[^\p{Cc}\p{Cf}]|\n|\t)*$/u;
@@ -228,52 +224,6 @@ export const CrmTaskListResponseSchema = z.strictObject({
   sites: CrmTaskSitesSchema,
 });
 export type CrmTaskListResponse = z.infer<typeof CrmTaskListResponseSchema>;
-
-// --- in-app notifications ---------------------------------------------------------------------
-
-export const CRM_NOTIFICATION_KINDS = [
-  "MEETING_REMINDER",
-  "TASK_REMINDER",
-  "TASK_OVERDUE",
-] as const;
-export const CrmNotificationKindSchema = z.enum(CRM_NOTIFICATION_KINDS);
-export type CrmNotificationKind = z.infer<typeof CrmNotificationKindSchema>;
-
-export const CrmNotificationSchema = z.strictObject({
-  id: UuidSchema,
-  kind: CrmNotificationKindSchema,
-  site: CrmSiteSchema,
-  /** The moment it is about: the meeting's reminder time, the task's reminder or due time. */
-  dueAt: IsoDate,
-  createdAt: IsoDate,
-  readAt: IsoDate.nullable(),
-  /** The meeting (MEETING_REMINDER) or the task (the other kinds), as it is now. */
-  meeting: z
-    .strictObject({ id: UuidSchema, title: z.string(), startsAt: IsoDate, endsAt: IsoDate })
-    .nullable(),
-  task: z.strictObject({ id: UuidSchema, title: z.string(), dueAt: IsoDate }).nullable(),
-  company: CrmCompanyRefSchema.nullable(),
-  person: PersonRef.nullable(),
-});
-export type CrmNotification = z.infer<typeof CrmNotificationSchema>;
-
-export const CrmNotificationListResponseSchema = z.strictObject({
-  notifications: z.array(CrmNotificationSchema).max(CRM_NOTIFICATION_MAX),
-  unread: z.number().int().min(0),
-});
-export type CrmNotificationListResponse = z.infer<typeof CrmNotificationListResponseSchema>;
-
-export const CrmNotificationCountResponseSchema = z.strictObject({
-  unread: z.number().int().min(0),
-});
-export type CrmNotificationCountResponse = z.infer<typeof CrmNotificationCountResponseSchema>;
-
-/** Marks notifications of the caller as read: the given ones, or all (`all: true`). */
-export const CrmNotificationReadInputSchema = z.union([
-  z.strictObject({ ids: z.array(UuidSchema).min(1).max(CRM_NOTIFICATION_MAX) }),
-  z.strictObject({ all: z.literal(true) }),
-]);
-export type CrmNotificationReadInput = z.input<typeof CrmNotificationReadInputSchema>;
 
 // --- the agenda (CRM overview) ----------------------------------------------------------------
 

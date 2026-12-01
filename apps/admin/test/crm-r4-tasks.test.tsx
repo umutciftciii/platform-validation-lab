@@ -10,13 +10,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ADMIN_CRM_AGENDA_API,
   ADMIN_CRM_MEETINGS_API,
-  ADMIN_CRM_NOTIFICATIONS_API,
   ADMIN_CRM_OVERVIEW_API,
   ADMIN_CRM_TASKS_API,
   type CrmAgendaResponse,
   type CrmEmailOverviewResponse,
   type CrmMeeting,
-  type CrmNotificationListResponse,
   type CrmOverviewResponse,
   type CrmTask,
   type CrmTaskListResponse,
@@ -65,8 +63,6 @@ const PIA = "0190f3a0-0000-7000-8000-000000000201";
 const T1 = "0190f3a0-0000-7000-8000-000000000401";
 const T2 = "0190f3a0-0000-7000-8000-000000000402";
 const M1 = "0190f3a0-0000-7000-8000-000000000301";
-const N1 = "0190f3a0-0000-7000-8000-000000000501";
-const N2 = "0190f3a0-0000-7000-8000-000000000502";
 const MSG = "0190f3a0-0000-7000-8000-000000000601";
 const SITE = { id: BV, key: "BV" as const, name: "Dream Petroleum BV" };
 
@@ -74,7 +70,6 @@ const client = await import("../lib/crm-tasks-client");
 const { default: TasksPage } = await import("../app/(console)/crm/tasks/page");
 const { default: TaskPage } = await import("../app/(console)/crm/tasks/[id]/page");
 const { default: NewTaskPage } = await import("../app/(console)/crm/tasks/new/page");
-const { default: NotificationsPage } = await import("../app/(console)/crm/notifications/page");
 const { default: CalendarPage } = await import("../app/(console)/crm/calendar/page");
 const { default: OverviewPage } = await import("../app/(console)/crm/page");
 const { default: ComposePage } = await import("../app/(console)/crm/email/compose/page");
@@ -339,77 +334,12 @@ describe("CRM R4 calendar with tasks", () => {
   });
 });
 
-describe("CRM R4 notifications", () => {
-  const LISTED: CrmNotificationListResponse = {
-    notifications: [
-      {
-        id: N1,
-        kind: "TASK_OVERDUE",
-        site: SITE,
-        dueAt: late.dueAt,
-        createdAt: "2026-11-29T10:00:00.000Z",
-        readAt: null,
-        meeting: null,
-        task: { id: T2, title: "Chase the invoice", dueAt: late.dueAt },
-        company: { id: COMPANY, name: "Polar Lubes" },
-        person: null,
-      },
-      {
-        id: N2,
-        kind: "MEETING_REMINDER",
-        site: SITE,
-        dueAt: "2026-11-29T08:30:00.000Z",
-        createdAt: "2026-11-29T08:31:00.000Z",
-        readAt: "2026-11-29T08:40:00.000Z",
-        meeting: {
-          id: M1,
-          title: "Plant visit",
-          startsAt: "2026-11-29T09:00:00.000Z",
-          endsAt: "2026-11-29T10:00:00.000Z",
-        },
-        task: null,
-        company: { id: COMPANY, name: "Polar Lubes" },
-        person: { id: PIA, displayName: "Pia Polar" },
-      },
-    ],
-    unread: 1,
-  };
-
-  it("lists reminders with their kind, read state and links; marks them read", async () => {
-    reads.set(ADMIN_CRM_NOTIFICATIONS_API, LISTED);
-    const out = await page(NotificationsPage());
-    for (const text of [
-      "Task overdue",
-      "Upcoming meeting",
-      "1 unread",
-      "Read",
-      "Mark all as read",
-      "Mark as read",
-      "no e-mail or SMS is sent",
-    ]) {
-      expect(out, text).toContain(text);
-    }
-    expect(out).toContain(`href="/crm/tasks/${T2}"`);
-    expect(out).toContain(`href="/crm/calendar/${M1}"`);
-    expect(out).toContain(`href="/crm/people/${PIA}"`);
-    const tr = await page(NotificationsPage(), "tr");
-    for (const text of [
-      "Bildirimler",
-      "Geciken görev",
-      "Yaklaşan toplantı",
-      "Tümünü okundu işaretle",
-    ]) {
-      expect(tr, text).toContain(text);
-    }
-    reads.set(ADMIN_CRM_NOTIFICATIONS_API, { notifications: [], unread: 0 });
-    expect(await page(NotificationsPage())).toContain("No notifications.");
-  });
-
-  it("is a section of the CRM bar, with tasks", () => {
-    ui.pathname = "/crm/notifications";
+describe("CRM R4 notifications moved to the notification center (DP-404)", () => {
+  it("leaves the CRM bar without its own notifications section", () => {
+    ui.pathname = "/crm/tasks";
     const out = html(<CrmNav />);
     expect(out).toContain('href="/crm/tasks"');
-    expect(out).toMatch(/aria-current="page"[^>]*href="\/crm\/notifications"/);
+    expect(out).not.toContain('href="/crm/notifications"');
     expect(html(<CrmNav />, "tr")).toContain("Görevler");
   });
 });
@@ -477,7 +407,7 @@ describe("CRM R4 overview agenda", () => {
       "/crm/calendar?view=week&amp;date=2026-11-29",
       "/crm/tasks",
       "/crm/tasks?view=overdue",
-      "/crm/notifications",
+      "/notifications?state=unread",
     ]) {
       expect(out, href).toContain(`href="${href}"`);
     }
