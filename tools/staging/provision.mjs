@@ -329,6 +329,8 @@ const corpKeys = ordered(
   [
     ...new Set([
       ...Object.keys(CORPORATE_SEEDS),
+      // COM-4: corporate.contact lives in the shared CMS_PAGE_SEEDS (CON-1 found it missing).
+      ...Object.keys(CMS_PAGE_SEEDS),
       ...Object.keys(CORPORATE_PAGE_SEEDS),
       ...Object.keys(CORPORATE_ARTICLE_SEEDS),
     ]),
