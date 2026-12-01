@@ -14,6 +14,7 @@ export * from "./admin/catalog-xrefs.js";
 export * from "./admin/catalog-proposals.js";
 export * from "./admin/catalog-preview.js";
 export * from "./admin/staff-roles.js";
+export * from "./admin/console.js";
 export * from "./admin/owner.js";
 export * from "./admin/ai.js";
 export * from "./admin/cms.js";

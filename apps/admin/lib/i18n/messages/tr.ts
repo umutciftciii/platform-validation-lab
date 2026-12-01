@@ -35,6 +35,7 @@ import { notifications } from "./notifications/tr";
 import { staff } from "./staff/tr";
 import { owner } from "./owner/tr";
 import { dashboard } from "./dashboard/tr";
+import { auditLog, sitesPage } from "./admin-console/tr";
 import { translationPackages } from "./translations/tr";
 import { ai } from "./ai/tr";
 import { legal } from "./legal/tr";
@@ -44,8 +45,6 @@ export const tr: Messages = {
     tryAgain: "Tekrar dene",
     loading: "Yükleniyor",
     backToOverview: "Genel bakışa dön",
-    sampleData: "Örnek veri",
-    sampleDataTitle: "Tasarım prototipi için örnek veri. Hiçbir sisteme bağlı değildir.",
     /** DP-268: ortak modal. */
     dialog: {
       discard: "Kaydedilmemiş değişiklikler silinsin mi?",
@@ -130,7 +129,7 @@ export const tr: Messages = {
       },
       sites: {
         label: "Siteler",
-        summary: "Her sitenin alan adları, menüleri ve yayın ayarları.",
+        summary: "Her sitenin alan adı ve dilleri, salt okunur.",
       },
       staff: {
         label: "Personel ve erişim",
@@ -143,7 +142,8 @@ export const tr: Messages = {
       },
       audit: {
         label: "Denetim kaydı",
-        summary: "Her oturum açma, yetki değişikliği ve yayın, sırasıyla.",
+        summary:
+          "Sitelerinizin oturum açmaları, yetki değişiklikleri ve yayınları, en yenisi önce.",
       },
       settings: { label: "Ayarlar", summary: "Profiliniz, oturumlarınız ve doğrulayıcınız." },
       owner: {
@@ -444,6 +444,8 @@ export const tr: Messages = {
   staff,
   owner,
   dashboard,
+  auditLog,
+  sitesPage,
   /** ML-13b (DP-244): Translations — translation packages (./translations/). */
   translationPackages,
   /** DP-287 (ADR-030): Yapay Zekâ Merkezi (./ai/). */

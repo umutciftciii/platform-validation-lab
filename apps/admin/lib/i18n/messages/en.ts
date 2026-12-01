@@ -37,6 +37,7 @@ import { notifications } from "./notifications/en";
 import { staff } from "./staff/en";
 import { owner } from "./owner/en";
 import { dashboard } from "./dashboard/en";
+import { auditLog, sitesPage } from "./admin-console/en";
 import { translationPackages } from "./translations/en";
 import { ai } from "./ai/en";
 import { legal } from "./legal/en";
@@ -46,8 +47,6 @@ export const en = {
     tryAgain: "Try again",
     loading: "Loading",
     backToOverview: "Back to overview",
-    sampleData: "Sample data",
-    sampleDataTitle: "Sample data for the design prototype. Not connected to any system.",
     /** DP-268: components/dialog.tsx */
     dialog: {
       discard: "Discard the changes you have not saved?",
@@ -122,7 +121,7 @@ export const en = {
         label: "CRM",
         summary: "Companies, people and their leads in one place (customer data, audited).",
       },
-      sites: { label: "Sites", summary: "Domains, navigation and publishing for each site." },
+      sites: { label: "Sites", summary: "Domain and languages of each site, read-only." },
       staff: {
         label: "Staff and access",
         summary: "Invite staff and give or remove roles, lead access included.",
@@ -133,7 +132,7 @@ export const en = {
       },
       audit: {
         label: "Audit log",
-        summary: "Every sign-in, permission change and publication, in order.",
+        summary: "Sign-ins, permission changes and publications of your sites, newest first.",
       },
       settings: { label: "Settings", summary: "Your profile, sessions and authenticator." },
       owner: {
@@ -436,6 +435,8 @@ export const en = {
   staff,
   owner,
   dashboard,
+  auditLog,
+  sitesPage,
   /** ML-13b (DP-244): Translations — translation packages (./translations/). */
   translationPackages,
   /** DP-287 (ADR-030): the AI Center (./ai/). */

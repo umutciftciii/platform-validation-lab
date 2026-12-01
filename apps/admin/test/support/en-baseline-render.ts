@@ -58,6 +58,9 @@
 // filters "Open" leads (and a staff member's leads, from the CRM dashboard); leads-en is recorded
 // again with CRM5_RECORD_EN=1 (only that file). The recording it replaces is kept in
 // fixtures/crm5-en, and test/crm5-en-texts.test.ts allows only those changes against it.
+// ADM-1 (DP-083): the Overview shows live figures instead of sample data; dashboard-en is
+// recorded again with ADM1_RECORD_EN=1 (only that file). The ML-12e recording it replaces is kept
+// in fixtures/adm1-en, and test/adm1-en-texts.test.ts checks the unchanged widgets against it.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -88,7 +91,8 @@ const RECORD =
   process.env["COM5_RECORD_EN"] === "1" ||
   process.env["COM7_RECORD_EN"] === "1" ||
   process.env["CRM1_RECORD_EN"] === "1" ||
-  process.env["CRM5_RECORD_EN"] === "1";
+  process.env["CRM5_RECORD_EN"] === "1" ||
+  process.env["ADM1_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

@@ -58,6 +58,12 @@ const LEGAL_TEXTS_NAV = /<li><a [^>]*href="\/legal-texts">[\s\S]*?<\/a><\/li>/g;
 const CRM_NAV = /<li><a [^>]*href="\/crm">[\s\S]*?<\/a><\/li>/g;
 /** A1 (DP-117): Settings is ready now (no "Soon" mark); the entry is compared without it. */
 const SETTINGS_NAV = /<li><a [^>]*href="\/settings">[\s\S]*?<\/a><\/li>/g;
+/**
+ * ADM-1 (DP-316, DP-070): Sites and the audit log are ready now (no "Soon" mark); the entries are
+ * compared without them, as Settings.
+ */
+const SITES_NAV = /<li><a [^>]*href="\/sites">[\s\S]*?<\/a><\/li>/g;
+const AUDIT_NAV = /<li><a [^>]*href="\/audit">[\s\S]*?<\/a><\/li>/g;
 /** EMAIL-SETUP E1 (ADR-032 D20): System administration → E-mail integrations (owner only). */
 const EMAIL_INTEGRATIONS_NAV =
   /<li><a [^>]*href="\/owner\/email-integrations">[\s\S]*?<\/a><\/li>/g;
@@ -83,6 +89,8 @@ export function normalize(html: string): string {
       .replace(LEGAL_TEXTS_NAV, "")
       .replace(CRM_NAV, "")
       .replace(SETTINGS_NAV, "")
+      .replace(SITES_NAV, "")
+      .replace(AUDIT_NAV, "")
       .replace(EMAIL_INTEGRATIONS_NAV, "")
       .replace(EMAIL_SENDING_NAV, "")
       .replace(NOTIFICATION_BELL, "")
@@ -115,7 +123,6 @@ const SCREENS: Record<string, () => Promise<ReactElement>> = {
   error: async () => (
     <ConsoleError error={Object.assign(new Error("x"), { digest: "123456" })} reset={() => {}} />
   ),
-  "section-audit": async () => (await sectionModule.default(section("audit"))) as ReactElement,
   "console-layout": async () => (await ConsoleLayout({ children: <p>page</p> })) as ReactElement,
   "shell-review-only": async () => (
     <AppShell user={{ name: "Reviewer", email: "r@x.test" }} environmentLabel="Staging" reviewOnly>
@@ -136,6 +143,13 @@ describe("EN rendering is identical to before ML-11", () => {
       return;
     }
     expect(normalize(html)).toBe(normalize(readFileSync(file, "utf8").replace(/\n$/, "")));
+  });
+
+  // ADM-1: the audit log was the last placeholder module (recording section-audit.html); it has
+  // its own screen now, so the placeholder page answers 404 for it.
+  it("section-audit (ADM-1: no placeholder any more)", async () => {
+    await expect(sectionModule.default(section("audit"))).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(sectionModule.default(section("sites"))).rejects.toThrow("NEXT_NOT_FOUND");
   });
 
   it("page titles", async () => {

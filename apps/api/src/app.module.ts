@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { APP_FILTER } from "@nestjs/core";
+import { AdminConsoleModule } from "./admin-console/admin-console.module.js";
 import { AiModule } from "./ai/ai.module.js";
 import { CatalogModule } from "./catalog/catalog.module.js";
 import { CmsModule } from "./cms/cms.module.js";
@@ -28,6 +29,7 @@ import { TranslationPackagesModule } from "./translation-packages/translation-pa
     TranslationPackagesModule,
     AiModule,
     LegalModule,
+    AdminConsoleModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_FILTER, useClass: ApiExceptionFilter }],

@@ -1,61 +1,109 @@
-// DP-U: dashboard widgets render server-side, sample data is always marked, real session data
-// never is, and empty datasets fall back to their empty states.
+// DP-U / ADM-1 (DP-083): dashboard widgets render server-side from the API — the overview's
+// figures per site (BV and Corporate apart, a module the viewer cannot read never shown as 0),
+// recent activity from the audit log — and no sample data or sample-data marker is left anywhere.
 import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { messageFor } from "../components/auth/login-form";
-import { ActivityFeed } from "../components/dashboard/activity-feed";
-import { KpiStrip } from "../components/dashboard/kpi-strip";
-import { SessionCard } from "../components/dashboard/session-card";
-import { SiteStatusPanel } from "../components/dashboard/site-status";
-import { RingMotif } from "../components/icons";
-import { Spinner } from "../components/ui";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ALL_DEMO_DATASETS,
-  demoDatasets,
-  type ActivityEvent,
-  type DemoDataset,
-} from "../lib/demo-data";
-import { createTranslator } from "../lib/i18n/translate";
+  BV_SITE,
+  COM_SITE,
+  OVERVIEW_PATH,
+  PRODUCTS_ONLY,
+  RECENT_AUDIT_PATH,
+  auditPage,
+  overview,
+} from "./support/overview-fixtures";
 
-// ML-12e: the widgets take the translator and language; the sample texts come from the dictionary.
+const reads = new Map<string, unknown>();
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: () => undefined, has: () => false }),
+  headers: async () => new Headers(),
+}));
+vi.mock("../lib/server-api", () => ({
+  serverRead: async (p: string, schema: { parse(v: unknown): unknown }) =>
+    reads.has(p)
+      ? { ok: true, data: schema.parse(reads.get(p)) }
+      : { ok: false, status: 500, code: "INTERNAL_ERROR" },
+}));
+
+const { messageFor } = await import("../components/auth/login-form");
+const { ActivityFeed } = await import("../components/dashboard/activity-feed");
+const { KpiStrip } = await import("../components/dashboard/kpi-strip");
+const { SessionCard } = await import("../components/dashboard/session-card");
+const { SiteStatusPanel } = await import("../components/dashboard/site-status");
+const { RingMotif } = await import("../components/icons");
+const { Spinner } = await import("../components/ui");
+const { createTranslator } = await import("../lib/i18n/translate");
+
 const EN = createTranslator("en");
 const L = { t: EN, locale: "en" } as const;
-const { DEMO_ACTIVITY, DEMO_KPIS, DEMO_SITES } = demoDatasets(EN);
-
 const NOW = new Date("2026-11-11T12:00:00Z");
-const MARKER = "data-demo-marker";
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const render = async (el: Promise<ReactElement | null> | ReactElement | null) => {
+  const node = await el;
+  return node ? renderToStaticMarkup(node) : "";
+};
 
-describe("sample data", () => {
-  it("flags every dataset as demo", () => {
-    for (const [name, dataset] of Object.entries(ALL_DEMO_DATASETS)) {
-      expect(dataset.demo, name).toBe(true);
-      expect(dataset.items.length, name).toBeGreaterThan(0);
-    }
-  });
+beforeEach(() => reads.clear());
 
-  it("contains no e-mail addresses or URLs", () => {
-    const text = JSON.stringify([
-      ALL_DEMO_DATASETS,
-      demoDatasets(EN),
-      demoDatasets(createTranslator("tr")),
-    ]);
-    expect(text).not.toMatch(/@|https?:\/\//);
+describe("no sample data (ADM-1)", () => {
+  it("has no sample datasets or marker any more", () => {
+    expect(existsSync(path.join(ROOT, "lib/demo-data.ts"))).toBe(false);
+    expect(existsSync(path.join(ROOT, "components/demo-badge.tsx"))).toBe(false);
+    expect(readFileSync(path.join(ROOT, "app/(console)/page.tsx"), "utf8")).not.toMatch(
+      /demo|sample/i,
+    );
   });
 });
 
 describe("dashboard widgets", () => {
-  it("KPI strip shows values and the sample-data marker", () => {
-    const html = renderToStaticMarkup(<KpiStrip {...L} data={DEMO_KPIS} />);
-    expect(html).toContain(MARKER);
-    for (const kpi of DEMO_KPIS.items) expect(html).toContain(kpi.label);
-    expect(html).toContain("+4.2%");
+  it("figures strip: sums over the sites the viewer reads, each site's share named", async () => {
+    reads.set(OVERVIEW_PATH, overview(BV_SITE, COM_SITE));
+    const html = await render(KpiStrip());
+    expect(html).not.toContain("data-demo-marker");
+    // Open leads 11 + 2; customers only BV (Corporate: no CRM access, so it is not listed).
+    expect(html).toMatch(/Open leads<\/dt><dd[^>]*><span[^>]*>13</);
+    expect(html).toContain("Dream Petroleum BV 11");
+    expect(html).toContain("Corporate 2");
+    expect(html).toMatch(/Customers<\/dt><dd[^>]*><span[^>]*>1,240</);
+    expect(html).not.toContain("Corporate 1,240");
+    expect(html).toContain("2 overdue · 3 yours");
+    expect(html).toContain("64 pages · 29 news articles published");
+    // Something needs attention: new leads and overdue tasks carry the amber bar.
+    expect(html.match(/h-\[3px\] bg-amber/g)).toHaveLength(2);
   });
 
-  it("KPI strip labels every 12-week trace and states each delta in text", () => {
-    const html = renderToStaticMarkup(<KpiStrip {...L} data={DEMO_KPIS} />);
-    for (const kpi of DEMO_KPIS.items) expect(html).toContain(`${kpi.label}, 12-week trend`);
-    expect(html).toContain("−8.0%");
+  it("figures strip: a module read nowhere says No access, never 0", async () => {
+    reads.set(OVERVIEW_PATH, overview(PRODUCTS_ONLY));
+    const html = await render(KpiStrip());
+    expect(html.match(/No access/g)).toHaveLength(2); // leads, published pages
+    expect(html).toContain("Products online");
+    expect(html).toContain('href="/products"');
+    expect(html).not.toContain('href="/leads"');
+  });
+
+  it("sites panel: each site apart, only its readable blocks", async () => {
+    reads.set(OVERVIEW_PATH, overview(BV_SITE, COM_SITE));
+    const html = await render(SiteStatusPanel());
+    const [bv, com] = html.split("dreampetroleum.com<");
+    expect(bv).toContain("68 online of 72 listed");
+    expect(bv).toContain("11 open · 3 new");
+    expect(com).not.toContain("Products");
+    expect(com).not.toContain("Customers");
+    expect(com).toContain("33 of 33 published");
+  });
+
+  it("recent activity: audit entries with outcome, site and actor; never metadata", async () => {
+    reads.set(RECENT_AUDIT_PATH, auditPage());
+    const html = await render(ActivityFeed({ now: NOW }));
+    expect(html).toContain("cms.page_published");
+    expect(html).toContain("Platform");
+    expect(html).toContain("Other site");
+    expect(html).toContain('href="/audit"');
   });
 
   it("brand ring motif and spinner are hidden from assistive technology", () => {
@@ -63,23 +111,7 @@ describe("dashboard widgets", () => {
     expect(renderToStaticMarkup(<Spinner />)).toMatch(/^<svg aria-hidden="true"/);
   });
 
-  it("activity feed and site status carry the marker", () => {
-    expect(renderToStaticMarkup(<ActivityFeed {...L} data={DEMO_ACTIVITY} now={NOW} />)).toContain(
-      MARKER,
-    );
-    expect(renderToStaticMarkup(<SiteStatusPanel {...L} data={DEMO_SITES} now={NOW} />)).toContain(
-      MARKER,
-    );
-  });
-
-  it("activity feed shows its empty state for an empty dataset", () => {
-    const empty: DemoDataset<ActivityEvent> = { demo: true, items: [] };
-    expect(renderToStaticMarkup(<ActivityFeed {...L} data={empty} now={NOW} />)).toContain(
-      "No activity yet",
-    );
-  });
-
-  it("session card shows the real session without the sample-data marker", () => {
+  it("session card shows the real session", () => {
     const html = renderToStaticMarkup(
       <SessionCard
         {...L}
@@ -93,7 +125,6 @@ describe("dashboard widgets", () => {
         }}
       />,
     );
-    expect(html).not.toContain(MARKER);
     expect(html).toContain("Recovery code");
     expect(html).toContain("in 30 min");
   });

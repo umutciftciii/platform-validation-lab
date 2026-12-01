@@ -260,6 +260,35 @@ function isActivePlatformAdmin(target: ActTarget, now: Date): boolean {
 }
 
 /**
+ * The scope an administration request on a staff user acts in (shared by the endpoints and, DP-317,
+ * by the staff list that tells the console which actions it may offer): the named site; the
+ * platform when the permission is platform-scoped or held platform-wide; otherwise a site of the
+ * target where the actor holds it; else any site where the actor holds it (so an out-of-scope
+ * target answers 404, NT-R2).
+ */
+export function userAdminRequestTarget(
+  actor: AuthorizationSnapshot,
+  target: ActTarget,
+  permission: string,
+  now: Date,
+  siteId?: string,
+): Target {
+  const platform: Target = { scope: "platform" };
+  if (siteId) return { scope: "site", siteId };
+  if (PERMISSION_BY_KEY.get(permission)?.scopeType === "PLATFORM") return platform;
+  if (heldPermissions(actor, platform, now).has(permission)) return platform;
+  const targetSites = new Set(target.membershipSiteIds);
+  for (const g of target.grants) if (g.siteId && isGrantActive(g, now)) targetSites.add(g.siteId);
+  const holds = (s: string) =>
+    heldPermissions(actor, { scope: "site", siteId: s }, now).has(permission);
+  for (const s of targetSites) if (holds(s)) return { scope: "site", siteId: s };
+  for (const s of actor.activeMembershipSiteIds) {
+    if (holds(s)) return { scope: "site", siteId: s };
+  }
+  return platform;
+}
+
+/**
  * Whether `actor` may perform `action` on the staff user `target` at `requestTarget` (the scope
  * the request names: a site for a membership action, the platform for an account action).
  * Called by the administration endpoints after loading both users; the database repeats the
