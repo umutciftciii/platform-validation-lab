@@ -108,6 +108,10 @@ export const inviteStaff = (body: {
   siteId: string;
   roleKey?: string;
 }) => postJson<{ userId: string; enrolmentLink: string }>("/api/v1/admin/users/invite", body);
+/** DP-317: account actions on a staff user (each needs a reason and a fresh step-up). */
+export type AccountAction = "suspend" | "reactivate" | "unlock";
+export const accountAction = (userId: string, action: AccountAction, reason: string) =>
+  postJson(`/api/v1/admin/users/${encodeURIComponent(userId)}/${action}`, { reason });
 export const stepUp = (code: string) => postJson("/api/v1/auth/staff/step-up", { code });
 
 /** End of the chosen day in Amsterdam is close enough for an optional end date: 23:59 UTC. */

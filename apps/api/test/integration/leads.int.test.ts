@@ -96,6 +96,9 @@ import {
   ProductWorkflowResponseSchema,
   PublicDocumentListResponseSchema,
   StaffListResponseSchema,
+  AdminOverviewResponseSchema,
+  AdminSitesResponseSchema,
+  AuditListResponseSchema,
   type ProductDocument,
   LEAD_EXPORT_BATCH_SIZE,
   LEAD_EXPORT_COLUMNS,
@@ -15263,5 +15266,196 @@ describe("DP-404 the notification center: events, isolation, no duplicates, e-ma
       appIn({ staff: one.token }, (tx) => tx.notificationQuietPeriod.findMany()),
       /permission denied/,
     );
+  });
+});
+
+describe("ADM-1 console: overview counts, audit log, sites, staff account actions (DP-083, DP-070, DP-316, DP-317)", () => {
+  let siteAdminBv: Staff; // site_admin @ BV: audit:read, user:suspend/reactivate/unlock on BV
+  let salesAdm: Staff; // sales_crm_user @ BV: lead:read + crm:read
+  let nobody: Staff; // staff without any role
+  let editorBv: Staff; // content_editor @ BV: target of the account actions
+  let productBv: Staff; // product_editor @ BV: catalogue only, no audit:read
+  let admin: Staff; // platform_super_admin (fresh session: this block runs last)
+
+  const get = async <T>(who: Staff, p: string, schema: { parse(v: unknown): T }) => {
+    const res = await who.admin("GET", p);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return schema.parse(res.body);
+  };
+
+  beforeAll(async () => {
+    siteAdminBv = await staff("adm1-site-admin", [{ role: "site_admin", site: BV }], root.userId);
+    salesAdm = await staff("adm1-sales", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(salesAdm, "sales_crm_user", BV);
+    nobody = await staff("adm1-nobody", [], root.userId);
+    editorBv = await staff("adm1-editor", [{ role: "content_editor", site: BV }], root.userId);
+    productBv = await staff("adm1-product", [{ role: "product_editor", site: BV }], root.userId);
+    // The earlier suites' sessions may be idle for longer than 30 minutes by now.
+    admin = await staff("adm1-root", [], null, root.userId);
+  });
+
+  it("overview: real counts per readable site, customer data only with its permission, audited", async () => {
+    const mine = await get(productBv, "/overview", AdminOverviewResponseSchema);
+    expect(mine.sites.map((s) => s.id)).toEqual([BV]);
+    const bv = mine.sites[0]!;
+    expect(bv.leads).toBeNull();
+    expect(bv.crm).toBeNull();
+    expect(bv.products).toEqual({
+      listed: await owner.productSiteListing.count({
+        where: { siteId: BV, product: { status: { not: "ARCHIVED" } } },
+      }),
+      published: await owner.productPublication.count({
+        where: {
+          siteId: BV,
+          status: "PUBLISHED",
+          listing: { visibility: "VISIBLE" },
+          product: { status: { not: "ARCHIVED" } },
+        },
+      }),
+    });
+
+    const sales = await get(salesAdm, "/overview", AdminOverviewResponseSchema);
+    expect(sales.sites.map((s) => s.id)).toEqual([BV]);
+    const s = sales.sites[0]!;
+    expect(s.content).toBeNull();
+    expect(s.leads).toEqual({
+      new: await owner.lead.count({ where: { siteId: BV, status: "NEW" } }),
+      open: await owner.lead.count({
+        where: { siteId: BV, status: { in: ["NEW", "CONTACTED", "QUALIFIED"] } },
+      }),
+    });
+    expect(s.crm?.companies).toBe(await owner.crmCompany.count({ where: { siteId: BV } }));
+    expect(s.crm?.openTasks).toBe(
+      await owner.crmTask.count({ where: { siteId: BV, status: { in: ["TODO", "IN_PROGRESS"] } } }),
+    );
+    const audit = await lastAudit("admin.overview_viewed");
+    expect(audit?.actorUserId).toBe(salesAdm.userId);
+    expect(audit?.metadata).toMatchObject({ siteIds: [BV], leads: [BV], crm: [BV] });
+
+    // A platform administrator sees both sites apart (BV first, then Corporate).
+    const all = await get(admin, "/overview", AdminOverviewResponseSchema);
+    expect(all.sites.map((x) => x.key)).toEqual(["BV", "CORPORATE"]);
+    expect(all.sites.find((x) => x.key === "CORPORATE")?.leads?.open).toBe(
+      await owner.lead.count({
+        where: { siteId: COM, status: { in: ["NEW", "CONTACTED", "QUALIFIED"] } },
+      }),
+    );
+
+    // No role: no figures, not an error.
+    expect((await get(nobody, "/overview", AdminOverviewResponseSchema)).sites).toEqual([]);
+  });
+
+  it("audit log: only readable sites, no metadata, no protected stream, filters and keyset pages", async () => {
+    expectError(await productBv.admin("GET", "/audit"), 403, "FORBIDDEN");
+    const page = await get(siteAdminBv, "/audit?limit=100", AuditListResponseSchema);
+    expect(page.sites.map((x) => x.id)).toEqual([BV]);
+    expect(page.platform).toBe(false);
+    expect(page.items.length).toBeGreaterThan(0);
+    for (const ev of page.items) {
+      expect(ev.siteId).toBe(BV);
+      expect(Object.keys(ev)).not.toContain("metadata");
+    }
+    // Another site's filter answers an empty page; malformed input is a 400.
+    expect((await get(siteAdminBv, `/audit?site=${COM}`, AuditListResponseSchema)).items).toEqual(
+      [],
+    );
+    expectError(await siteAdminBv.admin("GET", "/audit?limit=500"), 400, "VALIDATION_FAILED");
+
+    // Platform: both sites and platform events; never the protected stream.
+    const top = await get(admin, "/audit?limit=100", AuditListResponseSchema);
+    expect(top.platform).toBe(true);
+    const protectedIds = new Set(
+      (
+        await owner.auditEvent.findMany({ where: { stream: "PROTECTED" }, select: { id: true } })
+      ).map((r) => r.id),
+    );
+    expect(top.items.some((ev) => protectedIds.has(ev.id))).toBe(false);
+    const platformOnly = await get(admin, "/audit?site=platform&limit=20", AuditListResponseSchema);
+    expect(platformOnly.items.every((ev) => ev.siteId === null)).toBe(true);
+
+    // Filters.
+    const denied = await get(admin, "/audit?outcome=DENIED&limit=20", AuditListResponseSchema);
+    expect(denied.items.every((ev) => ev.outcome === "DENIED")).toBe(true);
+    const iam = await get(admin, "/audit?action=iam.&limit=20", AuditListResponseSchema);
+    expect(iam.items.every((ev) => ev.action.startsWith("iam."))).toBe(true);
+
+    // Keyset pages: no overlap, newest first.
+    const first = await get(admin, "/audit?limit=3", AuditListResponseSchema);
+    expect(first.nextBefore).not.toBeNull();
+    const second = await get(
+      admin,
+      `/audit?limit=3&before=${encodeURIComponent(first.nextBefore!)}`,
+      AuditListResponseSchema,
+    );
+    const ids = new Set(first.items.map((e) => e.id));
+    expect(second.items.some((e) => ids.has(e.id))).toBe(false);
+    expect(Date.parse(second.items[0]!.occurredAt)).toBeLessThanOrEqual(
+      Date.parse(first.items[2]!.occurredAt),
+    );
+  });
+
+  it("sites: platform administrators read every site with its languages; others 403 (audited)", async () => {
+    const res = await get(admin, "/sites", AdminSitesResponseSchema);
+    expect(res.sites.map((x) => x.key)).toEqual(["BV", "CORPORATE"]);
+    for (const site of res.sites) {
+      expect(site.locales.filter((l) => l.isDefault)).toHaveLength(1);
+      expect(site.locales.map((l) => l.locale)).toContain(site.defaultLocale);
+    }
+    expectError(await siteAdminBv.admin("GET", "/sites"), 403, "FORBIDDEN");
+    const denied = await owner.auditEvent.findFirst({
+      where: { actorUserId: siteAdminBv.userId, outcome: "DENIED", resourceType: "site" },
+      orderBy: { occurredAt: "desc" },
+    });
+    expect(denied).not.toBeNull();
+  });
+
+  it("staff list: account actions follow the endpoints' rules; suspend → reactivate → unlock, audited", async () => {
+    const actionsOf = async (who: Staff, id: string) =>
+      (await get(who, "/staff", StaffListResponseSchema)).staff.find((p) => p.id === id)?.actions;
+    // A site admin on its own site's editor: suspend and unlock, no reactivate.
+    expect(await actionsOf(siteAdminBv, editorBv.userId)).toEqual({
+      suspend: true,
+      reactivate: false,
+      unlock: true,
+    });
+    // Nobody acts on themselves; the editor cannot act on anyone.
+    expect(await actionsOf(siteAdminBv, siteAdminBv.userId)).toEqual({
+      suspend: false,
+      reactivate: false,
+      unlock: false,
+    });
+    expect((await productBv.admin("GET", "/staff")).status).toBe(403);
+
+    const reason = { reason: "ADM-1 test: access paused for review" };
+    let r = await siteAdminBv.admin("POST", `/users/${editorBv.userId}/suspend`, reason);
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+    expect(await actionsOf(siteAdminBv, editorBv.userId)).toEqual({
+      suspend: false,
+      reactivate: true,
+      unlock: true,
+    });
+    r = await siteAdminBv.admin("POST", `/users/${editorBv.userId}/reactivate`, reason);
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+    r = await siteAdminBv.admin("POST", `/users/${editorBv.userId}/unlock`, reason);
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+    for (const action of ["iam.membership_suspended", "iam.user_unlocked"]) {
+      const ev = await owner.auditEvent.findFirst({
+        where: { action, resourceId: editorBv.userId },
+        orderBy: { occurredAt: "desc" },
+      });
+      expect(ev?.actorUserId, action).toBe(siteAdminBv.userId);
+    }
+
+    // Platform: an account suspension, then reactivation is offered.
+    expect(await actionsOf(admin, editorBv.userId)).toMatchObject({ suspend: true, unlock: true });
+    r = await admin.admin("POST", `/users/${editorBv.userId}/suspend`, reason);
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+    expect(await actionsOf(admin, editorBv.userId)).toEqual({
+      suspend: false,
+      reactivate: true,
+      unlock: true,
+    });
+    r = await admin.admin("POST", `/users/${editorBv.userId}/reactivate`, reason);
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
   });
 });

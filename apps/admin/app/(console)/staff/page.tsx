@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { StaffListResponseSchema, type StaffMember, type StaffSite } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../components/catalog/parts";
 import {
+  AccountActions,
   AssignRoleForm,
   InviteForm,
   RemoveRoleButton,
@@ -130,6 +131,9 @@ export default async function StaffPage() {
                         .join(", "),
                     })}
                   </p>
+                ) : null}
+                {p.id !== viewerId ? (
+                  <AccountActions userId={p.id} name={p.displayName} actions={p.actions} />
                 ) : null}
               </div>
               <div>

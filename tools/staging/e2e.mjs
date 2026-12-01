@@ -16,6 +16,10 @@
 // the E2E test page and the "[TEST] E2E" product are unpublished again at the end of their flow,
 // so repeated runs never leave test content on the public sites. Flow 11 edits, unpublishes and
 // republishes a real Corporate page and a real product, and restores them exactly.
+//
+// ADM-1 (2026-12-01): flow 12 checks the completed admin — the overview's live figures per site
+// and role, the audit log and Sites screens (TR/EN, 390/606/1440) and the Staff account actions
+// through the UI (the read-only test user is suspended, reactivated and unlocked; it ends ACTIVE).
 import { createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -849,6 +853,227 @@ pass("8-crm", "sales-bv signs in (UI)", await loginUi(sales, "sales-bv", "tr"));
       `listing ${e2.status}, publish ${pb2.status}, page ${back}`,
     );
   }
+}
+
+// =============================== 12. ADM-1 admin completion ===============================
+// DP-083 overview (real figures per readable site), DP-070 audit log, DP-316 sites, DP-317 account
+// actions through the UI (reason + step-up). The suspended test account is reactivated at the end,
+// so the staging users stay as they were.
+{
+  const F = "12-adm1";
+  const sites = (await pub.api("GET", "/api/v1/admin/sites")).json?.sites ?? [];
+  const idOf = (k) => sites.find((x) => x.key === k)?.id;
+  pass(
+    F,
+    "super admin reads both sites (GET /admin/sites)",
+    sites.length === 2,
+    `${sites.length} sites`,
+  );
+  for (const lang of ["tr", "en"]) {
+    await pub.send("Network.setCookie", {
+      name: "dp-admin-locale",
+      value: lang,
+      url: AD,
+      path: "/",
+      sameSite: "Lax",
+    });
+    for (const w of WIDTHS)
+      for (const [n, u] of [
+        ["overview", "/"],
+        ["audit", "/audit"],
+        ["sites", "/sites"],
+        ["staff", "/staff"],
+      ])
+        await pageCheck(pub, F, `${AD}${u}`, `${n} ${lang}`, w);
+    await pub.viewport(1440);
+    await pub.go(`${AD}/`, 6000);
+    const view = await pub.eval(
+      `({ main: document.querySelector('main')?.innerText ?? '', nav: document.querySelector('nav')?.innerText ?? '' })`,
+    );
+    const sample = /Sample data|Örnek veri|data-demo-marker/.test(view.main);
+    const glance = (lang === "tr" ? /Bir bakışta/ : /At a glance/).test(view.main);
+    const soon = /\bSoon\b|Yakında/.test(view.nav);
+    pass(
+      F,
+      `overview has live figures, no sample data (${lang})`,
+      !sample && glance && !soon,
+      `sample ${sample}, figures ${glance}, "soon" in navigation ${soon}`,
+    );
+    await pub.go(`${AD}/audit?outcome=DENIED`, 4000);
+    const rows = await pub.eval(`document.querySelectorAll('table tbody tr').length`);
+    pass(
+      F,
+      `audit log filtered by outcome renders (${lang})`,
+      rows >= 0 && !(await pub.eval(LAYOUT)).appError,
+      `${rows} rows`,
+    );
+  }
+  const ov = async (p) => (await p.api("GET", "/api/v1/admin/overview")).json?.sites ?? [];
+  const all = await ov(pub);
+  pass(
+    F,
+    "super admin overview: BV and Corporate apart",
+    all.map((x) => x.key).join() === "BV,CORPORATE",
+    all.map((x) => x.key).join(),
+  );
+  const sb = await newPage();
+  await loginUi(sb, "sales-bv", "tr");
+  const sbo = await ov(sb);
+  pass(
+    F,
+    "BV sales overview: BV only, leads+CRM, no content",
+    sbo.length === 1 &&
+      sbo[0].key === "BV" &&
+      sbo[0].leads &&
+      sbo[0].crm &&
+      sbo[0].content === null,
+    JSON.stringify(sbo.map((x) => [x.key, !!x.leads, !!x.crm, !!x.content])),
+  );
+  const sc = await newPage();
+  await loginUi(sc, "sales-corp", "en");
+  const sco = await ov(sc);
+  pass(
+    F,
+    "Corporate sales overview: Corporate only",
+    sco.length === 1 && sco[0].key === "CORPORATE",
+    sco.map((x) => x.key).join(),
+  );
+  const ed = await newPage();
+  await loginUi(ed, "editor", "tr");
+  const edo = await ov(ed);
+  pass(
+    F,
+    "content editor overview: no lead or CRM figures",
+    edo.length >= 1 && edo.every((x) => x.leads === null && x.crm === null),
+    JSON.stringify(edo.map((x) => [x.key, !!x.content, !!x.products])),
+  );
+  const ea = await ed.api("GET", "/api/v1/admin/audit");
+  pass(F, "content editor: audit log 403", ea.status === 403, `HTTP ${ea.status}`);
+  const es = await ed.api("GET", "/api/v1/admin/sites");
+  pass(F, "content editor: sites 403", es.status === 403, `HTTP ${es.status}`);
+  await pageCheck(ed, F, `${AD}/sites`, "sites (no access) tr", 390);
+  pass(
+    F,
+    "sites page explains the refusal (tr)",
+    /Sitelere erişiminiz yok/.test(await ed.eval("document.body.innerText")),
+  );
+  const sa = await sb.api("GET", "/api/v1/admin/audit");
+  pass(F, "BV sales: audit log 403", sa.status === 403, `HTTP ${sa.status}`);
+  const corpAudit = (await pub.api("GET", `/api/v1/admin/audit?site=${idOf("CORPORATE")}&limit=50`))
+    .json;
+  pass(
+    F,
+    "audit site filter returns that site only, no metadata",
+    (corpAudit?.items ?? []).every((e) => e.siteId === idOf("CORPORATE") && !("metadata" in e)),
+    `${(corpAudit?.items ?? []).length} entries`,
+  );
+
+  // Account actions through the UI: readonly → suspend → (cannot sign in) → reactivate → unlock.
+  const ro = CREDS.readonly;
+  const staffList = async () => (await pub.api("GET", "/api/v1/admin/staff")).json?.staff ?? [];
+  const target = (await staffList()).find((x) => x.email === ro.email);
+  pass(
+    F,
+    "staff list offers suspend + unlock on the read-only user",
+    !!target?.actions?.suspend && !!target?.actions?.unlock && !target?.actions?.reactivate,
+    JSON.stringify(target?.actions),
+  );
+  const act = async (label, reason, lang) => {
+    await pub.send("Network.setCookie", {
+      name: "dp-admin-locale",
+      value: lang,
+      url: AD,
+      path: "/",
+      sameSite: "Lax",
+    });
+    await pub.viewport(lang === "tr" ? 390 : 1440);
+    await pub.go(`${AD}/staff`, 4000);
+    const sel = JSON.stringify(`button[aria-label="${label}"]`);
+    const clicked = await pub.eval(
+      `(() => { const b = document.querySelector(${sel}); if (!b) return false; b.click(); return true; })()`,
+    );
+    if (!clicked) return "no button";
+    // The page may still be hydrating: wait for the dialog, click once more if it did not open.
+    for (let i = 0; i < 25 && !(await pub.eval(`!!document.querySelector('dialog form')`)); i++) {
+      await pause(400);
+      if (i === 10) await pub.eval(`document.querySelector(${sel})?.click()`);
+    }
+    if (!(await pub.eval(`!!document.querySelector('dialog form')`))) return "dialog did not open";
+    await pub.eval(setValue("dialog textarea", reason));
+    await pub.eval(`document.querySelector('dialog form button[type=submit]').click()`);
+    for (let i = 0; i < 20; i++) {
+      await pause(400);
+      if (await pub.eval(`!!document.querySelector('dialog input[autocomplete=one-time-code]')`)) {
+        await pub.eval(
+          setValue("dialog input[autocomplete=one-time-code]", await code("publisher")),
+        );
+        await pub.eval(`document.querySelector('dialog form button[type=submit]').click()`);
+        break;
+      }
+      if (!(await pub.eval(`!!document.querySelector('dialog')`))) break;
+    }
+    for (let i = 0; i < 20 && (await pub.eval(`!!document.querySelector('dialog')`)); i++)
+      await pause(400);
+    await pub.shot(`${F}-${label.replace(/\W+/g, "_")}`);
+    return (
+      // The account action's own notice (the top bar's bell is a status region too).
+      (await pub.eval(
+        `[...document.querySelectorAll('[role=status]')].map(e => e.textContent ?? '').find(x => x.includes(${JSON.stringify(target?.displayName ?? "")})) ?? ''`,
+      )) || "closed"
+    );
+  };
+  const roPage = await newPage();
+  await loginUi(roPage, "readonly", "en");
+  const s1 = await act(
+    `${target?.displayName} hesabını askıya al`,
+    "ADM-1 staging kabulü: geçici askıya alma",
+    "tr",
+  );
+  const after1 = (await staffList()).find((x) => x.email === ro.email);
+  const roSession = await roPage.api("GET", "/api/v1/auth/staff/session");
+  pass(
+    F,
+    "UI suspend (reason + step-up, 390 px, tr)",
+    after1?.status === "SUSPENDED" && roSession.status === 401,
+    `${s1}; status ${after1?.status}, session ${roSession.status}`,
+  );
+  const s2 = await act(
+    `Reactivate ${target?.displayName}`,
+    "ADM-1 staging acceptance: access restored",
+    "en",
+  );
+  const after2 = (await staffList()).find((x) => x.email === ro.email);
+  pass(
+    F,
+    "UI reactivate (1440 px, en)",
+    after2?.status === "ACTIVE" && !!after2?.actions?.suspend,
+    `${s2}; status ${after2?.status}`,
+  );
+  const s3 = await act(
+    `Unlock sign-in for ${target?.displayName}`,
+    "ADM-1 staging acceptance: unlock check",
+    "en",
+  );
+  pass(F, "UI unlock", /unlocked/i.test(s3), s3);
+  const roAgain = await newPage();
+  pass(
+    F,
+    "read-only user signs in again after reactivation",
+    await loginUi(roAgain, "readonly", "en"),
+  );
+  const ev =
+    (await pub.api("GET", `/api/v1/admin/audit?action=iam.user_&limit=20`)).json?.items ?? [];
+  pass(
+    F,
+    "suspend, reactivate and unlock are in the audit log",
+    ["iam.user_suspended", "iam.user_reactivated", "iam.user_unlocked"].every((a) =>
+      ev.some((e) => e.action === a && e.resourceId === target?.id),
+    ),
+    ev
+      .slice(0, 3)
+      .map((e) => e.action)
+      .join(", "),
+  );
 }
 
 const summary = results.reduce((a, r) => ({ ...a, [r.status]: (a[r.status] ?? 0) + 1 }), {});

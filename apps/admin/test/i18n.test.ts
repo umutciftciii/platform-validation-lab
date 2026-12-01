@@ -113,12 +113,15 @@ const SAME_IN_TR = new Set([
   "seo.redirects.find.withCount",
   "seo.redirects.row.event",
   "seo.tabs.label",
-  // ML-12e Overview: fictitious people of the sample data (names) and "{greeting}, {name}".
-  "dashboard.demo.people.jonas",
-  "dashboard.demo.people.lotte",
-  "dashboard.demo.people.mehmet",
-  "dashboard.demo.people.sanne",
+  // ML-12e Overview: "{greeting}, {name}". ADM-1: a site's share of a reading ("{site} {count}").
   "dashboard.overview.greeting",
+  "dashboard.kpi.bySite",
+  // ADM-1: the audit log's "Site" and "Platform" (the same words in Turkish) and a language's
+  // "public" (the console's term, as the Content area's site languages).
+  "auditLog.filters.site",
+  "auditLog.list.site",
+  "auditLog.list.platform",
+  "sitesPage.locale.public",
   // ML-12e: the word "Site" (the same in Turkish), messages made only of parameters, a name, CRM
   "leads.list.site",
   // COM-1: the site switcher's name in Admin > SEO ("Site" in both languages, as leads.list.site).

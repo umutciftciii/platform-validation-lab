@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { CRMR4_CHANGED } from "./support/crmr4-texts";
+import { ADM1_CHANGED, adm1Added, adm1Removed } from "./support/adm1-texts";
 import { DP342_CHANGED } from "./support/dp342-texts";
 import { en } from "../lib/i18n/messages/en";
 
@@ -152,6 +153,21 @@ describe("CRM-1: the Owner Console names CRM 360°", () => {
   });
 });
 
+describe("ADM-1: the overview without sample data, Sites and Audit built (DP-083, DP-316, DP-070)", () => {
+  it("changes exactly the approved texts and removes only the sample data's", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    for (const [k, [was, is]] of Object.entries(ADM1_CHANGED)) {
+      expect(before[k], k).toBe(was);
+      expect(now[k], k).toBe(is);
+    }
+    const removed = Object.keys(before).filter((k) => !(k in now));
+    expect(removed.every(adm1Removed)).toBe(true);
+    expect(removed.some((k) => k.startsWith("dashboard.demo."))).toBe(true);
+    expect(Object.values(now).filter((v) => /sample data/i.test(v))).toEqual([]);
+  });
+});
+
 describe("CRM R4: no “God Mode” in the console's texts (item 7A)", () => {
   it("changes exactly the four texts that named it", () => {
     const before = load("dp275-en", "en-dictionary");
@@ -189,7 +205,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !(k in COM2B_CHANGED) &&
           !(k in CRM1_CHANGED) &&
           !(k in CRMR4_CHANGED) &&
-          !(k in DP342_CHANGED),
+          !(k in DP342_CHANGED) &&
+          !(k in ADM1_CHANGED),
       )
       .sort();
     expect(changed).toEqual([
@@ -205,7 +222,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
   });
 
   it("removes nothing and adds only DP-270's message", () => {
-    expect(Object.keys(before).filter((k) => !(k in now))).toEqual([]);
+    // ADM-1 removes the sample data's texts (and nothing else).
+    expect(Object.keys(before).filter((k) => !(k in now) && !adm1Removed(k))).toEqual([]);
     // ML-13b (DP-244) adds a new screen: its own module and its navigation entry, nothing else.
     const ml13b = (k: string) =>
       k.startsWith("translationPackages.") || k.startsWith("nav.items.translations.");
@@ -289,7 +307,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !a1(k) &&
           !e1(k) &&
           !dp391(k) &&
-          !dp404(k),
+          !dp404(k) &&
+          !adm1Added(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

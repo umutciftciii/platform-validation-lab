@@ -38,12 +38,21 @@ import {
   isAssignableRole,
   isCustomerDataRole,
 } from "../catalog.js";
-import { canAssignRole, canRevokeRole, type EscalationDenyReason } from "../escalation.js";
+import {
+  canActOnUser,
+  canAssignRole,
+  canRevokeRole,
+  userAdminRequestTarget,
+  type ActTarget,
+  type EscalationDenyReason,
+} from "../escalation.js";
 import { ApiError, parseBody } from "../http/api-error.js";
 import { Clock } from "../http/clock.js";
 import type { RequestContext } from "../http/request-context.js";
 import {
   countOtherPlatformAdmins,
+  countQualifiedPlatformAdmins,
+  loadActTarget,
   loadAuthorizationSnapshot,
   loadGrantAncestry,
   loadSystemOwnerId,
@@ -109,6 +118,37 @@ const INPUT: ReadonlySet<Refusal> = new Set([
   "audience_mismatch",
   "expiry_in_past",
 ]);
+
+type StaffLifecycleActions = StaffMember["actions"];
+const NO_LIFECYCLE_ACTIONS: StaffLifecycleActions = {
+  suspend: false,
+  reactivate: false,
+  unlock: false,
+};
+const LIFECYCLE_PERMISSIONS = ["user:suspend", "user:reactivate", "user:unlock"] as const;
+
+/**
+ * DP-317: the state the endpoint itself needs (its CONFLICT_STATE refusals): suspending needs an
+ * ACTIVE or PENDING account (an ACTIVE or INVITED membership for a site suspension), reactivating
+ * a SUSPENDED one; unlocking any account that is not deactivated (`canActOnUser` refuses that).
+ */
+function stateAllows(
+  permission: string,
+  target: ActTarget,
+  requestTarget: Target,
+  memberships: ReadonlyMap<string, string>,
+): boolean {
+  if (permission === "user:unlock") return true;
+  if (requestTarget.scope === "site") {
+    const membership = memberships.get(requestTarget.siteId);
+    return permission === "user:suspend"
+      ? membership === "ACTIVE" || membership === "INVITED"
+      : membership === "SUSPENDED";
+  }
+  return permission === "user:suspend"
+    ? target.status === "ACTIVE" || target.status === "PENDING"
+    : target.status === "SUSPENDED";
+}
 
 @Injectable()
 export class StaffRolesService {
@@ -234,6 +274,14 @@ export class StaffRolesService {
       // viewer cannot revoke a platform role anyway, canRevokeRole refuses it first).
       adminCount: (await platformAdminCount(tx, null)) ?? 0,
     }));
+    const lifecycle = await this.lifecycleActions(
+      actor,
+      users.map((u) => ({
+        id: u.id,
+        memberships: new Map(u.memberships.map((m) => [m.siteId, m.status])),
+      })),
+      now,
+    );
     const isActivePlatformAdmin = (u: (typeof users)[number]) =>
       u.roleAssignments.some(
         (a) =>
@@ -248,6 +296,7 @@ export class StaffRolesService {
       displayName: u.displayName ?? u.email,
       status: u.status,
       mfaEnrolled: u.mfaEnrolledAt !== null,
+      actions: lifecycle.get(u.id) ?? NO_LIFECYCLE_ACTIONS,
       memberships: u.memberships
         .filter((m) => platformView || siteIds.includes(m.siteId))
         .map((m) => ({ siteId: m.siteId, status: m.status })),
@@ -295,6 +344,56 @@ export class StaffRolesService {
       sites,
       viewerId: actor.userId,
     };
+  }
+
+  /**
+   * DP-317: the account actions (suspend, reactivate, unlock) the console may offer on each listed
+   * user, by the same rules the endpoints apply (`canActOnUser` at the scope the endpoint would
+   * choose). Presentation only: every call is decided again by the API. The step-up is assumed (the
+   * console asks for the code when the API wants it), so a missing step-up does not hide a button.
+   */
+  private async lifecycleActions(
+    actor: Actor,
+    users: readonly { id: string; memberships: ReadonlyMap<string, string> }[],
+    now: Date,
+  ): Promise<Map<string, StaffLifecycleActions>> {
+    const result = new Map<string, StaffLifecycleActions>();
+    const stepped: AuthorizationSnapshot = {
+      ...actor.snapshot,
+      principal: { ...actor.snapshot.principal, mfaVerified: true },
+    };
+    const holdsAnywhere = (permission: string) =>
+      decide(stepped, permission, PLATFORM, now).allowed ||
+      [...stepped.activeMembershipSiteIds].some(
+        (siteId) => decide(stepped, permission, { scope: "site", siteId }, now).allowed,
+      );
+    const permissions: readonly string[] = LIFECYCLE_PERMISSIONS.filter(holdsAnywhere);
+    if (permissions.length === 0 || users.length === 0) return result;
+    await inStaffContext(this.prisma, actor.token, async (tx) => {
+      for (const { id: userId, memberships } of users) {
+        const target = await loadActTarget(tx, userId);
+        if (!target) continue;
+        let remaining: number | undefined;
+        const may = async (permission: string): Promise<boolean> => {
+          if (!permissions.includes(permission)) return false;
+          const requestTarget = userAdminRequestTarget(stepped, target, permission, now);
+          if (!stateAllows(permission, target, requestTarget, memberships)) return false;
+          if (permission === "user:suspend" && requestTarget.scope === "platform") {
+            remaining ??= await countQualifiedPlatformAdmins(tx, [userId]);
+          }
+          return canActOnUser(stepped, target, permission, requestTarget, {
+            now,
+            ...(remaining !== undefined ? { remainingQualifiedPlatformAdmins: remaining } : {}),
+          }).allowed;
+        };
+        result.set(userId, {
+          suspend: await may("user:suspend"),
+          reactivate: await may("user:reactivate"),
+          unlock: await may("user:unlock"),
+        });
+      }
+    });
+    return result;
   }
 
   /** Staff roles the viewer could assign, and where (an anonymous active staff assignee). */

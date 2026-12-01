@@ -42,6 +42,17 @@ export const StaffMemberSchema = z.strictObject({
   displayName: z.string(),
   status: z.enum(["PENDING", "ACTIVE", "SUSPENDED", "DEACTIVATED"]),
   mfaEnrolled: z.boolean(),
+  /**
+   * DP-317: the account actions the console may offer on this user (the API decides each call
+   * again; the step-up is asked for when the call needs it). Suspend and reactivate act on the
+   * account for a platform administrator, on the membership of the viewer's site for a site
+   * administrator; unlock clears the failed sign-in counters of the account.
+   */
+  actions: z.strictObject({
+    suspend: z.boolean(),
+    reactivate: z.boolean(),
+    unlock: z.boolean(),
+  }),
   memberships: z.array(
     z.strictObject({
       siteId: UuidSchema,

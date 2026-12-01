@@ -1,135 +1,196 @@
-import type { DemoDataset, Kpi } from "../../lib/demo-data";
-import { formatDelta, formatNumber } from "../../lib/format";
-import type { AdminLocale } from "../../lib/i18n/config";
-import type { Translate } from "../../lib/i18n/types";
-import { cx, DemoBadge, Sparkline } from "../ui";
-
-function deltaTone(kpi: Kpi): string {
-  if (kpi.deltaPercent === 0) return "bg-surface-2 text-ink-2 ring-line-strong";
-  const good = kpi.deltaPercent > 0 === kpi.higherIsBetter;
-  return good
-    ? "bg-success-soft text-success ring-success/25"
-    : "bg-danger-soft text-danger ring-danger/25";
-}
-
-function deltaArrow(kpi: Kpi): string {
-  if (kpi.deltaPercent > 0) return "M5 1.5v7M2 4.5l3-3 3 3";
-  if (kpi.deltaPercent < 0) return "M5 8.5v-7M2 5.5l3 3 3-3";
-  return "M1.5 5h7";
-}
-
 /**
- * The instrument strip: one surface, four readings separated by hairlines, read left to right
- * like a gauge panel rather than four separate cards. Each reading ends in its 12-week trace over a
- * tick scale, one tick per week.
+ * ADM-1 / DP-083: the figures strip — live counts from GET /api/v1/admin/overview, added up over
+ * the sites the viewer reads, each reading with its per-site share (BV and Corporate stay
+ * visible apart). A module the viewer cannot read on any site says "No access", never 0.
  */
-export function KpiStrip({
-  data,
-  t,
-  locale,
-}: {
-  data: DemoDataset<Kpi>;
-  t: Translate;
-  locale: AdminLocale;
-}) {
+import Link from "next/link";
+import type { ReactNode } from "react";
+import type { OverviewSite } from "@dream/contracts";
+import { formatNumber } from "../../lib/format";
+import type { AdminLocale } from "../../lib/i18n/config";
+import { getAdminLocale, getTranslator } from "../../lib/i18n/server";
+import type { Translate } from "../../lib/i18n/types";
+import { readOverview } from "../../lib/overview-data";
+import { SITE_SHORT } from "../catalog/parts";
+import { cx, EmptyState, ErrorState, Skeleton } from "../ui";
+
+type Block = "leads" | "crm" | "products" | "content";
+
+interface Reading {
+  id: "leads" | "customers" | "tasks" | "products" | "content";
+  href: string;
+  block: Block;
+  value: (s: OverviewSite) => number;
+  hint: (sum: (f: (s: OverviewSite) => number) => number) => string;
+  attention?: (sum: (f: (s: OverviewSite) => number) => number) => boolean;
+}
+
+function readings(t: Translate, locale: AdminLocale): Reading[] {
+  const n = (v: number) => formatNumber(v, locale);
+  return [
+    {
+      id: "leads",
+      href: "/leads",
+      block: "leads",
+      value: (s) => s.leads?.open ?? 0,
+      hint: (sum) => t("dashboard.kpi.leads.hint", { count: n(sum((s) => s.leads?.new ?? 0)) }),
+      attention: (sum) => sum((s) => s.leads?.new ?? 0) > 0,
+    },
+    {
+      id: "customers",
+      href: "/crm/companies",
+      block: "crm",
+      value: (s) => s.crm?.companies ?? 0,
+      hint: () => t("dashboard.kpi.customers.hint"),
+    },
+    {
+      id: "tasks",
+      href: "/crm/tasks",
+      block: "crm",
+      value: (s) => s.crm?.openTasks ?? 0,
+      hint: (sum) =>
+        t("dashboard.kpi.tasks.hint", {
+          overdue: n(sum((s) => s.crm?.overdueTasks ?? 0)),
+          mine: n(sum((s) => s.crm?.myOpenTasks ?? 0)),
+        }),
+      attention: (sum) => sum((s) => s.crm?.overdueTasks ?? 0) > 0,
+    },
+    {
+      id: "products",
+      href: "/products",
+      block: "products",
+      value: (s) => s.products?.published ?? 0,
+      hint: (sum) =>
+        t("dashboard.kpi.products.hint", { listed: n(sum((s) => s.products?.listed ?? 0)) }),
+    },
+    {
+      id: "content",
+      href: "/content",
+      block: "content",
+      value: (s) => s.content?.pagesPublished ?? 0,
+      hint: (sum) =>
+        t("dashboard.kpi.content.hint", {
+          pages: n(sum((s) => s.content?.pages ?? 0)),
+          news: n(sum((s) => s.content?.newsPublished ?? 0)),
+        }),
+    },
+  ];
+}
+
+function Frame({ t, children }: { t: Translate; children: ReactNode }) {
   return (
     <section
       aria-labelledby="kpi-title"
       className="overflow-hidden rounded-2xl border border-line bg-surface shadow-panel"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3 sm:px-6">
-        <h2 id="kpi-title" className="flex items-baseline gap-2 text-sm font-semibold text-ink">
+      <div className="flex flex-wrap items-baseline gap-x-2 border-b border-line px-5 py-3 sm:px-6">
+        <h2 id="kpi-title" className="text-sm font-semibold text-ink">
           {t("dashboard.kpi.title")}
-          <span className="hidden text-xs font-normal text-ink-3 min-[420px]:inline">
-            {t("dashboard.kpi.trend")}
-          </span>
         </h2>
-        {data.demo ? <DemoBadge /> : null}
+        <span className="text-xs text-ink-3">{t("dashboard.kpi.description")}</span>
       </div>
-      <dl className="grid grid-cols-2 xl:grid-cols-4">
-        {data.items.map((kpi, i) => {
-          const attention = kpi.tone === "attention";
+      {children}
+    </section>
+  );
+}
+
+export async function KpiStrip() {
+  const [res, t, locale] = await Promise.all([readOverview(), getTranslator(), getAdminLocale()]);
+  if (!res.ok) {
+    return (
+      <Frame t={t}>
+        <ErrorState title={t("dashboard.kpi.errorTitle")}>
+          {t("dashboard.kpi.errorText")}
+        </ErrorState>
+      </Frame>
+    );
+  }
+  const { sites } = res.data;
+  if (sites.length === 0) {
+    return (
+      <Frame t={t}>
+        <EmptyState icon="shield" title={t("dashboard.kpi.emptyTitle")}>
+          {t("dashboard.kpi.emptyText")}
+        </EmptyState>
+      </Frame>
+    );
+  }
+  return (
+    <Frame t={t}>
+      <dl className="grid grid-cols-1 gap-px bg-line min-[420px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        {readings(t, locale).map((r) => {
+          const readable = sites.filter((s) => s[r.block] !== null);
+          const sum = (f: (s: OverviewSite) => number) =>
+            readable.reduce((total, s) => total + f(s), 0);
+          const label = t(`dashboard.kpi.${r.id}.label`);
+          if (!readable.length) {
+            return (
+              <div key={r.id} className="flex min-w-0 flex-col bg-surface px-4 py-4 sm:px-6">
+                <dt className="type-eyebrow text-ink-3">{label}</dt>
+                <dd className="mt-2 text-sm text-ink-3">{t("dashboard.kpi.noAccess")}</dd>
+              </div>
+            );
+          }
+          const attention = r.attention?.(sum) ?? false;
           return (
-            <div
-              key={kpi.id}
-              className={cx(
-                "relative flex min-w-0 flex-col px-4 pb-4 pt-4 sm:px-6 sm:pb-5 sm:pt-5",
-                i % 2 === 1 && "border-l border-line",
-                i >= 2 && "border-t border-line xl:border-t-0",
-                i === 2 && "xl:border-l",
-              )}
-            >
+            <div key={r.id} className="relative flex min-w-0 flex-col bg-surface">
               {attention ? (
                 <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[3px] bg-amber" />
               ) : null}
-              <dt className="flex items-start justify-between gap-2">
-                <span
+              <Link
+                href={r.href}
+                className="group flex min-w-0 flex-1 flex-col px-4 py-4 hover:bg-surface-2/60 sm:px-6"
+              >
+                <dt
                   className={cx(
-                    "type-eyebrow min-w-0 leading-snug",
+                    "type-eyebrow leading-snug",
                     attention ? "text-amber-ink" : "text-ink-3",
                   )}
                 >
-                  {kpi.label}
-                </span>
-              </dt>
-              <dd className="mt-2 flex min-w-0 flex-1 flex-col">
-                <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <span className="type-display tabular text-[2rem] font-semibold text-ink sm:text-[2.5rem]">
-                    {formatNumber(kpi.value, locale)}
+                  {label}
+                </dt>
+                <dd className="mt-2 flex min-w-0 flex-col">
+                  <span className="type-display tabular text-[2rem] font-semibold text-ink">
+                    {formatNumber(sum(r.value), locale)}
                   </span>
-                  <span
-                    className={cx(
-                      "tabular inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs font-semibold ring-1 ring-inset",
-                      deltaTone(kpi),
-                    )}
-                  >
-                    <svg
-                      width="10"
-                      height="10"
-                      viewBox="0 0 10 10"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={1.6}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d={deltaArrow(kpi)} />
-                    </svg>
-                    {formatDelta(kpi.deltaPercent, locale)}
-                  </span>
-                </span>
-                <span className="mt-1 line-clamp-2 text-xs text-ink-3">{kpi.hint}</span>
-                <span className="mt-auto block pt-4">
-                  <Sparkline
-                    values={kpi.trend}
-                    tone={attention ? "amber" : "petrol"}
-                    width={240}
-                    height={36}
-                    fluid
-                    label={t("dashboard.kpi.trendLabel", { label: kpi.label })}
-                    className="block"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="mt-1 flex h-1.5 items-start justify-between border-t border-line-strong"
-                  >
-                    {kpi.trend.map((_, t) => (
-                      <span
-                        key={t}
-                        className={cx(
-                          "w-px bg-line-strong",
-                          t === 0 || t === kpi.trend.length - 1 ? "h-1.5" : "h-1",
-                        )}
-                      />
+                  <span className="mt-1 text-xs text-ink-2">{r.hint(sum)}</span>
+                  <span className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-3">
+                    {readable.map((s) => (
+                      <span key={s.id} className="tabular">
+                        {t("dashboard.kpi.bySite", {
+                          site: SITE_SHORT[s.key],
+                          count: formatNumber(r.value(s), locale),
+                        })}
+                      </span>
                     ))}
                   </span>
-                </span>
-              </dd>
+                </dd>
+              </Link>
             </div>
           );
         })}
       </dl>
-    </section>
+    </Frame>
+  );
+}
+
+export function KpiStripSkeleton({ t }: { t: Translate }) {
+  return (
+    <Frame t={t}>
+      <div
+        className="grid grid-cols-1 gap-px bg-line min-[420px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+        aria-busy="true"
+        aria-live="polite"
+      >
+        <span className="sr-only">{t("dashboard.kpi.loading")}</span>
+        {Array.from({ length: 5 }, (_, i) => (
+          <div key={i} className="space-y-3 bg-surface px-4 py-4 sm:px-6">
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="h-8 w-16" />
+            <Skeleton className="h-3 w-32" />
+          </div>
+        ))}
+      </div>
+    </Frame>
   );
 }

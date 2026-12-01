@@ -1,7 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { initials } from "../lib/format";
-import { DemoBadge } from "./demo-badge";
 import { Msg } from "./i18n/locale-provider";
 import { Icon, type IconKey } from "./icons";
 
@@ -36,16 +35,12 @@ export const buttonStyles = {
 
 // --- sample-data marker ---------------------------------------------------------------------
 
-/** Required on every widget that shows lib/demo-data.ts values (ML-12e: components/demo-badge.tsx). */
-export { DemoBadge };
-
 // --- panels ---------------------------------------------------------------------------------
 
 export function Panel({
   title,
   description,
   action,
-  demo = false,
   children,
   className,
   bodyClassName,
@@ -54,7 +49,6 @@ export function Panel({
   title: string;
   description?: string;
   action?: ReactNode;
-  demo?: boolean;
   children: ReactNode;
   className?: string;
   bodyClassName?: string;
@@ -76,7 +70,6 @@ export function Panel({
             >
               {title}
             </h2>
-            {demo ? <DemoBadge /> : null}
           </div>
           {description ? <p className="mt-0.5 text-sm text-ink-3">{description}</p> : null}
         </div>
