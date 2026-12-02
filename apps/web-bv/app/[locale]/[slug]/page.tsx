@@ -6,7 +6,7 @@ import { cache, Suspense } from "react";
 import { HomeSkeleton } from "@/components/home/home-page";
 import { TemplatePage } from "@/components/template/template-page";
 import { getPublishedPage } from "@/lib/cms-home";
-import { DEFAULT_LOCALE, isRouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import { cmsPageSeo, noindexMetadata, pageMetadata, siteSeo } from "@/lib/seo";
 
 // One API read per request for the metadata and the page.
@@ -16,7 +16,7 @@ type Params = PageProps<"/[locale]/[slug]">["params"];
 
 async function read(params: Params) {
   const { locale: raw, slug } = await params;
-  const locale = isRouteLocale(raw) ? raw : DEFAULT_LOCALE;
+  const locale = await readyLocale(raw);
   return { locale, res: await published(slug, locale) };
 }
 

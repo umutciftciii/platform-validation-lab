@@ -13,11 +13,11 @@
  *  - On any other page every document is labelled, the Dutch ones too, so both can be told apart
  *    when a product has a Dutch and an English file of the same type.
  */
-import { DEFAULT_LOCALE, ROUTE_LOCALES, languageName, type RouteLocale } from "./locale-routing.ts";
+import { DEFAULT_LOCALE, PREBUILT_LOCALES, languageName } from "./locale-routing.ts";
 
 /** The language as it names itself; a tag the site has no route for falls back to Intl. */
 export function documentLanguageName(tag: string): string {
-  if ((ROUTE_LOCALES as readonly string[]).includes(tag)) return languageName(tag as RouteLocale);
+  if ((PREBUILT_LOCALES as readonly string[]).includes(tag)) return languageName(tag);
   try {
     const name = new Intl.DisplayNames([tag], { type: "language" }).of(tag);
     if (name && name !== tag) return name.charAt(0).toLocaleUpperCase(tag) + name.slice(1);
@@ -28,11 +28,11 @@ export function documentLanguageName(tag: string): string {
 }
 
 /** Whether the page names the document's language (see the module comment). */
-export function showsDocumentLanguage(pageLocale: RouteLocale, documentLanguage: string): boolean {
+export function showsDocumentLanguage(pageLocale: string, documentLanguage: string): boolean {
   return pageLocale !== DEFAULT_LOCALE || documentLanguage !== pageLocale;
 }
 
 /** The `lang` of a document's title and description: only when it differs from the page's. */
-export function documentLang(pageLocale: RouteLocale, documentLanguage: string): string | undefined {
+export function documentLang(pageLocale: string, documentLanguage: string): string | undefined {
   return documentLanguage === pageLocale ? undefined : documentLanguage;
 }

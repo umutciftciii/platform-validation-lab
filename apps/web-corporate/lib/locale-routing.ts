@@ -14,32 +14,77 @@
  * Pure functions only (no Next.js, no fetch, no `@/` imports) so `node --test` runs them as is.
  */
 
-/** The languages the corporate site has routes for, in the order of the language selector. */
-export const ROUTE_LOCALES = ["en", "tr"] as const;
-export type RouteLocale = (typeof ROUTE_LOCALES)[number];
+/**
+ * The languages built with the site (bundled interface texts, prerendered shells), in the order
+ * of the language selector. ML-ADMIN-B (DP-437, docs/i18n/ml-admin-b-design.md B5): not the list
+ * of route languages any more — a language the admin makes public is one too, without a deploy
+ * (`registerSiteLocales`, called with every answer of the API; see apps/web-bv).
+ */
+export const PREBUILT_LOCALES = ["en", "tr"] as const;
+/** A route language: a prebuilt one or a language the API named public (any language tag). */
+export type RouteLocale = string;
 
 /** The site's default language (`Site.defaultLocale`): its home answers `/`. */
 export const DEFAULT_LOCALE: RouteLocale = "en";
 
-const OG_LOCALES: Record<RouteLocale, string> = { en: "en_GB", tr: "tr_TR" };
-const LANGUAGE_NAMES: Record<RouteLocale, string> = { en: "English", tr: "Türkçe" };
+const OG_LOCALES: Record<string, string> = { en: "en_GB", tr: "tr_TR" };
+const LANGUAGE_NAMES: Record<string, string> = { en: "English", tr: "Türkçe" };
 
 /** First segments that are never a page address (framework, API, internal 404 target, media). */
 export const TECHNICAL_SEGMENTS: readonly string[] = ["_next", "__dp", "api", "media", "preview"];
+
+const TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+let known: readonly string[] = PREBUILT_LOCALES;
+
+/** Whether a value is shaped like a language tag of a route (not whether the site has it). */
+export function isLocaleTag(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 35 &&
+    TAG.test(value) &&
+    !TECHNICAL_SEGMENTS.includes(value)
+  );
+}
+
+/**
+ * B5: the languages the API listed as public join the route languages of this server process
+ * (never removed while it runs: a language hidden again answers 404 as "not public").
+ */
+export function registerSiteLocales(locales: readonly string[]): void {
+  const add = locales.filter((l) => isLocaleTag(l) && !known.includes(l));
+  if (add.length) known = [...known, ...add];
+}
+
+/** The route languages known now (prebuilt first). */
+export function routeLocales(): readonly string[] {
+  return known;
+}
 
 /** Files the site answers at its root; never prefixed. */
 const SITE_FILES: readonly string[] = ["favicon.ico", "robots.txt", "sitemap.xml"];
 
 export function isRouteLocale(value: unknown): value is RouteLocale {
-  return typeof value === "string" && (ROUTE_LOCALES as readonly string[]).includes(value);
+  return typeof value === "string" && known.includes(value);
 }
 
+/** Open Graph locale: fixed for the prebuilt languages, else derived from the tag (`de` → `de_DE`). */
 export function ogLocale(locale: RouteLocale): string {
-  return OG_LOCALES[locale];
+  const fixed = OG_LOCALES[locale];
+  if (fixed) return fixed;
+  const [lang = locale, region] = locale.split("-");
+  return `${lang}_${(region ?? lang).toUpperCase()}`;
 }
 
+/** The language's own name ("Deutsch"); the fixed names of the prebuilt languages unchanged. */
 export function languageName(locale: RouteLocale): string {
-  return LANGUAGE_NAMES[locale];
+  const fixed = LANGUAGE_NAMES[locale];
+  if (fixed) return fixed;
+  try {
+    const name = new Intl.DisplayNames([locale], { type: "language", fallback: "code" }).of(locale);
+    return name ? name.charAt(0).toLocaleUpperCase(locale) + name.slice(1) : locale;
+  } catch {
+    return locale;
+  }
 }
 
 /** Splits `/tr/hakkimizda` into the language and the path inside it; null without a prefix. */
@@ -135,11 +180,16 @@ export function languageOptions(
   publicLocales: readonly string[],
   alternates: Partial<Record<RouteLocale, string>> = {},
 ): LanguageOption[] {
-  return ROUTE_LOCALES.map((locale) => {
+  // ML-ADMIN-B (B5): the prebuilt languages (a hidden one listed without a link), then every
+  // other public language in the site's order.
+  const prebuilt: readonly string[] = PREBUILT_LOCALES;
+  const list = [...prebuilt, ...publicLocales.filter((l) => !prebuilt.includes(l))];
+  if (!list.includes(current)) list.push(current);
+  return list.map((locale) => {
     const available = publicLocales.includes(locale);
     return {
       locale,
-      label: LANGUAGE_NAMES[locale],
+      label: languageName(locale),
       href: available ? (alternates[locale] ?? localePath(locale, "/")) : null,
       current: locale === current,
       available,

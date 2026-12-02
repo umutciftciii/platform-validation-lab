@@ -48,7 +48,7 @@ import {
 } from "./units.js";
 
 type Db = CmsDb;
-type CatalogKind = Exclude<TranslationUnitKind, "cms">;
+type CatalogKind = Exclude<TranslationUnitKind, "cms" | "ui" | "legal">;
 
 export interface CatalogEnv {
   siteId: string;
@@ -353,7 +353,7 @@ export async function planCatalog(
   };
   const parsed: Parsed[] = [];
   for (const u of pkg.units) {
-    if (u.kind === "cms") continue;
+    if (u.kind === "cms" || u.kind === "ui" || u.kind === "legal") continue;
     const k = parseTranslationUnitKey(u.key);
     if (k) parsed.push({ unit: u, kind: u.kind, id: k.id, field: k.field });
   }

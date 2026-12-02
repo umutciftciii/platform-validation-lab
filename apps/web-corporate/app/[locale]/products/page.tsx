@@ -7,7 +7,8 @@ import { ProductsPage } from "@/components/products-page";
 import { SiteFrame } from "@/components/site-frame";
 import { getPublishedProducts } from "@/lib/cms";
 import { dictionary } from "@/lib/i18n";
-import { DEFAULT_LOCALE, isRouteLocale, type RouteLocale } from "@/lib/locale-routing";
+import { type RouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import { privacyLink } from "@/lib/privacy";
 import { corporateImage } from "@/lib/section-view";
 import { noindexMetadata, pageMetadata, siteSeo } from "@/lib/seo";
@@ -17,7 +18,7 @@ const published = cache(getPublishedProducts);
 
 async function localeOf(params: PageProps<"/[locale]/products">["params"]): Promise<RouteLocale> {
   const { locale } = await params;
-  return isRouteLocale(locale) ? locale : DEFAULT_LOCALE;
+  return readyLocale(locale);
 }
 
 /**

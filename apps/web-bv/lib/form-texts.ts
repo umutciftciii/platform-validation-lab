@@ -9,6 +9,9 @@
  *
  * DP-298 (ADR-031 D1): `registry` is the API's legal texts snapshot (lib/legal-texts-api.ts), the
  * published versions; the site has no texts of its own.
+ *
+ * ML-ADMIN-B (DP-437, B4): and the language's interface texts have every form key
+ * (`uiFormsComplete`): a form is never shown half in another language.
  */
 import {
   leadFormTextsFor,
@@ -18,6 +21,7 @@ import {
   type LegalTextSet,
 } from "@dream/contracts";
 
+import { uiFormsComplete } from "./i18n/index.ts";
 import { DEFAULT_LOCALE, isRouteLocale } from "./locale-routing.ts";
 
 /** The legal texts of a page's language when its forms may be offered there, else null. */
@@ -28,6 +32,7 @@ export function formLegalTexts(
 ): LegalTextSet | null {
   if (!isRouteLocale(locale)) return null;
   if (locale !== DEFAULT_LOCALE && !publicLocales.includes(locale)) return null;
+  if (!uiFormsComplete(locale)) return null;
   return legalTextsFor(locale, registry);
 }
 

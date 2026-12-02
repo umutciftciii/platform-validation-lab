@@ -7,7 +7,8 @@ import { NewsList } from "@/components/news-pages";
 import { SiteFrame } from "@/components/site-frame";
 import { getNews } from "@/lib/cms";
 import { dictionary, interpolate } from "@/lib/i18n";
-import { DEFAULT_LOCALE, isRouteLocale, type RouteLocale } from "@/lib/locale-routing";
+import { type RouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import { newsPage } from "@/lib/news-view";
 import { privacyLink } from "@/lib/privacy";
 import { noindexMetadata, pageMetadata, siteSeo } from "@/lib/seo";
@@ -19,7 +20,7 @@ type Props = PageProps<"/[locale]/news">;
 
 async function read({ params, searchParams }: Props) {
   const { locale: raw } = await params;
-  const locale: RouteLocale = isRouteLocale(raw) ? raw : DEFAULT_LOCALE;
+  const locale: RouteLocale = await readyLocale(raw);
   const page = (await searchParams)["page"];
   return { locale, page, res: await news(locale) };
 }

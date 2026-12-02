@@ -177,6 +177,13 @@ export const LegalTextVersionSummarySchema = z.strictObject({
   reviewApprovedBy: PersonSchema,
   /** Optimistic concurrency of a draft. */
   revision: z.number().int().min(1),
+  /** ML-ADMIN-B (DP-437 B7): null = shared by every site; else the site's own version. */
+  siteId: z.string().nullable(),
+  /** B8: a draft sent for approval (when and by whom), else null. */
+  reviewRequestedAt: IsoDate.nullable(),
+  reviewRequestedBy: PersonSchema,
+  /** B8: manual | import | ai_draft — imported and AI texts are only ever drafts. */
+  origin: z.enum(["manual", "import", "ai_draft"]),
 });
 export type LegalTextVersionSummary = z.infer<typeof LegalTextVersionSummarySchema>;
 
@@ -195,6 +202,24 @@ export const LegalTextPreviewSchema = z.strictObject({
 });
 export type LegalTextPreview = z.infer<typeof LegalTextPreviewSchema>;
 
+/** ML-ADMIN-B (DP-437 B8): one entry of a version's approval history (append-only). */
+export const LEGAL_REVIEW_EVENT_ACTIONS = [
+  "SUBMITTED",
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "PUBLISHED",
+  "RESTORED",
+] as const;
+export const LegalTextReviewEventSchema = z.strictObject({
+  action: z.enum(LEGAL_REVIEW_EVENT_ACTIONS),
+  sha256: z.string(),
+  note: z.string().nullable(),
+  restoredFromVersion: z.string().nullable(),
+  actor: PersonSchema,
+  at: IsoDate,
+});
+export type LegalTextReviewEvent = z.infer<typeof LegalTextReviewEventSchema>;
+
 export const LegalTextVersionDetailSchema = LegalTextVersionSummarySchema.extend({
   /**
    * The text. For the privacy policy, the editor markup (`policyToMarkup`): `## Title {#id}`
@@ -202,6 +227,7 @@ export const LegalTextVersionDetailSchema = LegalTextVersionSummarySchema.extend
    */
   text: z.string(),
   preview: LegalTextPreviewSchema,
+  events: z.array(LegalTextReviewEventSchema),
 });
 export type LegalTextVersionDetail = z.infer<typeof LegalTextVersionDetailSchema>;
 
@@ -213,6 +239,8 @@ export const LegalTextsOverviewSchema = z.strictObject({
         z.strictObject({
           locale: z.string(),
           current: LegalTextVersionSummarySchema.nullable(),
+          /** B7: in a site's view, the current version is the shared one (no own version). */
+          inherited: z.boolean(),
           draft: LegalTextVersionSummarySchema.nullable(),
         }),
       ),
@@ -220,6 +248,11 @@ export const LegalTextsOverviewSchema = z.strictObject({
   ),
   /** Languages offered for new texts (the site languages). */
   locales: z.array(z.string()),
+  /** B7: the scope shown — null for the shared texts, else a site's id. */
+  siteId: z.string().nullable(),
+  sites: z.array(z.strictObject({ id: z.string(), key: z.string(), name: z.string() })),
+  /** B8: production refuses to publish a text without its legal approval. */
+  production: z.boolean(),
   /** What still blocks production publication of the privacy page and the forms. */
   blockers: z.array(z.string()),
   permissions: z.strictObject({ edit: z.boolean(), publish: z.boolean() }),
@@ -241,9 +274,14 @@ const ReviewNote = z.string().trim().max(2_000).nullable();
 
 export const LegalTextDraftCreateRequestSchema = z.strictObject({
   key: LegalDocumentKeySchema,
-  locale: z.string().regex(/^[a-z]{2}$/),
+  locale: z
+    .string()
+    .max(8)
+    .regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$/),
   text: Text,
   reviewNote: ReviewNote.default(null),
+  /** ML-ADMIN-B (DP-437 B7): null = shared by every site; a site's id = that site's own text. */
+  siteId: UuidSchema.nullable().default(null),
   /** For a translation: the published version of another language it renders. */
   translatesId: UuidSchema.nullable().default(null),
 });
@@ -262,6 +300,21 @@ export const LegalTextPublishRequestSchema = z.strictObject({
 });
 export const LegalTextReviewRequestSchema = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  /** B8: what the approver checked (kept in the history). */
+  note: z.string().trim().max(2_000).nullable().default(null),
+});
+/** B8: send a draft for approval / ask for changes / publish an earlier version's text again. */
+export const LegalTextSubmitRequestSchema = z.strictObject({
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  note: z.string().trim().max(2_000).nullable().default(null),
+});
+export const LegalTextChangesRequestSchema = z.strictObject({
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  note: z.string().trim().min(1).max(2_000),
+});
+export const LegalTextRestoreRequestSchema = z.strictObject({
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  note: z.string().trim().max(2_000).nullable().default(null),
 });
 
 // --- public snapshot (the sites read it with their proxy key) ------------------------------------

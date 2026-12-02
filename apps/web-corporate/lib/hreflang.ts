@@ -11,9 +11,9 @@
  */
 import {
   DEFAULT_LOCALE,
-  ROUTE_LOCALES,
   isRouteLocale,
   localePath,
+  routeLocales,
   type RouteLocale,
 } from "./locale-routing.ts";
 
@@ -25,7 +25,8 @@ export interface HreflangAlternate {
   indexable?: boolean;
 }
 
-export type HreflangMap = Partial<Record<RouteLocale | "x-default", string>>;
+/** Language (or `x-default`) → address; ML-ADMIN-B: any language tag. */
+export type HreflangMap = Record<string, string>;
 
 const SITE_PATH = /^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*){0,2})?$/;
 
@@ -48,7 +49,7 @@ export function hreflangMap(
   }
   if (byLocale.size < 2) return null;
   const out: HreflangMap = {};
-  for (const l of ROUTE_LOCALES) {
+  for (const l of routeLocales()) {
     const href = byLocale.get(l);
     if (href) out[l] = href;
   }

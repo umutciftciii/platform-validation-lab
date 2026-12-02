@@ -17,7 +17,7 @@
  *
  * Pure (no Next.js, no fetch, no `@/` imports) so `node --test` runs it as is.
  */
-import { DEFAULT_LOCALE, ROUTE_LOCALES, isRouteLocale, localePath, type RouteLocale } from "./locale-routing.ts";
+import { DEFAULT_LOCALE, isRouteLocale, localePath, routeLocales, type RouteLocale } from "./locale-routing.ts";
 
 export interface HreflangAlternate {
   locale: string;
@@ -27,7 +27,8 @@ export interface HreflangAlternate {
   indexable?: boolean;
 }
 
-export type HreflangMap = Partial<Record<RouteLocale | "x-default", string>>;
+/** Language (or `x-default`) → address; ML-ADMIN-B: any language tag. */
+export type HreflangMap = Record<string, string>;
 
 const SITE_PATH = /^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*){0,2})?$/;
 
@@ -55,8 +56,9 @@ export function hreflangMap(
   }
   if (byLocale.size < 2) return null;
   const out: HreflangMap = {};
-  // Route order (en, nl), so the tags and the sitemap are stable.
-  for (const l of ROUTE_LOCALES) {
+  // Route order (en, nl, then the other languages in the order they became known), so the tags
+  // and the sitemap are stable.
+  for (const l of routeLocales()) {
     const href = byLocale.get(l);
     if (href) out[l] = href;
   }

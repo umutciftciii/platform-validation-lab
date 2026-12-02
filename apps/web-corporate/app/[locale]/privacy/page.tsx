@@ -6,14 +6,15 @@ import { PRIVACY_CONTROLLER, PRIVACY_POLICY_VALUES, fillPrivacyText } from "@dre
 import { SiteFrame } from "@/components/site-frame";
 import { getSiteFrame } from "@/lib/cms";
 import { dictionary } from "@/lib/i18n";
-import { DEFAULT_LOCALE, isRouteLocale, type RouteLocale } from "@/lib/locale-routing";
+import { type RouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import { PRIVACY_PATH, privacyPolicyHref, sitePrivacy } from "@/lib/privacy";
 
 type Params = PageProps<"/[locale]/privacy">["params"];
 
 async function localeOf(params: Params): Promise<RouteLocale> {
   const { locale } = await params;
-  return isRouteLocale(locale) ? locale : DEFAULT_LOCALE;
+  return readyLocale(locale);
 }
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {

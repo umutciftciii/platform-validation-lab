@@ -21,7 +21,15 @@ describe("countCompleteness", () => {
     expect(r.percent).toBe(60);
     const listing = r.kinds.find((k) => k.kind === "listing")!.counts;
     expect(listing).toMatchObject({ total: 2, current: 1, outdated: 1, missing: 0 });
-    expect(r.kinds.map((k) => k.kind)).toEqual(["cms", "listing", "category", "spec", "image"]);
+    expect(r.kinds.map((k) => k.kind)).toEqual([
+      "cms",
+      "listing",
+      "category",
+      "spec",
+      "image",
+      "ui",
+      "legal",
+    ]);
   });
 
   it("marks a whole CMS group outdated, never its missing units", () => {

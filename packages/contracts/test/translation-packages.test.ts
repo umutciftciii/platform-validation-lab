@@ -211,6 +211,8 @@ describe("export query and limits", () => {
           categories: 0,
           specs: 0,
           images: 0,
+          uiTexts: 0,
+          legalDrafts: 0,
         },
       }).success,
     ).toBe(true);
@@ -385,7 +387,15 @@ describe("NL-1 (DP-431): AI draft origin and review marks", () => {
       locale: "nl",
       counts: { pending: 1, reviewed: 0, edited: 0 },
       byKind: { listing: { pending: 1, reviewed: 0 } },
-      canMark: { cms: true, listing: true, category: true, spec: false, image: false },
+      canMark: {
+        cms: true,
+        listing: true,
+        category: true,
+        spec: false,
+        image: false,
+        ui: false,
+        legal: false,
+      },
       items: [
         {
           key: KEY,

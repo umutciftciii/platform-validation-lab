@@ -10,6 +10,10 @@
  *   recorded: the production gate (`privacyBlockersFor`).
  * Read on every use (one indexed query): a version published on one API instance is current on
  * every instance at once, and the evidence check never disagrees with what a site was served.
+ *
+ * ML-ADMIN-B (DP-437 B7): a version is shared (`siteId` null) or a site's own. A site's snapshot
+ * reads the shared versions and its own; per document and language its own newest published
+ * version, when it has one, replaces the shared one (another site's versions are never read).
  */
 import { createHash } from "node:crypto";
 import {
@@ -35,6 +39,7 @@ const SectionsSchema = PrivacySectionsSchema;
 
 export interface PublishedRow {
   id: string;
+  siteId: string | null;
   key: LegalDocumentKey;
   locale: string;
   version: string | null;
@@ -47,6 +52,7 @@ export interface PublishedRow {
 
 export const PUBLISHED_SELECT = {
   id: true,
+  siteId: true,
   key: true,
   locale: true,
   version: true,
@@ -61,7 +67,7 @@ export const PUBLISHED_SELECT = {
 export interface LegalTextReader {
   legalTextVersion: {
     findMany(args: {
-      where: { status: "PUBLISHED" };
+      where: { status: "PUBLISHED"; OR: ({ siteId: null } | { siteId: string })[] };
       orderBy: { publishedAt?: "desc"; version?: "desc" }[];
       select: typeof PUBLISHED_SELECT;
     }): Promise<PublishedRow[]>;
@@ -93,7 +99,14 @@ export function publishedTextsFrom(rows: readonly PublishedRow[]): PublishedText
     if (r.version) versionOf.set(r.id, r.version);
     const k = currentKey(r.key, r.locale);
     const seen = current.get(k);
-    if (!seen || (r.publishedAt?.getTime() ?? 0) > (seen.publishedAt?.getTime() ?? 0)) {
+    // A site's own version outranks a shared one; within a scope the newest wins.
+    const rank = (x: PublishedRow) => (x.siteId === null ? 0 : 1);
+    if (
+      !seen ||
+      rank(r) > rank(seen) ||
+      (rank(r) === rank(seen) &&
+        (r.publishedAt?.getTime() ?? 0) > (seen.publishedAt?.getTime() ?? 0))
+    ) {
       current.set(k, r);
     }
   }
@@ -160,9 +173,16 @@ export function publishedTextsFrom(rows: readonly PublishedRow[]): PublishedText
   };
 }
 
-export async function loadPublishedTexts(db: unknown): Promise<PublishedTexts> {
+/** The snapshot of one site (its own and the shared versions); `null`: the shared versions only. */
+export async function loadPublishedTexts(
+  db: unknown,
+  siteId: string | null,
+): Promise<PublishedTexts> {
   const rows = await (db as LegalTextReader).legalTextVersion.findMany({
-    where: { status: "PUBLISHED" },
+    where: {
+      status: "PUBLISHED",
+      OR: siteId === null ? [{ siteId: null }] : [{ siteId: null }, { siteId }],
+    },
     orderBy: [{ publishedAt: "desc" }, { version: "desc" }],
     select: PUBLISHED_SELECT,
   });

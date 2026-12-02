@@ -124,6 +124,8 @@ describe("sites and the language switch (NL-1, DP-431)", () => {
     defaultLocale: "en",
     publicDefaultLocale: "en",
     uiLocales: ["en", "nl"],
+    uiMissing: { en: 0, nl: 0 },
+    legalForms: { en: true, nl: false },
     locales: [
       {
         locale: "en",

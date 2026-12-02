@@ -69,7 +69,7 @@ export class ContactMessagesService {
   async send(ctx: RequestContext, body: unknown): Promise<LeadContactMessageResponse> {
     const site = await this.sites.begin(ctx);
     // DP-298 (ADR-031): the published notice and its review gate, read now (fail closed).
-    const published = await this.legal.published(site.db);
+    const published = await this.legal.published(site);
     if (!privacyPublication(this.config.deployEnv, published.blockers).publish) {
       throw new ApiError("NOT_FOUND");
     }

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import {
   ADMIN_SITES_API,
   AdminSitesResponseSchema,
@@ -64,7 +65,11 @@ function LocaleRow({
   const siteName = SITE_SHORT[site.key];
   const order = site.locales.map((x) => x.locale);
   const hasUi = site.uiLocales.includes(l.locale);
+  // A language the API did not count has no interface texts yet (shown as "–").
+  const missing = site.uiMissing[l.locale] ?? Number.MAX_SAFE_INTEGER;
+  const formsOpen = site.legalForms[l.locale] ?? false;
   const common = { siteId: site.id, siteName, locale: l.locale };
+  const vars = { site: siteName, locale: l.locale.toUpperCase() };
   return (
     <li className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
@@ -86,8 +91,29 @@ function LocaleRow({
           ) : null}
         </div>
       ) : null}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <Link
+          href={`/sites/${site.id}/ui-texts/${encodeURIComponent(l.locale)}`}
+          className="font-medium text-petrol-strong hover:underline"
+          aria-label={t("sitesPage.uiTexts.linkLabel", vars)}
+        >
+          {t("sitesPage.uiTexts.link")}
+        </Link>
+        {l.isDefault ? null : hasUi ? (
+          <StatusPill tone="success">{t("sitesPage.uiTexts.complete")}</StatusPill>
+        ) : (
+          <StatusPill tone="amber">
+            {t("sitesPage.uiTexts.missing", { count: missing >= 100000 ? "–" : missing })}
+          </StatusPill>
+        )}
+      </div>
       {canManage && l.enabled && !l.public && !hasUi ? (
-        <p className="text-xs text-ink-3">{t("sitesPage.visibility.noUi")}</p>
+        <p className="text-xs text-ink-3">
+          {t("sitesPage.visibility.noUi", { count: missing >= 100000 ? "–" : missing })}
+        </p>
+      ) : null}
+      {l.enabled && !formsOpen ? (
+        <p className="text-xs text-ink-3">{t("sitesPage.uiTexts.formsClosed")}</p>
       ) : null}
       {!l.isDefault ? <LocaleCompleteness {...common} /> : null}
     </li>

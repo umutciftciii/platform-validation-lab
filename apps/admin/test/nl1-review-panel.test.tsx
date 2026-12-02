@@ -37,7 +37,15 @@ const REVIEW: TranslationReviewResponse = {
   locale: "nl",
   counts: { pending: 2, reviewed: 1, edited: 1 },
   byKind: { cms: { pending: 1, reviewed: 1 }, spec: { pending: 1, reviewed: 0 } },
-  canMark: { cms: true, listing: true, category: true, spec: false, image: false },
+  canMark: {
+    cms: true,
+    listing: true,
+    category: true,
+    spec: false,
+    image: false,
+    ui: false,
+    legal: false,
+  },
   items: [
     item("cms", 1, { edited: true }),
     item("cms", 2, { state: "reviewed", reviewedAt: "2026-12-02T11:00:00.000Z" }),

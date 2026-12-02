@@ -11,12 +11,15 @@ import type {
   AdminSiteLocaleCompletenessResponse,
   AdminSiteLocaleVisibilityResponse,
   AdminSitesResponse,
+  UiTextUpdateResponse,
+  UiTextsResponse,
   AuditListResponse,
 } from "@dream/contracts";
 import { Ctx, type RequestContext } from "../iam/http/request-context.js";
 import { AdminAuditService } from "./audit.service.js";
 import { AdminOverviewService } from "./overview.service.js";
 import { AdminSitesService } from "./sites.service.js";
+import { AdminUiTextsService } from "./ui-texts.service.js";
 
 @Controller("api/v1/admin")
 export class AdminConsoleController {
@@ -24,6 +27,7 @@ export class AdminConsoleController {
     @Inject(AdminOverviewService) private readonly overviewService: AdminOverviewService,
     @Inject(AdminAuditService) private readonly auditService: AdminAuditService,
     @Inject(AdminSitesService) private readonly sitesService: AdminSitesService,
+    @Inject(AdminUiTextsService) private readonly uiTexts: AdminUiTextsService,
   ) {}
 
   @Get("overview")
@@ -109,5 +113,27 @@ export class AdminConsoleController {
     @Param("locale") locale: string,
   ): Promise<AdminSiteLocaleCompletenessResponse> {
     return this.sitesService.completeness(ctx, siteId, locale);
+  }
+
+  /** ML-ADMIN-B (DP-437 B10): a site's interface texts in one language next to its source. */
+  @Get("sites/:siteId/ui-texts/:locale")
+  uiTextList(
+    @Ctx() ctx: RequestContext,
+    @Param("siteId") siteId: string,
+    @Param("locale") locale: string,
+  ): Promise<UiTextsResponse> {
+    return this.uiTexts.list(ctx, siteId, locale);
+  }
+
+  /** B10: save one interface text (site:manage, step-up; compare-and-set on its revision). */
+  @Post("sites/:siteId/ui-texts/:locale")
+  @HttpCode(200)
+  uiTextSave(
+    @Ctx() ctx: RequestContext,
+    @Param("siteId") siteId: string,
+    @Param("locale") locale: string,
+    @Body() body: unknown,
+  ): Promise<UiTextUpdateResponse> {
+    return this.uiTexts.update(ctx, siteId, locale, body);
   }
 }

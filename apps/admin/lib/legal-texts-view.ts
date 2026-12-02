@@ -77,7 +77,8 @@ export const REVIEW_TONE: Readonly<Record<LegalTextVersionSummary["legalReview"]
 export const reviewLabel = (state: LegalTextVersionSummary["legalReview"], t: Translate): string =>
   t(`legal.texts.review.${state}`);
 
-export type LegalTextAction = "newDraft" | "edit" | "delete" | "publish" | "review";
+export type LegalTextAction =
+  "newDraft" | "edit" | "delete" | "publish" | "review" | "submit" | "requestChanges";
 
 type Permissions = LegalTextsOverview["permissions"];
 
@@ -97,9 +98,15 @@ export function legalTextActions(
   if (can.edit && row.draft === null) current.push("newDraft");
   if (can.publish && row.current && row.current.legalReview === "REQUIRED") current.push("review");
   if (row.draft) {
+    const d = row.draft;
+    const requested = d.reviewRequestedAt !== null;
     if (can.edit) draft.push("edit");
+    // ML-ADMIN-B (B8): editors send a draft for approval; the approver approves it or sends it
+    // back with a note. Approval is recorded only on a draft that was sent for it.
+    if (can.edit && !requested && d.legalReview === "REQUIRED") draft.push("submit");
+    if (can.publish && requested && d.legalReview === "REQUIRED") draft.push("review");
+    if (can.publish && (requested || d.legalReview === "APPROVED")) draft.push("requestChanges");
     if (can.publish) draft.push("publish");
-    if (can.publish && row.draft.legalReview === "REQUIRED") draft.push("review");
     if (can.edit) draft.push("delete");
   }
   return { current, draft };
@@ -137,6 +144,13 @@ export const LEGAL_TEXT_RULES = [
   // DP-306: placeholders.
   "unknown_placeholder",
   "missing_value",
+  // ML-ADMIN-B (B8): the approval workflow.
+  "not_submitted",
+  "already_submitted",
+  "legal_review_required",
+  "is_current",
+  "not_published",
+  "has_history",
 ] as const;
 type LegalTextRuleKey = (typeof LEGAL_TEXT_RULES)[number];
 

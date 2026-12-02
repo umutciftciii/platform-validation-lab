@@ -17,6 +17,7 @@
  */
 import { legalTextsFor, type LegalTextRegistry, type LegalTextSet } from "@dream/contracts";
 
+import { uiFormsComplete } from "./i18n.ts";
 import { DEFAULT_LOCALE, isRouteLocale, type RouteLocale } from "./locale-routing.ts";
 
 /** The browser posts the form here (this site); the server forwards it to the platform API. */
@@ -33,6 +34,8 @@ export function formLegalTexts(
 ): LegalTextSet | null {
   if (!isRouteLocale(locale)) return null;
   if (locale !== DEFAULT_LOCALE && !publicLocales.includes(locale)) return null;
+  // ML-ADMIN-B (DP-437, B4): never a form half in another language.
+  if (!uiFormsComplete(locale)) return null;
   return legalTextsFor(locale, registry);
 }
 
@@ -66,14 +69,18 @@ export function contactFormState(
   };
 }
 
-const COUNTRY_NAMES: Record<RouteLocale, string> = { en: "en", tr: "tr-TR" };
+const COUNTRY_NAMES: Record<string, string> = { en: "en", tr: "tr-TR" };
 
 /** Country options in the page's language, sorted by its collation (value: the ISO code). */
 export function countryOptions(
   locale: RouteLocale,
   codes: readonly string[],
 ): { code: string; name: string }[] {
-  const tag = COUNTRY_NAMES[locale];
+  // ML-ADMIN-B (B5): another language names countries by its own tag where Intl knows it.
+  const tag =
+    COUNTRY_NAMES[locale] ??
+    Intl.DisplayNames.supportedLocalesOf([locale])[0] ??
+    COUNTRY_NAMES["en"]!;
   const names = new Intl.DisplayNames([tag], { type: "region" });
   return codes
     .map((code) => ({ code, name: names.of(code) ?? code }))

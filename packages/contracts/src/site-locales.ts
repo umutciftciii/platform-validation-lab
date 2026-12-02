@@ -128,15 +128,3 @@ export function isAddableLocaleTag(tag: string): boolean {
 
 /** The most languages one site may have (a guard against mistakes, not a product limit). */
 export const MAX_SITE_LOCALES = 12;
-
-/**
- * The languages each public site has a UI for today (routes, UI dictionary, legal wording):
- * a language can be made public, or the public default, only from this list
- * (409 `locale:ui_unavailable` otherwise). ML-ADMIN-B replaces the list with the managed UI
- * dictionaries of each site and language (DP-437); until then a language outside it can be added,
- * enabled, translated and published for staff, never shown to visitors.
- */
-export const PUBLIC_UI_LOCALES: Readonly<Record<"BV" | "CORPORATE", readonly string[]>> = {
-  BV: ["en", "nl"],
-  CORPORATE: ["en", "tr"],
-};

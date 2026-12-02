@@ -68,7 +68,7 @@ export class LeadRequestsService {
   async request(ctx: RequestContext, body: unknown): Promise<LeadDocumentRequestResponse> {
     const site = await this.sites.begin(ctx);
     // DP-298: the published texts and their review gate, read now (fail closed on any error).
-    const published = await this.legal.published(site.db);
+    const published = await this.legal.published(site);
     if (!privacyPublication(this.config.deployEnv, published.blockers).publish) {
       throw new ApiError("NOT_FOUND");
     }

@@ -146,6 +146,66 @@ export const legal = {
         PUBLISHED: "Published",
       },
     },
+    workflow: {
+      scope: {
+        title: "Scope",
+        shared: "Shared by all sites",
+        sharedHint: "The texts every site shows unless it has its own version.",
+        site: "{site} only",
+        siteHint:
+          "Only {site}'s own versions are changed here. Where the site has none, it shows the shared text (marked “shared”).",
+        inherited: "Shared",
+        inheritedHint: "No own version for this site: the shared version is shown.",
+        own: "This site's own version",
+      },
+      production: "Production publishes only texts with a recorded legal approval.",
+      origin: {
+        manual: "Written in the admin",
+        import: "Imported from a translation package",
+        ai_draft: "AI draft — not approved",
+      },
+      requested: "Sent for approval by {name} on {date}",
+      requestedAt: "Sent for approval on {date}",
+      submit: {
+        action: "Send for approval",
+        label: "Send for approval: {document} ({language})",
+        title: "Send this draft for legal approval?",
+        text: "The approver checks exactly these words (SHA-256 {hash}). A later edit needs a new request.",
+        note: "Note for the approver (optional)",
+        confirm: "Send for approval",
+        done: "Sent for approval.",
+      },
+      changes: {
+        action: "Request changes",
+        label: "Request changes: {document} ({language})",
+        title: "Send this draft back to its editors?",
+        text: "The draft is not approved; any approval of it is withdrawn. Say what must change.",
+        note: "What must change",
+        confirm: "Request changes",
+        done: "Sent back with your note.",
+      },
+      approveNote: "What you checked (optional, kept in the history)",
+      restore: {
+        action: "Restore",
+        label: "Restore {version}",
+        title: "Publish the text of {version} again?",
+        text: "A new version with exactly these words is published now; {version} stays unchanged. Its approval carries over only if these words were approved for this scope.",
+        note: "Reason (optional)",
+        confirm: "Restore",
+        done: "Restored as a new version.",
+      },
+      events: {
+        title: "Approval history",
+        none: "No approval steps recorded yet.",
+        SUBMITTED: "Sent for approval",
+        APPROVED: "Approved",
+        CHANGES_REQUESTED: "Changes requested",
+        PUBLISHED: "Published",
+        RESTORED: "Restored from {version}",
+        by: "{action} · {name} · {date}",
+        at: "{action} · {date}",
+      },
+    },
     rules: {
       stale:
         "The text changed meanwhile (someone saved the draft). Reload the page and check the latest text.",
@@ -165,6 +225,14 @@ export const legal = {
         "{name} is not a placeholder this document may use. Remove it, or use one listed above the text.",
       missing_value:
         "{name} has no value yet, so this text cannot be published. The value must be supplied first.",
+      not_submitted: "This draft has not been sent for approval yet.",
+      already_submitted: "This draft is already waiting for approval.",
+      legal_review_required:
+        "Production publishes only texts with a recorded legal approval. Send the draft for approval first.",
+      is_current: "This version is already the current one.",
+      not_published: "Only a published version can be restored.",
+      has_history:
+        "This draft was sent for approval: its approval history is kept, so it cannot be deleted. Change it instead.",
     },
     preview: {
       title: "Preview (as it will be shown)",

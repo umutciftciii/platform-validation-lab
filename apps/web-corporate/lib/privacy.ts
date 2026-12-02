@@ -19,7 +19,7 @@ import {
 } from "@dream/contracts";
 
 import { legalTextsSnapshot } from "@/lib/legal-texts-api";
-import { DEFAULT_LOCALE, ROUTE_LOCALES, localePath, type RouteLocale } from "@/lib/locale-routing";
+import { DEFAULT_LOCALE, localePath, routeLocales, type RouteLocale } from "@/lib/locale-routing";
 
 export const PRIVACY_PATH = "/privacy";
 
@@ -36,7 +36,7 @@ export async function sitePrivacy(
   env: Record<string, string | undefined> = process.env,
 ): Promise<SitePrivacy> {
   const snapshot = await legalTextsSnapshot();
-  const locales = ROUTE_LOCALES.filter((l) => legalTextsFor(l, snapshot.registry) !== null);
+  const locales = routeLocales().filter((l) => legalTextsFor(l, snapshot.registry) !== null);
   const texts = legalTextsFor(locale, snapshot.registry);
   const gate = privacyPublication(privacyDeployEnv(env["DP_DEPLOY_ENV"]), snapshot.blockers);
   // No texts is no policy in any environment (the draft banner needs a text to sit on).

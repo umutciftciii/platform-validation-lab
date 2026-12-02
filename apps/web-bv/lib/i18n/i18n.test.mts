@@ -2,11 +2,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { COUNTRY_CODES, XREF_PUBLIC_LABELS, xrefPublicNotice } from "@dream/contracts";
+import {
+  COUNTRY_CODES,
+  UI_FORM_SECTIONS,
+  UI_TEXT_SEED,
+  XREF_PUBLIC_LABELS,
+  flattenDictionary,
+  xrefPublicNotice,
+} from "@dream/contracts";
 
 import { EN_BEFORE_ML6 } from "./en.snapshot.ts";
 import { en } from "./en.ts";
 import {
+  FORM_SECTIONS,
+  clearLiveTexts,
   contactFormUi,
   countryOptions,
   dictionary,
@@ -20,6 +29,8 @@ import {
   parts,
   placeholders,
   plural,
+  setLiveTexts,
+  uiFormsComplete,
 } from "./index.ts";
 import { nl } from "./nl.ts";
 
@@ -155,6 +166,9 @@ describe("locale formats (en-GB / nl-NL, Europe/Amsterdam)", () => {
     assert.equal(intlLocale("en"), "en-GB");
     assert.equal(intlLocale("nl"), "nl-NL");
     assert.equal(intlLocale("xx"), "en-GB");
+    // ML-ADMIN-B (B5): a language made public in the admin formats by its own tag.
+    assert.equal(intlLocale("de"), "de");
+    assert.equal(formatNumber("de", 1800.5), "1.800,5");
   });
 
   it("writes numbers with the locale's separators", () => {
@@ -210,5 +224,49 @@ describe("form words (client props)", () => {
     assert.equal(leadFormUi("nl").select, "Selecteer…");
     assert.equal(contactFormUi("en").sending, "Sending…");
     assert.equal(contactFormUi("nl").readPrivacyPolicy, nl.common.readPrivacyPolicy);
+  });
+});
+
+// ML-ADMIN-B (DP-437, B2–B4): the dictionaries as data.
+describe("interface texts as data (ML-ADMIN-B)", () => {
+  it("the generated seed equals the code dictionaries word for word (lossless move)", () => {
+    const seed = UI_TEXT_SEED.BV;
+    assert.equal(seed.sourceLocale, "en");
+    assert.deepEqual(seed.locales["en"], flattenDictionary(en));
+    assert.deepEqual(seed.locales["nl"], flattenDictionary(nl));
+    assert.deepEqual(Object.keys(seed.locales).sort(), ["en", "nl"]);
+  });
+
+  it("the form sections are the contract's", () => {
+    assert.deepEqual([...FORM_SECTIONS], [...UI_FORM_SECTIONS.BV]);
+  });
+
+  it("a live dictionary: own text, else source text, shape unchanged", () => {
+    clearLiveTexts();
+    const source = flattenDictionary(en);
+    const texts = { ...flattenDictionary(nl), "nav.openMenu": "Menü öffnen" };
+    delete (texts as Record<string, string>)["leadForm.fullName"];
+    const complete = setLiveTexts("de", "en", texts, source);
+    assert.equal(dictionary("de").nav.openMenu, "Menü öffnen");
+    assert.equal(dictionary("de").leadForm.fullName, en.leadForm.fullName);
+    assert.deepEqual(Object.keys(flattenDictionary(dictionary("de"))), Object.keys(source));
+    // B4: a missing form key closes the language's forms.
+    assert.equal(complete, false);
+    assert.equal(uiFormsComplete("de"), false);
+    clearLiveTexts();
+  });
+
+  it("forms: complete with every form key; bundled languages without an answer stay open", () => {
+    clearLiveTexts();
+    const source = flattenDictionary(en);
+    assert.equal(setLiveTexts("de", "en", { ...source }, source), true);
+    assert.equal(uiFormsComplete("de"), true);
+    assert.equal(uiFormsComplete("nl"), true);
+    assert.equal(uiFormsComplete("fr"), false);
+    // An edited source text shows on the source language at once.
+    setLiveTexts("en", "en", {}, { ...source, "nav.openMenu": "Open the menu" });
+    assert.equal(dictionary("en").nav.openMenu, "Open the menu");
+    clearLiveTexts();
+    assert.equal(dictionary("en").nav.openMenu, en.nav.openMenu);
   });
 });

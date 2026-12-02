@@ -53,6 +53,9 @@ import {
   TranslationPackageSchema,
   TranslationReviewMarkResponseSchema,
   TranslationReviewResponseSchema,
+  PublicUiTextsResponseSchema,
+  UiTextsResponseSchema,
+  UiTextUpdateResponseSchema,
   menuReferencePlan,
   menuTargetCheck,
   translationUnitKey,
@@ -4172,6 +4175,23 @@ function nl1RollbackStatements(): string[] {
     .filter(Boolean);
 }
 
+function mlAdminBRollbackStatements(): string[] {
+  const sql = readFileSync(
+    path.join(API_DIR, "prisma/migrations/20270113090000_ml_admin_b_ui_texts_legal/migration.sql"),
+    "utf8",
+  );
+  return /-- Rollback[^\n]*\n((?:--[^\n]*\n)+)/
+    .exec(sql)![1]!
+    .split("\n")
+    .map((l) =>
+      l
+        .replace(/^--\s?/, "")
+        .trim()
+        .replace(/;$/, ""),
+    )
+    .filter(Boolean);
+}
+
 function mlAdminARollbackStatements(): string[] {
   const sql = readFileSync(
     path.join(
@@ -4277,7 +4297,7 @@ async function rolledBack(fn: (tx: PrismaClient) => Promise<void>): Promise<void
   ).rejects.toThrow("rolled back by the test");
 }
 
-/** Statements of a migration file: comments dropped, `;` inside $$ bodies kept. */
+/** Statements of a migration file: comments dropped, `;` inside $$ / $fn$ bodies kept. */
 function statements(sql: string): string[] {
   const out: string[] = [];
   let cur = "";
@@ -4285,7 +4305,7 @@ function statements(sql: string): string[] {
   for (const line of sql.split("\n")) {
     if (!inBody && /^\s*--/.test(line)) continue;
     cur += `${line}\n`;
-    if ((line.match(/\$\$/g) ?? []).length % 2 === 1) inBody = !inBody;
+    if ((line.match(/\$[A-Za-z_]*\$/g) ?? []).length % 2 === 1) inBody = !inBody;
     if (!inBody && /;\s*$/.test(line)) {
       if (cur.trim()) out.push(cur.trim());
       cur = "";
@@ -4544,7 +4564,11 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
     await rolledBack(async (tx) => {
       // ML-10 (42) first (lead language foreign keys), then ML-8b (40) (its columns live on
       // ML-8a's tables), then ML-8a, then ML-2: their foreign keys to SiteLocale depend on the table.
-      // ML-ADMIN-A (DP-436) first: its column, index, trigger and grants on SiteLocale.
+      // ML-ADMIN-B (DP-437) first: SiteUiText references SiteLocale.
+      const mlAdminB = mlAdminBRollbackStatements();
+      expect(mlAdminB).toHaveLength(10);
+      for (const stmt of mlAdminB) await tx.$executeRawUnsafe(stmt);
+      // ML-ADMIN-A (DP-436) next: its column, index, trigger and grants on SiteLocale.
       const mlAdminA = mlAdminARollbackStatements();
       expect(mlAdminA).toHaveLength(8);
       for (const stmt of mlAdminA) await tx.$executeRawUnsafe(stmt);
@@ -6054,6 +6078,8 @@ describe("23. translation packages (ML-13a, DP-244, ADR-028 D13)", () => {
       categories: 0,
       specs: 0,
       images: 0,
+      uiTexts: 0,
+      legalDrafts: 0,
     });
     expect(await fingerprint()).toBe(fp);
     expect(await auditCount()).toBe(audits);
@@ -6123,6 +6149,8 @@ describe("23. translation packages (ML-13a, DP-244, ADR-028 D13)", () => {
       categories: 1,
       specs: 1,
       images: 1,
+      uiTexts: 0,
+      legalDrafts: 0,
     });
     expect(r.counts.create).toBe(11);
     const nl = await nlPage(groupA);
@@ -6246,6 +6274,8 @@ describe("23. translation packages (ML-13a, DP-244, ADR-028 D13)", () => {
       categories: 0,
       specs: 0,
       images: 0,
+      uiTexts: 0,
+      legalDrafts: 0,
     });
     expect(r.pages.find((p) => p.groupId === groupA)).toMatchObject({ action: "unchanged" });
     expect(await fingerprint()).toBe(fp);
@@ -6271,6 +6301,8 @@ describe("23. translation packages (ML-13a, DP-244, ADR-028 D13)", () => {
         categories: 0,
         specs: 0,
         images: 0,
+        uiTexts: 0,
+        legalDrafts: 0,
       },
       counts: expect.objectContaining({ create: 0, update: 0, unchanged: 11 }),
     });
@@ -6552,6 +6584,8 @@ describe("23. translation packages (ML-13a, DP-244, ADR-028 D13)", () => {
     categories: 0,
     specs: 0,
     images: 0,
+    uiTexts: 0,
+    legalDrafts: 0,
   };
   /** Another session holds a table lock until `release` (dp_migrator as the table owner). */
   async function holdLock(table: string, mode: "EXCLUSIVE" | "ACCESS EXCLUSIVE") {
@@ -8495,7 +8529,9 @@ describe("30. ML-ADMIN-A: language management in the admin (DP-436)", () => {
     expect(c.totals.missing).toBe(c.totals.total);
     expect(c.percent).toBe(0);
     expect(c.kinds.find((k) => k.kind === "cms")!.counts.total).toBeGreaterThan(0);
-    expect(c.notCovered).toEqual(["ui", "legal"]);
+    expect(c.notCovered).toEqual([]);
+    // ML-ADMIN-B (DP-437): interface texts and legal texts are counted like the other parts.
+    expect(c.kinds.map((k) => k.kind)).toEqual(expect.arrayContaining(["ui", "legal"]));
     // Dutch has translations from the earlier sections, and the AI drafts of section 29.
     const nl = AdminSiteLocaleCompletenessResponseSchema.parse(
       (await completeness(root, "nl")).body,
@@ -8694,5 +8730,350 @@ describe("30. ML-ADMIN-A: language management in the admin (DP-436)", () => {
       const defaults = await tx.siteLocale.findMany({ where: { publicDefault: true } });
       expect(defaults.every((d) => d.isDefault)).toBe(true);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// ML-ADMIN-B (DP-437): the public sites' interface texts as data — per site and language, edited
+// in the admin or imported as a package part; a language with missing keys cannot go public.
+// ---------------------------------------------------------------------------------------------
+
+describe("31. ML-ADMIN-B: interface texts per site and language (DP-437)", () => {
+  const SITES_API = "/api/v1/admin/sites";
+  const TP = "/api/v1/admin/translation-packages";
+  const UI = (locale: string, site = BV) => `${SITES_API}/${site}/ui-texts/${locale}`;
+  const list = async (s: Staff, locale: string, site = BV) => {
+    const res = await s.get(UI(locale, site));
+    expect(res.status, JSON.stringify(res.body).slice(0, 500)).toBe(200);
+    return UiTextsResponseSchema.parse(res.body);
+  };
+  const save = (s: Staff, locale: string, body: Record<string, unknown>) =>
+    s.post(UI(locale), body);
+  const visibility = (s: Staff, locale: string, value: boolean) =>
+    s.post(`${SITES_API}/${BV}/locales/${locale}/visibility`, { public: value });
+  const site = async () =>
+    AdminSitesResponseSchema.parse((await root.get(SITES_API)).body).sites.find(
+      (x) => x.id === BV,
+    )!;
+  const publicUi = (locale: string, key: string = TEST_KEYS.webBv) =>
+    pub(`/ui-texts?locale=${locale}`, key);
+  const auditCount = (action: string) => owner.auditEvent.count({ where: { action } });
+  const fingerprint = async () =>
+    JSON.stringify(
+      await owner.siteUiText.findMany({
+        where: { siteId: BV, locale: "de" },
+        orderBy: { key: "asc" },
+        select: { key: true, value: true, revision: true },
+      }),
+    );
+
+  beforeAll(async () => {
+    // German as section 30 adds it (enabled, hidden); section 30 removed it again.
+    const res = await root.post(`${SITES_API}/${BV}/locales`, { locale: "de" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  });
+
+  afterAll(async () => {
+    // Nothing of the trial German stays: its texts, review marks and the language itself.
+    await owner.siteLocale.updateMany({
+      where: { siteId: BV, locale: "de" },
+      data: { public: false },
+    });
+    await owner.translationReviewMark.deleteMany({ where: { siteId: BV, locale: "de" } });
+    await owner.siteUiText.deleteMany({ where: { siteId: BV, locale: "de" } });
+    await owner.siteLocale.deleteMany({ where: { siteId: BV, locale: "de" } });
+  });
+
+  it("seeds both sites from the code dictionaries: the source and Dutch / Turkish complete", async () => {
+    const en = await list(root, "en");
+    expect(en).toMatchObject({ isSource: true, sourceLocale: "en", public: true });
+    expect(en.totals.total).toBeGreaterThan(100);
+    expect(en.totals.missing).toBe(0);
+    expect(en.rows.every((r) => r.origin === "seed" && r.state === "current")).toBe(true);
+    // The source rows carry their own revision: the editor changes them with compare-and-set.
+    expect(en.rows.every((r) => r.value === r.source && r.revision === 1)).toBe(true);
+    const nl = await list(root, "nl");
+    expect(nl.totals).toMatchObject({
+      total: en.totals.total,
+      missing: 0,
+      outdated: 0,
+      percent: 100,
+    });
+    const com = await list(root, "en", COM);
+    expect(com.site.key).toBe("CORPORATE");
+    // Each site has its own keys: no Corporate key in the BV dictionary and the other way round.
+    const bvKeys = new Set(en.rows.map((r) => r.key));
+    expect(com.rows.some((r) => !bvKeys.has(r.key))).toBe(true);
+    const tr = await list(root, "tr", COM);
+    expect(tr.totals.missing).toBe(0);
+  });
+
+  it("German starts empty: every key missing, the public gate closed, nothing served", async () => {
+    const de = await list(root, "de");
+    expect(de).toMatchObject({ isSource: false, public: false, legalFormsPublished: false });
+    expect(de.totals.missing).toBe(de.totals.total);
+    expect(de.totals.formMissing).toBeGreaterThan(0);
+    expect(de.rows.every((r) => r.value === null && r.state === "missing")).toBe(true);
+    const s = await site();
+    expect(s.uiMissing["de"]).toBe(de.totals.total);
+    expect(s.uiLocales).not.toContain("de");
+    expect(s.legalForms["de"]).toBe(false);
+    expectError(await visibility(root, "de", true), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "ui_unavailable",
+    });
+    expectError(await publicUi("de"), 404, "NOT_FOUND");
+    const en = PublicUiTextsResponseSchema.parse((await publicUi("en")).body);
+    expect(en.texts).toEqual(en.source);
+    // Not a language of Corporate.
+    expectError(await root.get(UI("de", COM)), 404, "NOT_FOUND");
+  });
+
+  it("reads with content:read, writes only with site:manage and a fresh MFA", async () => {
+    const de = await list(bvEditor, "de");
+    expect(de.permissions.edit).toBe(false);
+    expect((await list(root, "de")).permissions.edit).toBe(true);
+    expectError(await nobody.get(UI("de")), 403, "FORBIDDEN");
+    expectError(await comEditor.get(UI("de")), 403, "FORBIDDEN");
+    const key = de.rows.find((r) => !r.source.includes("{"))!.key;
+    expectError(await save(bvEditor, "de", { key, value: "X", revision: null }), 403, "FORBIDDEN");
+    await owner.session.updateMany({
+      where: { userId: root.userId },
+      data: { mfaVerifiedAt: new Date(Date.now() - 24 * 3_600_000) },
+    });
+    try {
+      expectError(
+        await save(root, "de", { key, value: "X", revision: null }),
+        403,
+        "AUTH_STEP_UP_REQUIRED",
+      );
+    } finally {
+      await owner.session.updateMany({
+        where: { userId: root.userId },
+        data: { mfaVerifiedAt: new Date() },
+      });
+    }
+    expect(await fingerprint()).toBe("[]");
+  });
+
+  it("edits a German text: placeholders kept, compare-and-set, audited without the text", async () => {
+    const de = await list(root, "de");
+    const plain = de.rows.find((r) => !r.source.includes("{"))!;
+    const withVar = de.rows.find((r) => /\{[a-zA-Z]+\}/.test(r.source))!;
+    expectError(
+      await save(root, "de", { key: withVar.key, value: "ohne Platzhalter", revision: null }),
+      400,
+      "VALIDATION_FAILED",
+      { path: "value", rule: "placeholders" },
+    );
+    expectError(
+      await save(root, "de", { key: plain.key, value: "   ", revision: null }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(
+      await save(root, "de", { key: "no.such.key", value: "X", revision: null }),
+      404,
+      "NOT_FOUND",
+    );
+    const events = await auditCount("site.ui_text_changed");
+    const first = await save(root, "de", { key: plain.key, value: "Testwert A", revision: null });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const r1 = UiTextUpdateResponseSchema.parse(first.body);
+    expect(r1.row).toMatchObject({
+      value: "Testwert A",
+      state: "current",
+      origin: "manual",
+      revision: 1,
+    });
+    expect(r1.totals.missing).toBe(de.totals.missing - 1);
+    expectError(
+      await save(root, "de", { key: plain.key, value: "Testwert B", revision: null }),
+      409,
+      "CONFLICT_STATE",
+      { path: "ui_text", rule: "changed" },
+    );
+    const second = await save(root, "de", { key: plain.key, value: "Testwert B", revision: 1 });
+    expect(UiTextUpdateResponseSchema.parse(second.body).row.revision).toBe(2);
+    expect(await auditCount("site.ui_text_changed")).toBe(events + 2);
+    const ev = await lastAudit("site.ui_text_changed");
+    expect(ev?.metadata).toMatchObject({
+      key: plain.key,
+      locale: "de",
+      revisionBefore: 1,
+      revisionAfter: 2,
+    });
+    expect(JSON.stringify(ev?.metadata)).not.toContain("Testwert");
+    // Still hidden: one key is not a dictionary.
+    expectError(await visibility(root, "de", true), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "ui_unavailable",
+    });
+  });
+
+  it('the package part "ui": dry run writes nothing; an ai_draft import completes German', async () => {
+    const res = await root.get(`${TP}/export?siteId=${BV}&locale=de&types=ui`);
+    expect(res.status, JSON.stringify(res.body).slice(0, 500)).toBe(200);
+    const pkg = TranslationPackageSchema.parse(res.body);
+    const de = await list(root, "de");
+    expect(pkg.types).toEqual(["ui"]);
+    expect(pkg.units).toHaveLength(de.totals.total);
+    expect(pkg.units.every((u) => u.kind === "ui" && u.key.startsWith("ui:"))).toBe(true);
+    expect(pkg.units.filter((u) => u.current !== null)).toHaveLength(1);
+    // Test values only (never shown to visitors: German is hidden and removed afterwards).
+    const filled: TranslationPackage = {
+      ...pkg,
+      units: pkg.units.map((u) => ({
+        ...u,
+        target: `[DE-TEST] ${u.source}`.slice(0, u.maxLength ?? undefined),
+      })),
+    };
+    const fp = await fingerprint();
+    const dry = await root.post(`${TP}/dry-run`, { package: filled });
+    expect(dry.status, JSON.stringify(dry.body).slice(0, 1000)).toBe(200);
+    const d = TranslationImportReportSchema.parse(dry.body);
+    expect(d.written.uiTexts).toBe(0);
+    expect(d.counts.create + d.counts.update).toBe(de.totals.total);
+    expect(await fingerprint()).toBe(fp);
+    expectError(await bvEditor.post(`${TP}/import`, { package: filled }), 403, "FORBIDDEN");
+    const imp = await root.post(`${TP}/import`, { package: filled, origin: "ai_draft" });
+    expect(imp.status, JSON.stringify(imp.body).slice(0, 1500)).toBe(200);
+    const r = TranslationImportReportSchema.parse(imp.body);
+    expect(r.written).toMatchObject({
+      uiTexts: de.totals.total,
+      legalDrafts: 0,
+      cmsPagesCreated: 0,
+    });
+    expect(r.reviewMarks).toBe(de.totals.total);
+    expect((await lastAudit("site.ui_texts_imported"))?.metadata).toMatchObject({
+      locale: "de",
+      written: de.totals.total,
+      origin: "ai_draft",
+    });
+    const after = await list(root, "de");
+    expect(after.totals).toMatchObject({ missing: 0, outdated: 0, percent: 100 });
+    expect(after.rows.every((x) => x.origin === "ai_draft" && x.reviewPending)).toBe(true);
+    // The same package again: unchanged, nothing written.
+    const again = TranslationImportReportSchema.parse(
+      (await root.post(`${TP}/import`, { package: filled, origin: "ai_draft" })).body,
+    );
+    expect(again.written.uiTexts).toBe(0);
+    expect(again.counts.unchanged).toBe(de.totals.total);
+  });
+
+  it("a complete German dictionary can go public and is served; hidden again afterwards", async () => {
+    expect((await site()).uiLocales).toContain("de");
+    const show = await visibility(root, "de", true);
+    expect(show.status, JSON.stringify(show.body)).toBe(200);
+    const served = PublicUiTextsResponseSchema.parse((await publicUi("de")).body);
+    expect(served).toMatchObject({ locale: "de", sourceLocale: "en" });
+    expect(Object.keys(served.texts).sort()).toEqual(Object.keys(served.source).sort());
+    expect(Object.values(served.texts).every((v) => v.startsWith("[DE-TEST] "))).toBe(true);
+    // Corporate's key sees nothing of the BV language.
+    expectError(await publicUi("de", TEST_KEYS.webCorporate), 404, "NOT_FOUND");
+    expect((await visibility(root, "de", false)).status).toBe(200);
+    expectError(await publicUi("de"), 404, "NOT_FOUND");
+  });
+
+  it("a changed source text marks the translation outdated; the same text again makes it current", async () => {
+    const en = await list(root, "en");
+    const src = en.rows.find((r) => !r.source.includes("{") && r.key.startsWith("nav."))!;
+    const state = async () => (await list(root, "de")).rows.find((r) => r.key === src.key)!.state;
+    expect(await state()).toBe("current");
+    const changed = await root.post(UI("en"), {
+      key: src.key,
+      value: `${src.source} (changed)`,
+      revision: src.revision,
+    });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect((await lastAudit("site.ui_text_changed"))?.metadata).toMatchObject({ source: true });
+    expect(await state()).toBe("outdated");
+    expect((await list(root, "de")).totals.outdated).toBe(1);
+    const back = await root.post(UI("en"), {
+      key: src.key,
+      value: src.source,
+      revision: (src.revision ?? 1) + 1,
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(await state()).toBe("current");
+  });
+
+  it("the catalogue sync keeps edited texts and retires (never deletes) keys the code dropped", async () => {
+    const nl = await list(root, "nl");
+    const row = nl.rows.find((r) => !r.source.includes("{") && r.key.startsWith("nav."))!;
+    const edited = await root.post(UI("nl"), {
+      key: row.key,
+      value: `${row.value} (NL-TEST)`,
+      revision: row.revision,
+    });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    // A key a later build no longer has (or an older build, after a rollback): its rows stay.
+    const RETIRED = "retiredTest.label";
+    await owner.siteUiText.createMany({
+      data: [
+        { siteId: BV, locale: "en", key: RETIRED, value: "Old label", origin: "manual" },
+        { siteId: BV, locale: "nl", key: RETIRED, value: "Oud label", origin: "manual" },
+      ],
+    });
+    const before = { en: (await list(root, "en")).totals, de: (await site()).uiMissing["de"] };
+    try {
+      const sync = cli(["sync", "--confirm-database", DB_NAME], {
+        MIGRATE_DATABASE_URL: urls.migrate,
+      });
+      expect(sync.status, sync.err).toBe(0);
+      expect(JSON.parse(sync.out)).toMatchObject({ uiTextsAdded: 0, uiTextsRetired: 2 });
+      // The edited Dutch value survives the sync untouched.
+      const after = (await list(root, "nl")).rows.find((r) => r.key === row.key)!;
+      expect(after).toMatchObject({ value: `${row.value} (NL-TEST)`, origin: "manual" });
+      expect(after.revision).toBe((row.revision ?? 1) + 1);
+      // The retired rows are kept, but never counted, listed, served or editable.
+      expect(await owner.siteUiText.count({ where: { siteId: BV, key: RETIRED } })).toBe(2);
+      const en = await list(root, "en");
+      expect(en.totals).toEqual(before.en);
+      expect(en.rows.some((r) => r.key === RETIRED)).toBe(false);
+      expect((await site()).uiMissing["de"]).toBe(before.de);
+      const served = PublicUiTextsResponseSchema.parse((await publicUi("en")).body);
+      expect(RETIRED in served.texts || RETIRED in served.source).toBe(false);
+      expectError(
+        await root.post(UI("nl"), { key: RETIRED, value: "Nieuw", revision: 1 }),
+        404,
+        "NOT_FOUND",
+      );
+    } finally {
+      await owner.siteUiText.deleteMany({ where: { siteId: BV, key: RETIRED } });
+      const back = await root.post(UI("nl"), {
+        key: row.key,
+        value: row.value,
+        revision: (row.revision ?? 1) + 1,
+      });
+      expect(back.status, JSON.stringify(back.body)).toBe(200);
+    }
+  });
+
+  it("rehearses the rollback and a re-run of the migration (rolled back)", async () => {
+    const sql = readFileSync(
+      path.join(
+        API_DIR,
+        "prisma/migrations/20270113090000_ml_admin_b_ui_texts_legal/migration.sql",
+      ),
+      "utf8",
+    );
+    const legalBefore = await owner.legalTextVersion.count();
+    await rolledBack(async (tx) => {
+      // The trial German rows are data of the table the rollback drops.
+      for (const stmt of mlAdminBRollbackStatements()) await tx.$executeRawUnsafe(stmt);
+      const left = await tx.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*)::bigint AS n FROM pg_class WHERE relname IN ('SiteUiText', 'LegalTextReviewEvent')`;
+      expect(Number(left[0]?.n)).toBe(0);
+      await tx.$executeRawUnsafe("SET CONSTRAINTS ALL IMMEDIATE");
+      for (const stmt of statements(sql)) await tx.$executeRawUnsafe(stmt);
+      await tx.$executeRawUnsafe("SET CONSTRAINTS ALL IMMEDIATE");
+      const n = await tx.$queryRaw<{ n: bigint }[]>`SELECT count(*)::bigint AS n FROM "SiteUiText"`;
+      expect(Number(n[0]?.n)).toBe(0);
+      const legal = await tx.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*)::bigint AS n FROM "LegalTextVersion" WHERE "siteId" IS NULL AND "origin" = 'manual'`;
+      expect(Number(legal[0]?.n)).toBe(legalBefore);
+    });
+    expect(await owner.legalTextVersion.count()).toBe(legalBefore);
   });
 });

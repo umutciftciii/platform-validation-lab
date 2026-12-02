@@ -41,6 +41,7 @@
 import { z } from "zod";
 import { SEO_TEXT_LIMITS } from "../seo.js";
 import { LocaleTagSchema } from "../site-locales.js";
+import { UI_TEXT_MAX_LENGTH } from "../ui-texts.js";
 import { DESCRIPTION_MAX } from "./catalog.js";
 import { ALT_TEXT_MAX } from "./catalog-specs.js";
 import { CMS_PAGE_KINDS, CMS_SITE_KEYS } from "./cms.js";
@@ -61,17 +62,31 @@ export const TRANSLATION_PACKAGE_MAX_PAGES = 2_000;
 /** The longest text of any unit (a listing description is 8000). */
 export const TRANSLATION_UNIT_TEXT_MAX = 20_000;
 
-export const TRANSLATION_PACKAGE_TYPES = ["cms", "catalog"] as const;
+/**
+ * ML-ADMIN-B (DP-437, B9): "ui" (the site's interface texts, `SiteUiText`) and "legal" (the form
+ * legal texts: imported as drafts of the target language, never published) join the package.
+ */
+export const TRANSLATION_PACKAGE_TYPES = ["cms", "catalog", "ui", "legal"] as const;
+/** The types of an export that names none (unchanged since ML-13a). */
+export const TRANSLATION_DEFAULT_EXPORT_TYPES = ["cms", "catalog"] as const;
 export const TranslationPackageTypeSchema = z.enum(TRANSLATION_PACKAGE_TYPES);
 export type TranslationPackageType = z.infer<typeof TranslationPackageTypeSchema>;
 
-export const TRANSLATION_UNIT_KINDS = ["cms", "listing", "category", "spec", "image"] as const;
+export const TRANSLATION_UNIT_KINDS = [
+  "cms",
+  "listing",
+  "category",
+  "spec",
+  "image",
+  "ui",
+  "legal",
+] as const;
 export const TranslationUnitKindSchema = z.enum(TRANSLATION_UNIT_KINDS);
 export type TranslationUnitKind = z.infer<typeof TranslationUnitKindSchema>;
 
 /** The package type a unit kind belongs to. */
 export function translationUnitType(kind: TranslationUnitKind): TranslationPackageType {
-  return kind === "cms" ? "cms" : "catalog";
+  return kind === "cms" || kind === "ui" || kind === "legal" ? kind : "catalog";
 }
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -109,7 +124,20 @@ export const TRANSLATION_CATALOG_FIELDS = {
   category: { name: 120, description: 1000 },
   spec: { name: 120 },
   image: { alt: ALT_TEXT_MAX },
-} as const satisfies Record<Exclude<TranslationUnitKind, "cms">, Record<string, number>>;
+} as const satisfies Record<
+  Exclude<TranslationUnitKind, "cms" | "ui" | "legal">,
+  Record<string, number>
+>;
+
+/**
+ * ML-ADMIN-B (B9): the fields of the interface and legal units. `ui:<source row id>:value` (the
+ * value is compared exactly, never trimmed: " in {category}"); `legal:<source version id>:text`
+ * (the limit of each document applies on import).
+ */
+export const TRANSLATION_OTHER_FIELDS = {
+  ui: { value: UI_TEXT_MAX_LENGTH },
+  legal: { text: TRANSLATION_UNIT_TEXT_MAX },
+} as const;
 
 /** The page fields of a CMS unit besides its content texts (`content.<path>`). */
 export const TRANSLATION_CMS_PAGE_FIELDS = {
@@ -130,6 +158,7 @@ export const TRANSLATION_MULTILINE_FIELDS: ReadonlySet<string> = new Set([
   "category:description",
   "cms:seo.description",
   "cms:seo.ogDescription",
+  "legal:text",
 ]);
 
 const UnitTextSchema = z.string().max(TRANSLATION_UNIT_TEXT_MAX);
@@ -173,7 +202,7 @@ export const TranslationPackageSchema = z
     sourceLocale: LocaleTagSchema,
     targetLocale: LocaleTagSchema,
     exportedAt: z.iso.datetime({ offset: true }),
-    types: z.array(TranslationPackageTypeSchema).min(1).max(2),
+    types: z.array(TranslationPackageTypeSchema).min(1).max(TRANSLATION_PACKAGE_TYPES.length),
     pages: z.array(TranslationPackagePageSchema).max(TRANSLATION_PACKAGE_MAX_PAGES),
     units: z.array(TranslationUnitSchema).max(TRANSLATION_PACKAGE_MAX_UNITS),
   })
@@ -215,6 +244,10 @@ export const TranslationPackageSchema = z
         if (!pageField && !/^content\.[A-Za-z0-9@_-]+(\.[A-Za-z0-9@_-]+)*$/.test(parsed.field)) {
           ctx.addIssue({ code: "custom", path: at("key"), message: "unknown_field" });
         }
+      } else if (u.kind === "ui" || u.kind === "legal") {
+        if (!(parsed.field in TRANSLATION_OTHER_FIELDS[u.kind])) {
+          ctx.addIssue({ code: "custom", path: at("key"), message: "unknown_field" });
+        }
       } else if (!(parsed.field in TRANSLATION_CATALOG_FIELDS[u.kind])) {
         ctx.addIssue({ code: "custom", path: at("key"), message: "unknown_field" });
       }
@@ -241,7 +274,9 @@ export const TranslationExportQuerySchema = z.strictObject({
     .max(40)
     .optional()
     .transform((v, ctx) => {
-      const list = (v ?? TRANSLATION_PACKAGE_TYPES.join(",")).split(",").map((s) => s.trim());
+      const list = (v ?? TRANSLATION_DEFAULT_EXPORT_TYPES.join(","))
+        .split(",")
+        .map((s) => s.trim());
       const out: TranslationPackageType[] = [];
       for (const t of list) {
         const parsed = TranslationPackageTypeSchema.safeParse(t);
@@ -336,6 +371,9 @@ export const TranslationImportReportSchema = z.strictObject({
     categories: z.number().int().min(0),
     specs: z.number().int().min(0),
     images: z.number().int().min(0),
+    /** ML-ADMIN-B: interface texts created or changed, legal drafts created or changed. */
+    uiTexts: z.number().int().min(0),
+    legalDrafts: z.number().int().min(0),
   }),
 });
 export type TranslationImportReport = z.infer<typeof TranslationImportReportSchema>;

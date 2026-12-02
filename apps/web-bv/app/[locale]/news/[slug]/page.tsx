@@ -7,7 +7,7 @@ import { HomeSkeleton, HomeUnavailable } from "@/components/home/home-page";
 import { ArticlePage, ArticleRemoved } from "@/components/news/news-pages";
 import { getNewsChrome, getPublishedArticle } from "@/lib/cms-home";
 import { dictionary, interpolate } from "@/lib/i18n";
-import { DEFAULT_LOCALE, isRouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import { cmsPageSeo, noindexMetadata, pageMetadata, siteSeo } from "@/lib/seo";
 
 // One API read per request for the metadata and the page.
@@ -17,7 +17,7 @@ type Params = PageProps<"/[locale]/news/[slug]">["params"];
 
 async function read(params: Params) {
   const { locale: raw, slug } = await params;
-  const locale = isRouteLocale(raw) ? raw : DEFAULT_LOCALE;
+  const locale = await readyLocale(raw);
   return { locale, res: await published(slug, locale) };
 }
 

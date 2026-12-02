@@ -8,7 +8,7 @@ import { TemplateSections } from "@/components/template-sections";
 import { getPublishedPage } from "@/lib/cms";
 import { contactSectionForm } from "@/lib/contact-section";
 import { dictionary } from "@/lib/i18n";
-import { DEFAULT_LOCALE, isRouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import { privacyLink } from "@/lib/privacy";
 import { opensWithPicture } from "@/lib/section-view";
 import { noindexMetadata, pageMetadata, siteSeo } from "@/lib/seo";
@@ -20,7 +20,7 @@ type Params = PageProps<"/[locale]/[slug]">["params"];
 
 async function read(params: Params) {
   const { locale: raw, slug } = await params;
-  const locale = isRouteLocale(raw) ? raw : DEFAULT_LOCALE;
+  const locale = await readyLocale(raw);
   return { locale, res: await published(slug, locale) };
 }
 

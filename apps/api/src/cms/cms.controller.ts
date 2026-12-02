@@ -26,6 +26,7 @@ import type {
   CmsPublicBundle,
   CmsPublicNews,
   PublicSiteLocalesResponse,
+  PublicUiTextsResponse,
 } from "@dream/contracts";
 import { Ctx, type RequestContext } from "../iam/http/request-context.js";
 import { CmsService } from "./cms.service.js";
@@ -171,6 +172,19 @@ export class PublicCmsController {
   @Header("Cache-Control", "no-store")
   locales(@Ctx() ctx: RequestContext): Promise<PublicSiteLocalesResponse> {
     return this.cms.locales(ctx);
+  }
+
+  /**
+   * ML-ADMIN-B (DP-437 B3): the interface texts of a public language and of the source language
+   * (the site builds its dictionary from them); a language that is not public is 404.
+   */
+  @Get("ui-texts")
+  @Header("Cache-Control", "no-store")
+  uiTexts(
+    @Ctx() ctx: RequestContext,
+    @Query("locale") locale?: string,
+  ): Promise<PublicUiTextsResponse> {
+    return this.cms.uiTexts(ctx, locale);
   }
 
   /** ML-2: `locale` (default: the site's default language); a language that is not public is 404. */

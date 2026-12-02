@@ -144,6 +144,66 @@ export const legal = {
         PUBLISHED: "Yayınlandı",
       },
     },
+    workflow: {
+      scope: {
+        title: "Kapsam",
+        shared: "Tüm sitelerde ortak",
+        sharedHint: "Kendi sürümü olmayan her sitenin gösterdiği metinler.",
+        site: "Yalnızca {site}",
+        siteHint:
+          "Burada yalnızca {site} sitesinin kendi sürümleri değişir. Sitenin kendi sürümü yoksa ortak metin gösterilir (“ortak” olarak işaretli).",
+        inherited: "Ortak",
+        inheritedHint: "Bu sitenin kendi sürümü yok: ortak sürüm gösteriliyor.",
+        own: "Bu sitenin kendi sürümü",
+      },
+      production: "Production yalnızca hukuki onayı kaydedilmiş metinleri yayımlar.",
+      origin: {
+        manual: "Admin'de yazıldı",
+        import: "Çeviri paketinden içe aktarıldı",
+        ai_draft: "AI taslağı — onaylı değil",
+      },
+      requested: "{name} tarafından {date} tarihinde onaya gönderildi",
+      requestedAt: "{date} tarihinde onaya gönderildi",
+      submit: {
+        action: "Onaya gönder",
+        label: "Onaya gönder: {document} ({language})",
+        title: "Bu taslak hukuki onaya gönderilsin mi?",
+        text: "Onaylayan kişi tam olarak bu metni kontrol eder (SHA-256 {hash}). Sonraki bir düzenleme yeni bir onay isteği gerektirir.",
+        note: "Onaylayana not (isteğe bağlı)",
+        confirm: "Onaya gönder",
+        done: "Onaya gönderildi.",
+      },
+      changes: {
+        action: "Değişiklik iste",
+        label: "Değişiklik iste: {document} ({language})",
+        title: "Bu taslak düzenleyenlere geri gönderilsin mi?",
+        text: "Taslak onaylanmaz; varsa onayı geri alınır. Neyin değişmesi gerektiğini yazın.",
+        note: "Değişmesi gerekenler",
+        confirm: "Değişiklik iste",
+        done: "Notunuzla geri gönderildi.",
+      },
+      approveNote: "Neyi kontrol ettiniz (isteğe bağlı, geçmişte saklanır)",
+      restore: {
+        action: "Geri yükle",
+        label: "{version} sürümünü geri yükle",
+        title: "{version} metni yeniden yayımlansın mı?",
+        text: "Tam olarak bu metinle yeni bir sürüm şimdi yayımlanır; {version} değişmeden kalır. Onay, yalnızca bu metin bu kapsam için onaylanmışsa aktarılır.",
+        note: "Gerekçe (isteğe bağlı)",
+        confirm: "Geri yükle",
+        done: "Yeni bir sürüm olarak geri yüklendi.",
+      },
+      events: {
+        title: "Onay geçmişi",
+        none: "Henüz kayıtlı onay adımı yok.",
+        SUBMITTED: "Onaya gönderildi",
+        APPROVED: "Onaylandı",
+        CHANGES_REQUESTED: "Değişiklik istendi",
+        PUBLISHED: "Yayımlandı",
+        RESTORED: "{version} sürümünden geri yüklendi",
+        by: "{action} · {name} · {date}",
+        at: "{action} · {date}",
+      },
+    },
     rules: {
       stale:
         "Metin bu arada değişti (taslak başka biri tarafından kaydedildi). Sayfayı yenileyip son metni kontrol edin.",
@@ -164,6 +224,14 @@ export const legal = {
         "{name} bu belgede kullanılabilecek bir yer tutucu değil. Kaldırın veya metnin üstünde listelenenlerden birini kullanın.",
       missing_value:
         "{name} için henüz değer yok; bu metin yayımlanamaz. Önce değerin sağlanması gerekir.",
+      not_submitted: "Bu taslak henüz onaya gönderilmedi.",
+      already_submitted: "Bu taslak zaten onay bekliyor.",
+      legal_review_required:
+        "Production yalnızca hukuki onayı kaydedilmiş metinleri yayımlar. Önce taslağı onaya gönderin.",
+      is_current: "Bu sürüm zaten geçerli sürüm.",
+      not_published: "Yalnızca yayımlanmış bir sürüm geri yüklenebilir.",
+      has_history:
+        "Bu taslak onaya gönderildi: onay geçmişi korunduğu için silinemez. Bunun yerine metni değiştirin.",
     },
     preview: {
       title: "Önizleme (gösterileceği hâliyle)",

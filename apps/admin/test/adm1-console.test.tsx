@@ -165,6 +165,9 @@ describe("Sites page", () => {
         defaultLocale: "en",
         publicDefaultLocale: "en",
         uiLocales: ["en", "nl"],
+        // ML-ADMIN-B: missing interface keys and published form legal texts per language.
+        uiMissing: { en: 0, nl: 0, tr: 12 },
+        legalForms: { en: true, nl: true, tr: false },
         locales: [
           {
             locale: "en",
@@ -200,6 +203,8 @@ describe("Sites page", () => {
         defaultLocale: "en",
         publicDefaultLocale: "en",
         uiLocales: ["en", "tr"],
+        uiMissing: { en: 0, tr: 0 },
+        legalForms: { en: true, tr: false },
         locales: [],
       },
     ],
@@ -334,6 +339,8 @@ describe("Sites page", () => {
               sortOrder: 30,
             },
           ],
+          // ML-ADMIN-B: the API counts the German keys still missing.
+          uiMissing: { ...SITE_LIST.sites[0]!.uiMissing, de: 214 },
         },
       ],
     };
@@ -341,9 +348,12 @@ describe("Sites page", () => {
     const en = await render(() => sitesModule.default());
     expect(en).toContain("German (de)");
     expect(en).not.toContain("Make DE public");
-    expect(en).toContain("No site texts in this language yet");
+    expect(en).toContain(
+      "214 interface texts are still missing in this language: it can be made public once every text exists.",
+    );
+    expect(en).toContain("214 missing");
     expect(await render(() => sitesModule.default(), "tr")).toContain(
-      "Bu dilde henüz site arayüz metni yok",
+      "Bu dilde 214 arayüz metni hâlâ eksik: tüm metinler tamamlanınca public yapılabilir.",
     );
   });
 });

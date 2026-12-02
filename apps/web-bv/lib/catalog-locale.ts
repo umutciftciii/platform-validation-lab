@@ -9,7 +9,7 @@
  */
 import { notFound } from "next/navigation";
 
-import { ROUTE_LOCALES, type RouteLocale } from "@/lib/locale-routing";
+import { routeLocales, type RouteLocale } from "@/lib/locale-routing";
 import { pageLocale } from "@/lib/page-locale";
 import { CATALOGUE_LOCALES } from "@/lib/proxy-routes";
 
@@ -17,9 +17,9 @@ import { CATALOGUE_LOCALES } from "@/lib/proxy-routes";
  * Read from the root parameter (`next/root-params`), so a page can know its language outside
  * Suspense without reading its other (request-time) parameters.
  */
-async function allowed(locales: readonly RouteLocale[]): Promise<RouteLocale> {
+async function allowed(locales: () => readonly RouteLocale[]): Promise<RouteLocale> {
   const locale = await pageLocale();
-  if (!locales.includes(locale)) notFound();
+  if (!locales().includes(locale)) notFound();
   return locale;
 }
 
@@ -28,5 +28,5 @@ export function catalogLocale(): Promise<RouteLocale> {
 }
 
 export function privacyLocale(): Promise<RouteLocale> {
-  return allowed(ROUTE_LOCALES);
+  return allowed(routeLocales);
 }

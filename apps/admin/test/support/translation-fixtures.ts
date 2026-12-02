@@ -176,6 +176,8 @@ export function report(overrides: Partial<TranslationImportReport> = {}): Transl
       categories: 0,
       specs: 0,
       images: 0,
+      uiTexts: 0,
+      legalDrafts: 0,
     },
     ...overrides,
   };

@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { archivo } from "@/lib/fonts";
-import { ROUTE_LOCALES, isRouteLocale } from "@/lib/locale-routing";
+import { PREBUILT_LOCALES } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import "../globals.css";
 
 // DP-207: static defaults only. noindex is the fail-closed default: a page is indexable only when
@@ -20,12 +21,14 @@ export const metadata: Metadata = {
  * answers 404 under a language that is not public); the routes exist for both.
  */
 export function generateStaticParams() {
-  return ROUTE_LOCALES.map((locale) => ({ locale }));
+  return PREBUILT_LOCALES.map((locale) => ({ locale }));
 }
 
 export default async function LocaleLayout({ children, params }: LayoutProps<"/[locale]">) {
   const { locale } = await params;
-  if (!isRouteLocale(locale)) notFound();
+  // ML-ADMIN-B (B5): a language made public in the admin is a route language without a deploy
+  // (the proxy has already refused it while it is not public).
+  if ((await readyLocale(locale)) !== locale) notFound();
   return (
     <html lang={locale} className={`${archivo.variable} antialiased`}>
       <body>{children}</body>

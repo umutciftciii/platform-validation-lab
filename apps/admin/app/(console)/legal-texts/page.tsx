@@ -13,6 +13,7 @@ import {
 import { PageHeader } from "../../../components/catalog/parts";
 import {
   LegalTextLocaleRow,
+  RestoreButton,
   VersionMeta,
   ViewTextButton,
 } from "../../../components/legal/legal-texts";
@@ -59,7 +60,13 @@ export default async function LegalTextsPage({
       description={t("legal.texts.description")}
     />
   );
-  const res = await serverRead(LEGAL_TEXTS_API, LegalTextsOverviewSchema);
+  // ML-ADMIN-B (DP-437 B7): `?site=<id>` a site's own versions (with the shared ones it inherits).
+  const site = one(sp["site"]);
+  const siteQuery = /^[0-9a-f-]{36}$/i.test(site) ? site : "";
+  const res = await serverRead(
+    siteQuery ? `${LEGAL_TEXTS_API}?site=${siteQuery}` : LEGAL_TEXTS_API,
+    LegalTextsOverviewSchema,
+  );
   if (!res.ok) {
     return (
       <div className="space-y-8">
@@ -81,7 +88,14 @@ export default async function LegalTextsPage({
   const locale = one(sp["locale"]);
   if (doc.success && /^[a-z]{2}$/.test(locale)) {
     // Called, not rendered: an async part of this server page (as the AI Center's tabs).
-    return await History({ docKey: doc.data, locale, t, header });
+    return await History({
+      docKey: doc.data,
+      locale,
+      siteId: overview.siteId,
+      canPublish: overview.permissions.publish,
+      t,
+      header,
+    });
   }
   const can = overview.permissions;
   return (
@@ -98,11 +112,50 @@ export default async function LegalTextsPage({
           </p>
         ) : null}
       </div>
+      <ScopePicker overview={overview} t={t} />
       <Blockers blockers={overview.blockers} t={t} />
       {LEGAL_DOCUMENT_KEYS.map((key) => (
         <DocumentPanel key={key} docKey={key} overview={overview} t={t} />
       ))}
     </div>
+  );
+}
+
+/** B7: shared texts or one site's own versions (links: the page is read on the server). */
+function ScopePicker({ overview, t }: { overview: LegalTextsOverview; t: Translate }) {
+  const scopes = [
+    { id: null as string | null, label: t("legal.texts.workflow.scope.shared") },
+    ...overview.sites.map((x) => ({
+      id: x.id as string | null,
+      label: t("legal.texts.workflow.scope.site", { site: x.name }),
+    })),
+  ];
+  const active = overview.sites.find((x) => x.id === overview.siteId);
+  return (
+    <nav aria-label={t("legal.texts.workflow.scope.title")} className="space-y-2">
+      <ul className="flex flex-wrap gap-1.5">
+        {scopes.map((sc) => {
+          const on = sc.id === overview.siteId;
+          return (
+            <li key={sc.id ?? "shared"}>
+              <Link
+                href={sc.id ? `/legal-texts?site=${sc.id}` : "/legal-texts"}
+                aria-current={on ? "page" : undefined}
+                className={on ? buttonStyles.primary : buttonStyles.secondary}
+              >
+                {sc.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-sm text-ink-3">
+        {active
+          ? t("legal.texts.workflow.scope.siteHint", { site: active.name })
+          : t("legal.texts.workflow.scope.sharedHint")}{" "}
+        {overview.production ? t("legal.texts.workflow.production") : null}
+      </p>
+    </nav>
   );
 }
 
@@ -167,6 +220,8 @@ function DocumentPanel({
             draft={l.draft}
             can={overview.permissions}
             englishCurrent={englishCurrent}
+            siteId={overview.siteId}
+            inherited={l.inherited}
           />
         ))}
       </div>
@@ -177,23 +232,33 @@ function DocumentPanel({
 async function History({
   docKey,
   locale,
+  siteId,
+  canPublish,
   t,
   header,
 }: {
   docKey: LegalDocumentKey;
   locale: string;
+  /** B7: the scope whose versions are listed (null: shared). */
+  siteId: string | null;
+  canPublish: boolean;
   t: Translate;
   header: ReactNode;
 }) {
   const res = await serverRead(
-    `${LEGAL_TEXTS_API}/documents/${docKey}/${locale}`,
+    `${LEGAL_TEXTS_API}/documents/${docKey}/${locale}${siteId ? `?site=${siteId}` : ""}`,
     LegalTextHistoryResponseSchema,
   );
+  // The newest published version is the current one; earlier ones can be restored (B8).
+  const currentId = res.ok ? res.data.versions.find((v) => v.status === "PUBLISHED")?.id : null;
   const names = { document: documentTitle(docKey, t), language: languageLabel(locale, t) };
   return (
     <div className="space-y-6 sm:space-y-8">
       {header}
-      <Link href="/legal-texts" className={buttonStyles.secondary}>
+      <Link
+        href={siteId ? `/legal-texts?site=${siteId}` : "/legal-texts"}
+        className={buttonStyles.secondary}
+      >
         {t("legal.texts.history.back")}
       </Link>
       <Panel
@@ -220,10 +285,15 @@ async function History({
                         {t(`legal.texts.history.status.${v.status}`)}
                       </StatusPill>
                     </p>
-                    <ViewTextButton
-                      id={v.id}
-                      title={`${names.document} (${names.language}) ${label}`}
-                    />
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <ViewTextButton
+                        id={v.id}
+                        title={`${names.document} (${names.language}) ${label}`}
+                      />
+                      {canPublish && v.status === "PUBLISHED" && v.id !== currentId ? (
+                        <RestoreButton key="restore" version={v} />
+                      ) : null}
+                    </span>
                   </div>
                   <VersionMeta version={v} />
                 </li>

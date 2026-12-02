@@ -117,7 +117,13 @@ export function LocaleCompleteness({
                 </table>
               </div>
               {data.notCovered.length ? (
-                <p className="mt-2 text-xs text-ink-3">{t("sitesPage.completeness.notCovered")}</p>
+                <p className="mt-2 text-xs text-ink-3">
+                  {t("sitesPage.completeness.notCovered", {
+                    kinds: data.notCovered
+                      .map((k) => t(`sitesPage.completeness.kinds.${k}`))
+                      .join(", "),
+                  })}
+                </p>
               ) : null}
             </div>
           ) : null}

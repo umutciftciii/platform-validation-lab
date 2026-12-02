@@ -82,6 +82,9 @@ export const config = {
  * (cached for 30 s, a failed read briefly too, so most requests make no API call for it).
  */
 async function deps(): Promise<ProxyDeps> {
+  // ML-ADMIN-B (B5): first the public languages — the answer registers them as route languages
+  // before any address (or the policy's languages below) is read.
+  await publicLocales();
   const privacy = await sitePrivacyNow();
   return {
     resolve: (path, search, locale) => resolvePath(path, undefined, search, locale),

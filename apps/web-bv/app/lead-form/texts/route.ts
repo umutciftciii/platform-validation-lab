@@ -2,6 +2,7 @@ import { leadFormTextsAnswer } from "@/lib/form-texts";
 import { legalTextsSnapshot } from "@/lib/legal-texts-api";
 import { sitePrivacy } from "@/lib/privacy";
 import { visibleLocales } from "@/lib/public-locales";
+import { ensureUi } from "@/lib/ui-texts-api";
 
 /**
  * DP-095 D-T7: the current texts of the lead form, for a page that still shows older ones (the
@@ -23,6 +24,9 @@ export async function GET(request: Request): Promise<Response> {
     return new Response(JSON.stringify({ code: "NOT_FOUND" }), { status: 404, headers });
   }
   const search = new URL(request.url).searchParams;
+  // ML-ADMIN-B (B4): the language's form words must be current before its form is answered.
+  const asked = search.getAll("locale");
+  if (asked.length === 1 && asked[0]) await ensureUi(asked[0]);
   // The public languages are read only when a language is asked for (fail closed: default only).
   const answer = leadFormTextsAnswer(
     search,

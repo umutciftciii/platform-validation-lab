@@ -8,6 +8,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
 } from "@nestjs/common";
 import type {
   LegalTextHistoryResponse,
@@ -23,9 +24,10 @@ import { LegalTextsService } from "./legal-texts.service.js";
 export class AdminLegalTextsController {
   constructor(@Inject(LegalTextsService) private readonly texts: LegalTextsService) {}
 
+  /** ML-ADMIN-B (DP-437 B7): `?site=<id>` a site's view (own + shared), else the shared texts. */
   @Get()
-  overview(@Ctx() ctx: RequestContext): Promise<LegalTextsOverview> {
-    return this.texts.overview(ctx);
+  overview(@Ctx() ctx: RequestContext, @Query("site") site?: string): Promise<LegalTextsOverview> {
+    return this.texts.overview(ctx, site);
   }
 
   @Get("documents/:key/:locale")
@@ -33,8 +35,9 @@ export class AdminLegalTextsController {
     @Ctx() ctx: RequestContext,
     @Param("key") key: string,
     @Param("locale") locale: string,
+    @Query("site") site?: string,
   ): Promise<LegalTextHistoryResponse> {
-    return this.texts.history(ctx, key, locale);
+    return this.texts.history(ctx, key, locale, site);
   }
 
   @Get("versions/:id")
@@ -83,6 +86,39 @@ export class AdminLegalTextsController {
     @Body() body: unknown,
   ): Promise<LegalTextVersionResponse> {
     return this.texts.approveReview(ctx, id, body);
+  }
+
+  /** ML-ADMIN-B (DP-437 B8): send a draft for approval. */
+  @Post("drafts/:id/submit")
+  @HttpCode(200)
+  submit(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<LegalTextVersionResponse> {
+    return this.texts.submit(ctx, id, body);
+  }
+
+  /** B8: send a draft back with a note. */
+  @Post("drafts/:id/request-changes")
+  @HttpCode(200)
+  requestChanges(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<LegalTextVersionResponse> {
+    return this.texts.requestChanges(ctx, id, body);
+  }
+
+  /** B8: publish an earlier version's text again (a new version). */
+  @Post("versions/:id/restore")
+  @HttpCode(200)
+  restore(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<LegalTextVersionResponse> {
+    return this.texts.restore(ctx, id, body);
   }
 }
 

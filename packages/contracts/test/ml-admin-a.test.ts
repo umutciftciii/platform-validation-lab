@@ -6,7 +6,7 @@ import {
   AdminSiteLocaleCompletenessResponseSchema,
   AdminSiteLocaleEnabledRequestSchema,
   AdminSiteLocaleOrderRequestSchema,
-  PUBLIC_UI_LOCALES,
+  UI_TEXT_SEED,
   adminSiteDefaultLocaleApi,
   adminSiteLocaleCompletenessApi,
   adminSiteLocaleEnabledApi,
@@ -75,9 +75,9 @@ describe("requests and paths", () => {
     );
   });
 
-  it("names the UI languages of each public site, the source language included", () => {
-    expect(PUBLIC_UI_LOCALES.BV).toEqual(["en", "nl"]);
-    expect(PUBLIC_UI_LOCALES.CORPORATE).toEqual(["en", "tr"]);
+  it("ML-ADMIN-B: the bundled interface languages are seed data, not a gate", () => {
+    expect(Object.keys(UI_TEXT_SEED.BV.locales).sort()).toEqual(["en", "nl"]);
+    expect(Object.keys(UI_TEXT_SEED.CORPORATE.locales).sort()).toEqual(["en", "tr"]);
   });
 });
 
