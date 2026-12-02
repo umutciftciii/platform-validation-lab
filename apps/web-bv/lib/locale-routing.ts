@@ -14,15 +14,51 @@
  * Pure functions only (no Next.js, no fetch, no `@/` imports) so `node --test` runs them as is.
  */
 
-/** The languages the BV site has routes for (code); which of them a visitor sees is data (`public`). */
-export const ROUTE_LOCALES = ["en", "nl"] as const;
-export type RouteLocale = (typeof ROUTE_LOCALES)[number];
+/**
+ * ML-ADMIN-B (DP-437 B5): a route language is a language tag, not a code list. The site knows
+ * the languages it was built with (`PREBUILT_LOCALES`: prerendered, with bundled dictionaries) and
+ * every language the API has named public in this process (`registerSiteLocales`, called with
+ * each answer of the language list). Which of them a visitor may see stays data (`public`): the
+ * proxy answers 404 under a language that is not public (ML-3).
+ */
+export const PREBUILT_LOCALES = ["en", "nl"] as const;
+export type RouteLocale = string;
 
-/** The site's default language: its home is the answer to `/` (ADR-028 D3). */
+/** The source language: stored addresses without a prefix are in it (ADR-028 D3). */
 export const DEFAULT_LOCALE: RouteLocale = "en";
 
-/** Open Graph locale per language (ML-5 completes the metadata per language). */
-const OG_LOCALES: Record<RouteLocale, string> = { en: "en_GB", nl: "nl_NL" };
+/** Open Graph locale per language (ML-5); other languages derive it from their tag. */
+const OG_LOCALES: Record<string, string> = { en: "en_GB", nl: "nl_NL" };
+
+const TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+let known: readonly string[] = PREBUILT_LOCALES;
+
+/**
+ * B5: the languages the API listed as public join the route languages of this server process
+ * (never removed while it runs: a language hidden again answers 404 as "not public", instead of
+ * turning its addresses into unprefixed page paths).
+ */
+export function registerSiteLocales(locales: readonly string[]): void {
+  const add = locales.filter(
+    (l) => TAG.test(l) && l.length <= 35 && !known.includes(l) && !TECHNICAL_SEGMENTS.includes(l),
+  );
+  if (add.length) known = [...known, ...add];
+}
+
+/** Whether a value is shaped like a language tag of a route (not whether the site has it). */
+export function isLocaleTag(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 35 &&
+    TAG.test(value) &&
+    !TECHNICAL_SEGMENTS.includes(value)
+  );
+}
+
+/** The route languages known now (prebuilt first). */
+export function routeLocales(): readonly string[] {
+  return known;
+}
 
 /**
  * First segments that are never a page address in a language: framework, API, previews, forms,
@@ -44,12 +80,15 @@ export const TECHNICAL_SEGMENTS: readonly string[] = [
 const SITE_FILES: readonly string[] = ["favicon.ico", "robots.txt", "sitemap.xml"];
 
 export function isRouteLocale(value: unknown): value is RouteLocale {
-  return typeof value === "string" && (ROUTE_LOCALES as readonly string[]).includes(value);
+  return typeof value === "string" && known.includes(value);
 }
 
 /** The `og:locale` of a language. */
 export function ogLocale(locale: RouteLocale): string {
-  return OG_LOCALES[locale];
+  const fixed = OG_LOCALES[locale];
+  if (fixed) return fixed;
+  const [lang = locale, region] = locale.split("-");
+  return `${lang}_${(region ?? lang).toUpperCase()}`;
 }
 
 /** Splits `/nl/over-ons` into the language and the path inside it (`/over-ons`); null without a prefix. */
@@ -143,10 +182,18 @@ export interface LanguageOption {
   available: boolean;
 }
 
-const LANGUAGE_NAMES: Record<RouteLocale, string> = { en: "English", nl: "Nederlands" };
+const LANGUAGE_NAMES: Record<string, string> = { en: "English", nl: "Nederlands" };
 
+/** The language's own name ("Deutsch"); the fixed names of the prebuilt languages unchanged. */
 export function languageName(locale: RouteLocale): string {
-  return LANGUAGE_NAMES[locale];
+  const fixed = LANGUAGE_NAMES[locale];
+  if (fixed) return fixed;
+  try {
+    const name = new Intl.DisplayNames([locale], { type: "language", fallback: "code" }).of(locale);
+    return name ? name.charAt(0).toLocaleUpperCase(locale) + name.slice(1) : locale;
+  } catch {
+    return locale;
+  }
 }
 
 /**
@@ -162,11 +209,16 @@ export function languageOptions(
   publicLocales: readonly string[],
   alternates: Partial<Record<RouteLocale, string>> = {},
 ): LanguageOption[] {
-  return ROUTE_LOCALES.map((locale) => {
+  // ML-ADMIN-B (B5): the prebuilt languages (a hidden one listed without a link, as before), then
+  // every other public language in the site's order.
+  const prebuilt: readonly string[] = PREBUILT_LOCALES;
+  const list = [...prebuilt, ...publicLocales.filter((l) => !prebuilt.includes(l))];
+  if (!list.includes(current)) list.push(current);
+  return list.map((locale) => {
     const available = publicLocales.includes(locale);
     return {
       locale,
-      label: LANGUAGE_NAMES[locale],
+      label: languageName(locale),
       href: available ? (alternates[locale] ?? localePath(locale, "/")) : null,
       current: locale === current,
       available,

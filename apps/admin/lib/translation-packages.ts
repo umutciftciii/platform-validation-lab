@@ -13,8 +13,10 @@
  * `public` switch is never touched by it.
  */
 import {
+  TRANSLATION_DEFAULT_EXPORT_TYPES,
   TRANSLATION_PACKAGE_FORMAT,
   TRANSLATION_PACKAGE_MAX_BODY_BYTES,
+  TRANSLATION_PACKAGE_TYPES,
   TRANSLATION_PACKAGE_VERSION,
   TranslationPackageSchema,
   parseTranslationUnitKey,
@@ -55,7 +57,17 @@ export interface TranslationSite {
 
 /** The parts the user may export from this site, in the contract's order. */
 export function readableTypes(site: TranslationSite): TranslationPackageType[] {
-  return (["cms", "catalog"] as const).filter((t) => site.read[t]);
+  return TRANSLATION_PACKAGE_TYPES.filter((t) => site.read[t]);
+}
+
+/**
+ * The parts ticked when a site is chosen: CMS and catalogue (as before ML-ADMIN-B); interface and
+ * legal texts are chosen on purpose (legal texts are imported as drafts only).
+ */
+export function defaultTypes(site: TranslationSite): TranslationPackageType[] {
+  return readableTypes(site).filter((t) =>
+    (TRANSLATION_DEFAULT_EXPORT_TYPES as readonly string[]).includes(t),
+  );
 }
 
 /** `GET …/export` with the contract's query (siteId, locale, types). */

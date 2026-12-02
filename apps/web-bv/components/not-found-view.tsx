@@ -40,7 +40,7 @@ export function NotFoundView({ locale }: { locale: RouteLocale }) {
               {ui.common.home}
             </Link>
           </li>
-          {CATALOGUE_LOCALES.includes(locale) ? (
+          {CATALOGUE_LOCALES().includes(locale) ? (
             <li>
               <Link href={href("/products")} className={SECONDARY}>
                 {ui.common.products}

@@ -167,6 +167,9 @@ model User {
   legalTextsCreated           LegalTextVersion[]            @relation("LegalTextCreatedBy")
   legalTextsPublished         LegalTextVersion[]            @relation("LegalTextPublishedBy")
   legalTextsReviewed          LegalTextVersion[]            @relation("LegalTextReviewApprovedBy")
+  legalTextsReviewRequested   LegalTextVersion[]            @relation("LegalTextReviewRequestedBy")
+  legalTextReviewEvents       LegalTextReviewEvent[]        @relation("LegalTextReviewEventActor")
+  siteUiTextsUpdated          SiteUiText[]                  @relation("SiteUiTextUpdatedBy")
   consentRecords              ConsentRecord[]
   aiProviderTermsRecorded     AiProviderDataTerms[]         @relation("AiProviderTermsRecordedBy")
   aiProviderTermsRevoked      AiProviderDataTerms[]         @relation("AiProviderTermsRevokedBy")
@@ -287,6 +290,7 @@ model Site {
   // CRM R2 (ADR-032 D17): the site's connected calendars and the meetings mapped to them.
   crmCalendarConnections       CrmCalendarConnection[]
   crmCalendarEventLinks        CrmCalendarEventLink[]
+  legalTexts                 LegalTextVersion[]
 }
 
 /// A user's relation to one site. Site-scoped role assignments only count while it is ACTIVE.
@@ -2122,6 +2126,7 @@ model SiteLocale {
   leadContactMessages  LeadContactMessage[]
   /// NL-1: AI drafts imported in this language that wait for a human review.
   translationReviewMarks TranslationReviewMark[]
+  uiTexts                SiteUiText[]
 
   @@id([siteId, locale])
   @@unique([siteId], map: "SiteLocale_default_siteId_key", where: raw("\"isDefault\""))
@@ -2571,6 +2576,9 @@ enum LegalReviewState {
 /// One version of a legal or consent text in one language. A published version never changes.
 model LegalTextVersion {
   id                 String           @id @default(uuid(7)) @db.Uuid
+  /// ML-ADMIN-B (DP-437 B7): null = shared by every site; a site's own version replaces the shared
+  /// one for that site only.
+  siteId             String?          @db.Uuid
   key                LegalDocumentKey
   locale             String           @db.VarChar(8)
   /// `<date>[.<n>].<locale>`; null while a draft (named when published).
@@ -2592,16 +2600,48 @@ model LegalTextVersion {
   publishedById      String?          @db.Uuid
   reviewApprovedAt   DateTime?        @db.Timestamptz(3)
   reviewApprovedById String?          @db.Uuid
+  /// B8: sent for approval (a draft; cleared when the draft changes).
+  reviewRequestedAt   DateTime?       @db.Timestamptz(3)
+  reviewRequestedById String?         @db.Uuid
+  /// B8: manual | import | ai_draft (CHECK) — imported and AI texts are only ever drafts.
+  origin             String           @default("manual") @db.VarChar(16)
 
   translates       LegalTextVersion?  @relation("LegalTextTranslation", fields: [translatesId], references: [id], onDelete: Restrict)
   translations     LegalTextVersion[] @relation("LegalTextTranslation")
   createdBy        User?              @relation("LegalTextCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   publishedBy      User?              @relation("LegalTextPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict)
   reviewApprovedBy User?              @relation("LegalTextReviewApprovedBy", fields: [reviewApprovedById], references: [id], onDelete: Restrict)
+  reviewRequestedBy User?             @relation("LegalTextReviewRequestedBy", fields: [reviewRequestedById], references: [id], onDelete: Restrict)
+  site             Site?              @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  reviewEvents     LegalTextReviewEvent[] @relation("LegalTextReviewEventVersion")
+  restoredBy       LegalTextReviewEvent[] @relation("LegalTextReviewEventRestored")
 
-  @@unique([key, locale, version])
-  @@unique([key, locale], map: "LegalTextVersion_one_draft", where: raw("\"status\" = 'DRAFT'::\"LegalTextStatus\""))
+  @@unique([key, locale, version], map: "LegalTextVersion_shared_version", where: raw("\"siteId\" IS NULL"))
+  @@unique([siteId, key, locale, version], map: "LegalTextVersion_site_version", where: raw("\"siteId\" IS NOT NULL"))
+  @@unique([key, locale], map: "LegalTextVersion_one_draft", where: raw("(\"status\" = 'DRAFT'::\"LegalTextStatus\") AND (\"siteId\" IS NULL)"))
+  @@unique([siteId, key, locale], map: "LegalTextVersion_one_site_draft", where: raw("(\"status\" = 'DRAFT'::\"LegalTextStatus\") AND (\"siteId\" IS NOT NULL)"))
   @@index([key, locale, status, publishedAt])
+}
+
+/// ML-ADMIN-B (DP-437 B8): the approval history of legal texts (append-only evidence).
+/// SUBMITTED | APPROVED | CHANGES_REQUESTED | PUBLISHED | RESTORED (CHECK).
+model LegalTextReviewEvent {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  versionId      String   @db.Uuid
+  action         String   @db.VarChar(24)
+  sha256         String   @db.Char(64)
+  note           String?  @db.VarChar(2000)
+  /// RESTORED: the earlier version whose text was published again.
+  restoredFromId String?  @db.Uuid
+  /// Null only for history written by the migration (seeded versions).
+  actorId        String?  @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  version      LegalTextVersion  @relation("LegalTextReviewEventVersion", fields: [versionId], references: [id], onDelete: Restrict)
+  restoredFrom LegalTextVersion? @relation("LegalTextReviewEventRestored", fields: [restoredFromId], references: [id], onDelete: Restrict)
+  actor        User?             @relation("LegalTextReviewEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([versionId, createdAt])
 }
 
 enum ConsentPurpose {
@@ -3702,4 +3742,29 @@ model NotificationQuietPeriod {
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([userId, category, startedAt])
+}
+
+/// ML-ADMIN-B (DP-437 B1): the public sites' interface texts, per site × language × key. The
+/// source-language rows are the site's key inventory (seeded from the code dictionaries by the
+/// catalogue sync, never overwritten); `sourceHash` is the SHA-256 of the source text a
+/// translation was made from (null on source rows).
+model SiteUiText {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  siteId      String    @db.Uuid
+  locale      String    @db.VarChar(35)
+  key         String    @db.VarChar(200)
+  value       String
+  sourceHash  String?   @db.Char(64)
+  /// seed | manual | import | ai_draft (CHECK).
+  origin      String    @db.VarChar(16)
+  revision    Int       @default(1)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedById String?   @db.Uuid
+
+  siteLocale SiteLocale @relation(fields: [siteId, locale], references: [siteId, locale], onDelete: Restrict)
+  updatedBy  User?      @relation("SiteUiTextUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([siteId, locale, key])
+  @@index([siteId, key])
 }

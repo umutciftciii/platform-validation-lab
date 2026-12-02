@@ -3,11 +3,12 @@ import { locale as rootLocale } from "next/root-params";
 
 import { NotFoundView } from "@/components/not-found-view";
 import { dictionary } from "@/lib/i18n";
-import { DEFAULT_LOCALE, isRouteLocale, type RouteLocale } from "@/lib/locale-routing";
+import { type RouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 
 async function pageLocale(): Promise<RouteLocale> {
   const value = await rootLocale();
-  return isRouteLocale(value) ? value : DEFAULT_LOCALE;
+  return readyLocale(value);
 }
 
 export async function generateMetadata(): Promise<Metadata> {

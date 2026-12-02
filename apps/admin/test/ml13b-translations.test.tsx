@@ -108,7 +108,7 @@ const SITES = [
     name: "Dream Petroleum BV",
     sourceLocale: "en",
     targets: [{ locale: "nl", public: false }],
-    read: { cms: true, catalog: true },
+    read: { cms: true, catalog: true, ui: false, legal: false },
   },
 ];
 
@@ -535,7 +535,11 @@ describe("the page", () => {
     expect(html).not.toContain('<option value="de">'); // not enabled
     expect(html).toMatch(/<select[^>]*id="[^"]*-source"[^>]*disabled=""/);
     expect(text(html)).toContain(EN("translationPackages.export.notPublicHint", { locale: "nl" }));
-    expect((html.match(/type="checkbox"/g) ?? []).length).toBe(2);
+    // CMS, catalogue, and (ML-ADMIN-B) interface texts (with the site's content:read) and legal
+    // texts — the session here has no legal-text permission, so that part is not offered.
+    expect((html.match(/type="checkbox"/g) ?? []).length).toBe(4);
+    const boxes = html.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? [];
+    expect(boxes.filter((b) => b.includes('disabled=""'))).toHaveLength(1);
     expect(html).toMatch(/accept="\.json,application\/json"/);
   });
 
@@ -716,6 +720,8 @@ describe("the screen's states", () => {
         categories: 0,
         specs: 0,
         images: 0,
+        uiTexts: 0,
+        legalDrafts: 0,
       },
     });
     const html = renderScreen({ done: { report: done, pkg: pkg() } });

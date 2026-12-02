@@ -33,6 +33,9 @@ export const config = {
 };
 
 async function deps(): Promise<ProxyDeps> {
+  // ML-ADMIN-B (B5): first the public languages — the answer registers them as route languages
+  // before any address (or the policy's languages below) is read.
+  await publicLocales();
   const privacy = await sitePrivacy();
   return {
     resolve: (path, search, locale) => resolvePath(path, search, locale),

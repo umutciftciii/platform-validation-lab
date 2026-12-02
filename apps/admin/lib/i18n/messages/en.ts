@@ -37,7 +37,7 @@ import { notifications } from "./notifications/en";
 import { staff } from "./staff/en";
 import { owner } from "./owner/en";
 import { dashboard } from "./dashboard/en";
-import { auditLog, sitesPage } from "./admin-console/en";
+import { auditLog, sitesPage, uiTextsPage } from "./admin-console/en";
 import { translationPackages } from "./translations/en";
 import { ai } from "./ai/en";
 import { legal } from "./legal/en";
@@ -441,6 +441,7 @@ export const en = {
   dashboard,
   auditLog,
   sitesPage,
+  uiTextsPage,
   /** ML-13b (DP-244): Translations — translation packages (./translations/). */
   translationPackages,
   /** DP-287 (ADR-030): the AI Center (./ai/). */

@@ -4,7 +4,10 @@ import { describe, it } from "node:test";
 
 import {
   DEFAULT_LOCALE,
+  isLocaleTag,
   isRouteLocale,
+  languageName,
+  registerSiteLocales,
   carriedQuery,
   languageOptions,
   localePath,
@@ -140,11 +143,35 @@ describe("languageOptions (ML-7)", () => {
     assert.equal(languageOptions("en", ["en"], { nl: "/nl/over-ons" })[1]?.href, null);
   });
 
-  it("never lists a language the site has no routes for", () => {
+  it("ML-ADMIN-B (B5): lists every public language after the prebuilt ones, by its own name", () => {
+    const options = languageOptions("en", ["en", "nl", "de"]);
     assert.deepEqual(
-      languageOptions("en", ["en", "nl", "tr"]).map((o) => o.locale),
-      ["en", "nl"],
+      options.map((o) => [o.locale, o.label, o.available]),
+      [
+        ["en", "English", true],
+        ["nl", "Nederlands", true],
+        ["de", "Deutsch", true],
+      ],
     );
+    // A hidden prebuilt language stays listed without a link (as before).
+    assert.deepEqual(
+      languageOptions("en", ["en"]).map((o) => [o.locale, o.href]),
+      [
+        ["en", "/en"],
+        ["nl", null],
+      ],
+    );
+  });
+
+  it("ML-ADMIN-B (B5): a public language becomes a route language; page paths never do", () => {
+    assert.equal(isRouteLocale("de"), false);
+    assert.equal(isLocaleTag("faq"), true);
+    registerSiteLocales(["de", "_next", "NOT A TAG"]);
+    assert.equal(isRouteLocale("de"), true);
+    assert.equal(isRouteLocale("faq"), false);
+    assert.equal(isRouteLocale("_next"), false);
+    assert.equal(languageName("de"), "Deutsch");
+    assert.equal(ogLocale("de"), "de_DE");
   });
 
   it("goes to the counterpart when one is published, else to the language's home", () => {

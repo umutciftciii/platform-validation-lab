@@ -39,7 +39,7 @@ function targetsOf(locales: readonly SiteLocale[]) {
  * of each target language that wait for a human review.
  */
 export default async function TranslationsPage() {
-  await requireStaffSession();
+  const session = await requireStaffSession();
   const t = await getTranslator();
   const [cms, catalog] = await Promise.all([
     serverRead("/api/v1/admin/cms/context", CmsContextResponseSchema),
@@ -86,7 +86,14 @@ export default async function TranslationsPage() {
       name: base.name,
       sourceLocale: def,
       targets: targetsOf(locales),
-      read: { cms: Boolean(c), catalog: Boolean(p) },
+      // ML-ADMIN-B (DP-437): interface texts with the site's content:read; legal texts with
+      // legal_text:edit or :publish (the API decides again on export and import).
+      read: {
+        cms: Boolean(c),
+        catalog: Boolean(p),
+        ui: Boolean(c),
+        legal: session.features?.legalTexts === true,
+      },
     });
   }
 

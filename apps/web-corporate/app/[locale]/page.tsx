@@ -7,7 +7,8 @@ import { HomePage } from "@/components/home-page";
 import { SiteFrame } from "@/components/site-frame";
 import { getNews, getPublishedHome } from "@/lib/cms";
 import { dictionary } from "@/lib/i18n";
-import { DEFAULT_LOCALE, isRouteLocale, type RouteLocale } from "@/lib/locale-routing";
+import { type RouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import { privacyLink } from "@/lib/privacy";
 import { noindexMetadata, pageMetadata, siteSeo } from "@/lib/seo";
 
@@ -16,7 +17,7 @@ const published = cache(getPublishedHome);
 
 async function localeOf(params: PageProps<"/[locale]">["params"]): Promise<RouteLocale> {
   const { locale } = await params;
-  return isRouteLocale(locale) ? locale : DEFAULT_LOCALE;
+  return readyLocale(locale);
 }
 
 /**

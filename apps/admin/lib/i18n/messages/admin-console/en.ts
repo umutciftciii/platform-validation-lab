@@ -95,7 +95,7 @@ export const sitesPage = {
     doneHidden: "{locale} is now hidden on {site}.",
     unchanged: "Nothing changed: {locale} already had this setting.",
     failed: "The language setting could not be changed.",
-    noUi: "No site texts in this language yet: it can be made public once they exist.",
+    noUi: "{count} interface texts are still missing in this language: it can be made public once every text exists.",
   },
   manage: {
     up: "Move up",
@@ -166,8 +166,18 @@ export const sitesPage = {
       category: "Categories",
       spec: "Specification names",
       image: "Image texts",
+      ui: "Interface texts",
+      legal: "Legal texts of the forms",
     },
-    notCovered: "Not counted here yet: the site's interface texts and the legal texts.",
+    notCovered: "Not counted here: {kinds}.",
+  },
+  uiTexts: {
+    link: "Interface texts",
+    linkLabel: "Interface texts of {site} in {locale}",
+    missing: "{count} missing",
+    complete: "Complete",
+    formsClosed:
+      "Forms closed in this language: its legal texts (privacy policy and form notices) are not published for this site.",
   },
   rules: {
     exists: "This language is already a language of the site.",
@@ -180,8 +190,70 @@ export const sitesPage = {
     is_public: "Hide the language from visitors before switching it off.",
     not_enabled: "Open the language for editing first.",
     not_public: "Make the language public first.",
-    ui_unavailable: "The site has no interface texts in this language yet.",
+    ui_unavailable:
+      "Interface texts are still missing in this language. Complete them under Interface texts first.",
     order: "The order must list every language of the site once. Reload the page and try again.",
     changed: "Someone else changed this language meanwhile. Reload the page and try again.",
+  },
+} as const;
+
+/** ML-ADMIN-B (DP-437): the interface texts of a site in one language (Sites > Interface texts). */
+export const uiTextsPage = {
+  page: {
+    title: "Interface texts — {site} {locale}",
+    description:
+      "The words of the public site's interface in this language: menus, buttons, form labels, error messages and screen-reader texts. A saved text is live on the site within about a minute.",
+    back: "Back to Sites",
+    forbiddenTitle: "No access to the interface texts",
+    forbiddenBody: "Your roles do not include reading this site's texts.",
+    errorTitle: "The interface texts could not be loaded",
+    errorBody: "Try again in a moment.",
+  },
+  summary: {
+    source:
+      "Source language: the texts every translation is made from. A change marks the translations outdated.",
+    total: "{count} keys",
+    missing: "{count} missing",
+    outdated: "{count} outdated",
+    current: "{count} up to date",
+    percent: "{percent}% translated",
+    formMissing:
+      "{count} form texts missing: the forms stay closed in this language until they are complete.",
+    gateClosed: "This language cannot be made public while texts are missing.",
+    gateOpen: "Complete: the language can be made public under Sites.",
+    legalOpen: "The legal texts of the forms are published for this site.",
+    legalClosed:
+      "The legal texts of the forms are not published for this site in this language: its forms stay closed.",
+    packages: "Export or import all texts as a translation package",
+  },
+  filters: {
+    label: "Show",
+    all: "All",
+    missing: "Missing",
+    outdated: "Outdated",
+    current: "Up to date",
+    search: "Search key or text",
+    formsOnly: "Form texts only",
+    count: "{shown} of {total}",
+    none: "No texts match these filters.",
+  },
+  row: {
+    source: "Source",
+    form: "Form",
+    aiDraft: "AI draft — review required",
+    edit: "Edit",
+    editLabel: "Edit {key}",
+    save: "Save",
+    cancel: "Cancel",
+    saved: "Saved",
+    readOnly: "You can read these texts; changing them needs the site management permission.",
+    placeholders: "Keep the placeholders exactly as in the source: {list}",
+    sourceWas: "Translated from: {text}",
+    states: { missing: "Missing", outdated: "Outdated", current: "Up to date" },
+  },
+  rules: {
+    placeholders: "The text must keep exactly the placeholders of the source text.",
+    changed: "Someone else changed this text meanwhile. Reload the page and try again.",
+    blank: "Enter a text.",
   },
 } as const;

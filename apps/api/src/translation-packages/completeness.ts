@@ -15,17 +15,15 @@
  *  - `current` otherwise.
  * `reviewPending` / `reviewed` count the AI-draft marks of units that exist (any state).
  */
-import type {
-  CompletenessCounts,
-  CompletenessKind,
-  SiteLocale,
-  TranslationUnit,
-} from "@dream/contracts";
+import type { CompletenessCounts, CompletenessKind, SiteLocale } from "@dream/contracts";
 import { localeView, loadProductTextRows } from "../catalog/translation-state.js";
 import type { CmsDb } from "../cms/cms-content.js";
 import { translationsOf } from "../cms/translations.js";
 import { exportCatalog } from "./catalog-part.js";
 import { exportCms, type CmsEnv } from "./cms-part.js";
+import { FORM_LEGAL_DOCUMENTS } from "@dream/contracts";
+import { currentKey, loadPublishedTexts } from "../legal/published-texts.js";
+import { uiPairs } from "../ui-texts/ui-texts.js";
 
 export const COMPLETENESS_KINDS: readonly CompletenessKind[] = [
   "cms",
@@ -33,6 +31,8 @@ export const COMPLETENESS_KINDS: readonly CompletenessKind[] = [
   "category",
   "spec",
   "image",
+  "ui",
+  "legal",
 ];
 
 const SEO_FIELD = /^seo\./;
@@ -62,8 +62,15 @@ const zero = (): CompletenessCounts => ({
 });
 
 /** Pure: the counts of `units` given the outdated entities and the review marks. */
+/** A unit as counted here (the package units, plus `ui` and `legal`). */
+export interface CountedUnit {
+  key: string;
+  kind: CompletenessKind;
+  current: string | null;
+}
+
 export function countCompleteness(
-  units: readonly Pick<TranslationUnit, "key" | "kind" | "current">[],
+  units: readonly CountedUnit[],
   outdated: ReadonlySet<string>,
   marks: ReadonlyMap<string, boolean>,
 ): Completeness {
@@ -107,7 +114,7 @@ export async function completenessOf(db: CmsDb, input: CompletenessInput): Promi
   };
   const cms = await exportCms(db, env);
   const catalog = await exportCatalog(db, env);
-  const units = [...cms.units, ...catalog];
+  const units: CountedUnit[] = [...cms.units, ...catalog];
   const outdated = new Set<string>();
 
   // CMS: a group whose page in the language was made from an older source revision.
@@ -141,6 +148,27 @@ export async function completenessOf(db: CmsDb, input: CompletenessInput): Promi
       for (const s of v.specs) if (s.state === "OUTDATED") outdated.add(`spec:${s.definitionId}`);
       for (const i of v.images) if (i.state === "OUTDATED") outdated.add(`image:${i.id}`);
     }
+  }
+
+  // ML-ADMIN-B (DP-437 B9): the interface keys (`ui:<source row id>:value`) and the form legal
+  // texts of the site (`legal:<source version id>:text`; outdated = renders an older source).
+  for (const p of await uiPairs(
+    db,
+    input.siteId,
+    input.sourceLocale,
+    input.locale,
+    input.siteKey,
+  )) {
+    units.push({ key: `ui:${p.source.id}:value`, kind: "ui", current: p.target?.value ?? null });
+    if (p.state === "outdated") outdated.add(`ui:${p.source.id}`);
+  }
+  const legal = await loadPublishedTexts(db, input.siteId);
+  for (const key of FORM_LEGAL_DOCUMENTS) {
+    const src = legal.current.get(currentKey(key, input.sourceLocale));
+    if (!src) continue;
+    const own = legal.current.get(currentKey(key, input.locale));
+    units.push({ key: `legal:${src.id}:text`, kind: "legal", current: own ? own.text : null });
+    if (own && own.translatesId !== src.id) outdated.add(`legal:${src.id}`);
   }
 
   const marks = new Map<string, boolean>();

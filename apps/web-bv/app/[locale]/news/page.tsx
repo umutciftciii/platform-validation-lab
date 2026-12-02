@@ -5,14 +5,15 @@ import { cache, Suspense } from "react";
 import { HomeSkeleton, HomeUnavailable } from "@/components/home/home-page";
 import { NewsList } from "@/components/news/news-pages";
 import { getNews } from "@/lib/cms-home";
-import { DEFAULT_LOCALE, isRouteLocale, type RouteLocale } from "@/lib/locale-routing";
+import { type RouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import { cmsPageSeo, noindexMetadata, pageMetadata, siteSeo } from "@/lib/seo";
 
 const news = cache(getNews);
 
 async function localeOf(params: PageProps<"/[locale]/news">["params"]): Promise<RouteLocale> {
   const { locale } = await params;
-  return isRouteLocale(locale) ? locale : DEFAULT_LOCALE;
+  return readyLocale(locale);
 }
 
 /**

@@ -4,13 +4,13 @@ import { headers } from "next/headers";
 import { NotFoundView } from "@/components/not-found-view";
 import { fontVariables } from "@/lib/fonts";
 import { dictionary } from "@/lib/i18n";
-import { DEFAULT_LOCALE, isRouteLocale } from "@/lib/locale-routing";
+import { readyLocale } from "@/lib/page-locale";
 import { NOT_FOUND_LOCALE_HEADER } from "@/lib/not-found";
 import "./globals.css";
 
 async function notFoundLocale() {
   const value = (await headers()).get(NOT_FOUND_LOCALE_HEADER);
-  return isRouteLocale(value) ? value : DEFAULT_LOCALE;
+  return readyLocale(value);
 }
 
 export async function generateMetadata(): Promise<Metadata> {

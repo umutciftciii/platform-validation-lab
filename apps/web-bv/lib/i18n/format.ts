@@ -4,8 +4,20 @@
  * Pure: no Next.js, no `@/` imports, no "use client".
  */
 
-/** The site's languages (as `RouteLocale` in lib/locale-routing.ts, kept free of imports). */
+/**
+ * The site's prebuilt languages (bundled dictionaries). ML-ADMIN-B (B5): any other language tag
+ * the admin makes public works too; its formats derive from the tag itself.
+ */
 export type SiteLocale = "en" | "nl";
+
+/** The tag itself when this runtime's Intl has data for it (`de` → `de`), else null. */
+function knownTag(locale: string): string | null {
+  try {
+    return Intl.NumberFormat.supportedLocalesOf([locale])[0] ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /** A `{ one, other }` plural of the dictionary. */
 export interface PluralForms {
@@ -20,7 +32,7 @@ const INTL: Record<SiteLocale, string> = { en: "en-GB", nl: "nl-NL" };
 export const SITE_TIME_ZONE = "Europe/Amsterdam";
 
 export function intlLocale(locale: string): string {
-  return INTL[locale as SiteLocale] ?? INTL.en;
+  return INTL[locale as SiteLocale] ?? knownTag(locale) ?? INTL.en;
 }
 
 export type Vars = Readonly<Record<string, string | number>>;
@@ -108,7 +120,7 @@ const COUNTRY_NAMES: Record<SiteLocale, string> = { en: "en", nl: "nl-NL" };
  * language's collation. The submitted value is always the ISO code.
  */
 export function countryOptions(locale: string, codes: readonly string[]): { code: string; name: string }[] {
-  const tag = COUNTRY_NAMES[locale as SiteLocale] ?? COUNTRY_NAMES.en;
+  const tag = COUNTRY_NAMES[locale as SiteLocale] ?? knownTag(locale) ?? COUNTRY_NAMES.en;
   const names = new Intl.DisplayNames([tag], { type: "region" });
   return codes
     .map((code) => ({ code, name: names.of(code) ?? code }))

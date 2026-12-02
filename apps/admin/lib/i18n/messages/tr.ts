@@ -35,7 +35,7 @@ import { notifications } from "./notifications/tr";
 import { staff } from "./staff/tr";
 import { owner } from "./owner/tr";
 import { dashboard } from "./dashboard/tr";
-import { auditLog, sitesPage } from "./admin-console/tr";
+import { auditLog, sitesPage, uiTextsPage } from "./admin-console/tr";
 import { translationPackages } from "./translations/tr";
 import { ai } from "./ai/tr";
 import { legal } from "./legal/tr";
@@ -447,6 +447,7 @@ export const tr: Messages = {
   dashboard,
   auditLog,
   sitesPage,
+  uiTextsPage,
   /** ML-13b (DP-244): Translations — translation packages (./translations/). */
   translationPackages,
   /** DP-287 (ADR-030): Yapay Zekâ Merkezi (./ai/). */

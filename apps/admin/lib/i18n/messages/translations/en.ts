@@ -24,6 +24,12 @@ export const translationPackages = {
     cmsHint: "Pages, articles, menus and fragments with their titles, addresses and SEO texts.",
     catalogHint:
       "Listing texts and their SEO texts, categories, specification names and image alt texts.",
+    ui: "Interface texts",
+    uiHint:
+      "Menus, buttons, form labels, error messages and screen-reader texts of the public site. An import is live on the site within about a minute.",
+    legal: "Legal texts",
+    legalHint:
+      "The privacy policy and the form notices. An import only creates or changes drafts: publication needs the legal approval.",
     noRead: "You cannot read this part on this site.",
   },
   export: {
@@ -115,6 +121,8 @@ export const translationPackages = {
     categories: "Categories",
     specs: "Specifications",
     images: "Images",
+    uiTexts: "Interface texts",
+    legalDrafts: "Legal text drafts",
   },
   table: {
     status: "Result",
@@ -244,6 +252,8 @@ export const translationPackages = {
       category: "Categories",
       spec: "Specification names",
       image: "Image alt texts",
+      ui: "Interface texts",
+      legal: "Legal text drafts",
     },
     pendingCol: "Waiting",
     reviewedCol: "Reviewed",

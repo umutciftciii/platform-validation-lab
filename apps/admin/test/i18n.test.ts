@@ -67,6 +67,10 @@ const SAME_IN_TR = new Set([
   // CRM R2: provider names (brands) and "Site" (the same word in Turkish).
   "crmCalendarSync.providers.MICROSOFT",
   "crmCalendarSync.connect.site",
+  // ML-ADMIN-B: "Form" (the same word in Turkish) and two lines made only of placeholders.
+  "uiTextsPage.row.form",
+  "legal.texts.workflow.events.at",
+  "legal.texts.workflow.events.by",
   // DP-293: the same word in Turkish ("Limit", "Model", "Site", "Platform"), a range and "UTC".
   "ai.budgets.limit",
   "ai.budgets.limitField",

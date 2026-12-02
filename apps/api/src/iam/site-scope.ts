@@ -126,6 +126,10 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   // DP-404 (ADR-034): a staff member's notifications (about one site's records; read and marked
   // by their recipient only, made by the database only).
   Notification: { nullable: false },
+  // ML-ADMIN-B (DP-437 B1/B7): a site's interface texts; legal text versions are shared
+  // (siteId null, platform rows) or a site's own.
+  SiteUiText: { nullable: false },
+  LegalTextVersion: { nullable: true },
 };
 
 export interface RelationDef {
@@ -185,6 +189,9 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     legalTextsCreated: { model: "LegalTextVersion", list: true },
     legalTextsPublished: { model: "LegalTextVersion", list: true },
     legalTextsReviewed: { model: "LegalTextVersion", list: true },
+    legalTextsReviewRequested: { model: "LegalTextVersion", list: true },
+    legalTextReviewEvents: { model: "LegalTextReviewEvent", list: true },
+    siteUiTextsUpdated: { model: "SiteUiText", list: true },
     consentRecords: { model: "ConsentRecord", list: true },
     aiProviderTermsRecorded: { model: "AiProviderDataTerms", list: true },
     aiProviderTermsRevoked: { model: "AiProviderDataTerms", list: true },
@@ -285,6 +292,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     notifications: { model: "Notification", list: true },
     crmCalendarConnections: { model: "CrmCalendarConnection", list: true },
     crmCalendarEventLinks: { model: "CrmCalendarEventLink", list: true },
+    legalTexts: { model: "LegalTextVersion", list: true },
   },
   Membership: {
     user: { model: "User", list: false },
@@ -542,6 +550,19 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     createdBy: { model: "User", list: false },
     publishedBy: { model: "User", list: false },
     reviewApprovedBy: { model: "User", list: false },
+    reviewRequestedBy: { model: "User", list: false },
+    site: { model: "Site", list: false },
+    reviewEvents: { model: "LegalTextReviewEvent", list: true },
+    restoredBy: { model: "LegalTextReviewEvent", list: true },
+  },
+  LegalTextReviewEvent: {
+    version: { model: "LegalTextVersion", list: false },
+    restoredFrom: { model: "LegalTextVersion", list: false },
+    actor: { model: "User", list: false },
+  },
+  SiteUiText: {
+    siteLocale: { model: "SiteLocale", list: false },
+    updatedBy: { model: "User", list: false },
   },
   AiProviderDataTerms: {
     recordedBy: { model: "User", list: false },
@@ -654,6 +675,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     leadDocumentRequests: { model: "LeadDocumentRequest", list: true },
     leadContactMessages: { model: "LeadContactMessage", list: true },
     translationReviewMarks: { model: "TranslationReviewMark", list: true },
+    uiTexts: { model: "SiteUiText", list: true },
   },
   TranslationReviewMark: {
     siteLocale: { model: "SiteLocale", list: false },

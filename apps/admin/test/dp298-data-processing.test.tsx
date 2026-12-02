@@ -88,6 +88,10 @@ function version(over: Partial<LegalTextVersionSummary> = {}): LegalTextVersionS
     reviewApprovedAt: null,
     reviewApprovedBy: null,
     revision: 1,
+    siteId: null,
+    reviewRequestedAt: null,
+    reviewRequestedBy: null,
+    origin: "manual",
     ...over,
   };
 }
@@ -103,6 +107,7 @@ function overview(permissions: LegalTextsOverview["permissions"]): LegalTextsOve
       locales: [
         {
           locale: "en",
+          inherited: false,
           current:
             key === "DOCUMENT_REQUEST_NOTICE"
               ? version({ id: ID(10 + i), key })
@@ -132,6 +137,12 @@ function overview(permissions: LegalTextsOverview["permissions"]): LegalTextsOve
       ],
     })),
     locales: ["en"],
+    siteId: null,
+    sites: [
+      { id: ID(800), key: "BV", name: "Dream Petroleum BV" },
+      { id: ID(801), key: "CORPORATE", name: "Dream Petroleum" },
+    ],
+    production: false,
     blockers: ["DP-298: legal review of DOCUMENT_REQUEST_NOTICE 2026-11-12.en"],
     permissions,
   };
@@ -183,10 +194,25 @@ describe("DP-298: legal text helpers", () => {
     const current = version();
     const draft = version({ id: ID(2), version: null, status: "DRAFT" });
     // A current version with a draft: no second draft; review of the current one with publish.
+    // ML-ADMIN-B (B8): a draft not yet sent for approval is sent first; no approval offered.
     expect(view.legalTextActions({ current, draft }, ALL)).toEqual({
       current: ["review"],
-      draft: ["edit", "publish", "review", "delete"],
+      draft: ["edit", "submit", "publish", "delete"],
     });
+    const sent = { ...draft, reviewRequestedAt: AT, reviewRequestedBy: PERSON };
+    expect(view.legalTextActions({ current, draft: sent }, ALL).draft).toEqual([
+      "edit",
+      "review",
+      "requestChanges",
+      "publish",
+      "delete",
+    ]);
+    // An approved draft can still be sent back (its approval is then withdrawn).
+    const ok = { ...draft, legalReview: "APPROVED" as const };
+    expect(view.legalTextActions({ current, draft: ok }, READ_PUBLISH).draft).toEqual([
+      "requestChanges",
+      "publish",
+    ]);
     // Without a draft: a new draft from the current version (edit only).
     expect(view.legalTextActions({ current, draft: null }, NONE_PUBLISH)).toEqual({
       current: ["newDraft"],
@@ -194,11 +220,11 @@ describe("DP-298: legal text helpers", () => {
     });
     expect(view.legalTextActions({ current, draft }, NONE_PUBLISH)).toEqual({
       current: [],
-      draft: ["edit", "delete"],
+      draft: ["edit", "submit", "delete"],
     });
     expect(view.legalTextActions({ current, draft }, READ_PUBLISH)).toEqual({
       current: ["review"],
-      draft: ["publish", "review"],
+      draft: ["publish"],
     });
     // An approved version needs no second review.
     const approved = version({ legalReview: "APPROVED" });
@@ -346,6 +372,7 @@ describe("DP-298: browser client", () => {
       locale: "nl",
       text: "Tekst",
       reviewNote: null,
+      siteId: null,
       translatesId: ID(1),
     });
     await client.updateLegalTextDraft(ID(2), { text: "Tekst 2", reviewNote: "x", revision: 3 });
@@ -353,6 +380,10 @@ describe("DP-298: browser client", () => {
     await client.publishLegalText(ID(2), SHA);
     await client.approveLegalReview(ID(2), SHA);
     await client.getLegalTextVersion(ID(2));
+    // ML-ADMIN-B (B8): the approval workflow's calls.
+    await client.submitLegalText(ID(2), SHA, "Please check");
+    await client.requestLegalChanges(ID(2), SHA, "Wording");
+    await client.restoreLegalText(ID(1), SHA, null);
     await client.withdrawLeadConsent(ID(3), "MARKETING_EMAIL", { channel: "EMAIL" });
     await client.revokeAiDataTerms("OPENAI");
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
@@ -362,15 +393,21 @@ describe("DP-298: browser client", () => {
       `POST ${LEGAL_TEXTS_API}/versions/${ID(2)}/publish`,
       `POST ${LEGAL_TEXTS_API}/versions/${ID(2)}/legal-review`,
       `GET ${LEGAL_TEXTS_API}/versions/${ID(2)}`,
+      `POST ${LEGAL_TEXTS_API}/drafts/${ID(2)}/submit`,
+      `POST ${LEGAL_TEXTS_API}/drafts/${ID(2)}/request-changes`,
+      `POST ${LEGAL_TEXTS_API}/versions/${ID(1)}/restore`,
       `POST /api/v1/admin/leads/${ID(3)}/consents/MARKETING_EMAIL/withdraw`,
       `POST ${AI_API}/providers/OPENAI/data-terms/revoke`,
     ]);
     expect(JSON.parse(calls[1]!.body!)).toEqual({ text: "Tekst 2", reviewNote: "x", revision: 3 });
     expect(JSON.parse(calls[3]!.body!)).toEqual({ sha256: SHA });
-    expect(JSON.parse(calls[4]!.body!)).toEqual({ sha256: SHA });
+    expect(JSON.parse(calls[4]!.body!)).toEqual({ sha256: SHA, note: null });
     expect(calls[2]!.body).toBeUndefined();
     expect(calls[5]!.body).toBeUndefined();
-    expect(JSON.parse(calls[6]!.body!)).toEqual({ channel: "EMAIL" });
+    expect(JSON.parse(calls[6]!.body!)).toEqual({ sha256: SHA, note: "Please check" });
+    expect(JSON.parse(calls[7]!.body!)).toEqual({ sha256: SHA, note: "Wording" });
+    expect(JSON.parse(calls[8]!.body!)).toEqual({ sha256: SHA, note: null });
+    expect(JSON.parse(calls[9]!.body!)).toEqual({ channel: "EMAIL" });
   });
 
   it("returns the refusal with its status and rule", async () => {

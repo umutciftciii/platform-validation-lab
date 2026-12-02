@@ -5409,6 +5409,262 @@ describe("DP-306 legal text placeholders (ADR-031 D1)", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// ML-ADMIN-B (DP-437 B7/B8): legal texts per site and their approval history — a Corporate-only
+// draft is submitted, sent back, approved and published; the history is append-only; an earlier
+// version can be restored as a new version; BV and the shared texts never see it.
+// ---------------------------------------------------------------------------------------------
+
+describe("ML-ADMIN-B legal texts per site and their approval (DP-437)", () => {
+  const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+  let god: Staff;
+  let sales: Staff;
+  async function call(who: Staff, method: string, p: string, body?: unknown): Promise<Res> {
+    const headers: Record<string, string> = {
+      "x-dp-proxy-key": TEST_KEYS.admin,
+      "x-dp-client-ip": "10.20.30.43",
+      cookie: `__Host-dp_admin_session=${who.token}`,
+    };
+    if (method !== "GET") headers["origin"] = ADMIN_ORIGIN;
+    if (body !== undefined) headers["content-type"] = "application/json";
+    return parse(
+      await fetch(`${base}/api/v1/admin${p}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+    );
+  }
+  const version = (res: Res) => {
+    expect(res.status, JSON.stringify(res.body).slice(0, 800)).toBeLessThan(300);
+    return LegalTextVersionResponseSchema.parse(res.body).version;
+  };
+  const overview = async (site?: string) =>
+    LegalTextsOverviewSchema.parse(
+      (await call(root, "GET", `/legal-texts${site ? `?site=${site}` : ""}`)).body,
+    );
+  const cell = (o: Awaited<ReturnType<typeof overview>>, locale: string) =>
+    o.documents.find((d) => d.key === "CONTACT_NOTICE")?.locales.find((l) => l.locale === locale);
+  // Test wording only (German is a closed test language; never a real company text).
+  const TEXT_A = "[DE-TEST] Kontakthinweis A der Testumgebung (ML-ADMIN-B).";
+  const TEXT_B = "[DE-TEST] Kontakthinweis B der Testumgebung (ML-ADMIN-B).";
+  let first: string;
+
+  beforeAll(async () => {
+    const designated = await owner.systemOwner.findFirstOrThrow({ select: { userId: true } });
+    god = await staff("mlb-god", [], root.userId, designated.userId);
+    sales = await staff("mlb-sales", [], root.userId, undefined, { memberships: [COM] });
+    await assignRole(sales, "sales_crm_user", COM);
+  });
+
+  it("a site's own draft: submit, changes requested, resubmit, approve, publish — each step recorded", async () => {
+    expectError(
+      await call(sales, "POST", "/legal-texts/drafts", {
+        key: "CONTACT_NOTICE",
+        locale: "de",
+        text: TEXT_A,
+        siteId: COM,
+      }),
+      403,
+      "FORBIDDEN",
+    );
+    expectError(
+      await call(root, "POST", "/legal-texts/drafts", {
+        key: "CONTACT_NOTICE",
+        locale: "de",
+        text: TEXT_A,
+        siteId: randomUUID(),
+      }),
+      404,
+      "NOT_FOUND",
+    );
+    const draft = version(
+      await call(root, "POST", "/legal-texts/drafts", {
+        key: "CONTACT_NOTICE",
+        locale: "de",
+        text: TEXT_A,
+        reviewNote: "Test",
+        siteId: COM,
+      }),
+    );
+    expect(draft).toMatchObject({
+      status: "DRAFT",
+      siteId: COM,
+      origin: "manual",
+      reviewRequestedAt: null,
+    });
+    first = draft.id;
+    // Approval needs a request first; only the publisher may approve.
+    expectError(
+      await call(god, "POST", `/legal-texts/versions/${draft.id}/legal-review`, {
+        sha256: sha(TEXT_A),
+      }),
+      409,
+      "CONFLICT_STATE",
+      { path: "legalReview", rule: "not_submitted" },
+    );
+    expectError(
+      await call(root, "POST", `/legal-texts/drafts/${draft.id}/submit`, {
+        sha256: "a".repeat(64),
+      }),
+      409,
+      "CONFLICT_STATE",
+      { path: "sha256", rule: "stale" },
+    );
+    const sent = version(
+      await call(root, "POST", `/legal-texts/drafts/${draft.id}/submit`, {
+        sha256: sha(TEXT_A),
+        note: "Please check",
+      }),
+    );
+    expect(sent.reviewRequestedAt).not.toBeNull();
+    expect(sent.reviewRequestedBy?.id).toBe(root.userId);
+    // Its approval history is kept: a submitted draft is not deleted.
+    expectError(
+      await call(root, "DELETE", `/legal-texts/drafts/${draft.id}`),
+      409,
+      "CONFLICT_STATE",
+      { path: "version", rule: "has_history" },
+    );
+    expectError(
+      await call(root, "POST", `/legal-texts/drafts/${draft.id}/submit`, { sha256: sha(TEXT_A) }),
+      409,
+      "CONFLICT_STATE",
+      { path: "legalReview", rule: "already_submitted" },
+    );
+    expectError(
+      await call(root, "POST", `/legal-texts/versions/${draft.id}/legal-review`, {
+        sha256: sha(TEXT_A),
+      }),
+      403,
+      "FORBIDDEN",
+    );
+    expectError(
+      await call(god, "POST", `/legal-texts/drafts/${draft.id}/request-changes`, {
+        sha256: sha(TEXT_A),
+      }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    const back = version(
+      await call(god, "POST", `/legal-texts/drafts/${draft.id}/request-changes`, {
+        sha256: sha(TEXT_A),
+        note: "Wording",
+      }),
+    );
+    expect(back).toMatchObject({ reviewRequestedAt: null, legalReview: "REQUIRED" });
+    version(
+      await call(root, "POST", `/legal-texts/drafts/${draft.id}/submit`, { sha256: sha(TEXT_A) }),
+    );
+    const approved = version(
+      await call(god, "POST", `/legal-texts/versions/${draft.id}/legal-review`, {
+        sha256: sha(TEXT_A),
+        note: "Checked",
+      }),
+    );
+    expect(approved).toMatchObject({ legalReview: "APPROVED" });
+    expect(approved.reviewApprovedBy?.id).toBe(god.userId);
+    const published = version(
+      await call(god, "POST", `/legal-texts/versions/${draft.id}/publish`, { sha256: sha(TEXT_A) }),
+    );
+    expect(published).toMatchObject({ status: "PUBLISHED", siteId: COM, legalReview: "APPROVED" });
+    expect(published.version).toMatch(/\.de$/);
+    expect(published.events.map((e) => e.action)).toEqual([
+      "SUBMITTED",
+      "CHANGES_REQUESTED",
+      "SUBMITTED",
+      "APPROVED",
+      "PUBLISHED",
+    ]);
+    expect(published.events.find((e) => e.action === "CHANGES_REQUESTED")?.note).toBe("Wording");
+    expect(published.events.every((e) => e.sha256 === sha(TEXT_A))).toBe(true);
+    for (const action of [
+      "legal_text.review_requested",
+      "legal_text.changes_requested",
+      "legal_text.review_approved",
+    ]) {
+      const ev = await owner.auditEvent.findFirst({ where: { action, resourceId: draft.id } });
+      expect(ev, action).not.toBeNull();
+      expect(JSON.stringify(ev?.metadata)).not.toContain("Kontakthinweis");
+    }
+  });
+
+  it("keeps the scopes apart: Corporate's own version; BV and the shared texts unchanged", async () => {
+    const com = cell(await overview(COM), "de");
+    expect(com?.current?.siteId).toBe(COM);
+    expect(com?.inherited).toBe(false);
+    expect(cell(await overview(BV), "de")?.current ?? null).toBeNull();
+    expect(cell(await overview(), "de")?.current ?? null).toBeNull();
+    const bv = await parse(
+      await fetch(`${base}/api/v1/public/legal-texts`, { headers: { "x-dp-proxy-key": KEY.bv } }),
+    );
+    expect(JSON.stringify(bv.body)).not.toContain("[DE-TEST]");
+    // A view of a site the viewer cannot see is not found.
+    expectError(await call(sales, "GET", `/legal-texts?site=${COM}`), 403, "FORBIDDEN");
+    expectError(await call(root, "GET", `/legal-texts?site=${randomUUID()}`), 404, "NOT_FOUND");
+  });
+
+  it("restores an earlier version as a new one (approval carried for the same words); the current one cannot be restored", async () => {
+    const draft = version(
+      await call(root, "POST", "/legal-texts/drafts", {
+        key: "CONTACT_NOTICE",
+        locale: "de",
+        text: TEXT_B,
+        siteId: COM,
+      }),
+    );
+    // Not production: publication without an approval is allowed here (production refuses it).
+    const b = version(
+      await call(god, "POST", `/legal-texts/versions/${draft.id}/publish`, { sha256: sha(TEXT_B) }),
+    );
+    expect(b.legalReview).toBe("REQUIRED");
+    expectError(
+      await call(root, "POST", `/legal-texts/versions/${first}/restore`, { sha256: sha(TEXT_A) }),
+      403,
+      "FORBIDDEN",
+    );
+    expectError(
+      await call(god, "POST", `/legal-texts/versions/${b.id}/restore`, { sha256: sha(TEXT_B) }),
+      409,
+      "CONFLICT_STATE",
+      { path: "version", rule: "is_current" },
+    );
+    const restored = version(
+      await call(god, "POST", `/legal-texts/versions/${first}/restore`, {
+        sha256: sha(TEXT_A),
+        note: "Back to A",
+      }),
+    );
+    expect(restored).toMatchObject({
+      status: "PUBLISHED",
+      siteId: COM,
+      sha256: sha(TEXT_A),
+      legalReview: "APPROVED",
+    });
+    expect(restored.id).not.toBe(first);
+    expect(restored.events).toHaveLength(1);
+    expect(restored.events[0]).toMatchObject({ action: "RESTORED", note: "Back to A" });
+    expect(restored.events[0]?.restoredFromVersion).toMatch(/\.de$/);
+    expect(cell(await overview(COM), "de")?.current?.id).toBe(restored.id);
+    // The earlier version is kept unchanged, with its own history.
+    const old = version(await call(root, "GET", `/legal-texts/versions/${first}`));
+    expect(old.events.map((e) => e.action)).toContain("PUBLISHED");
+    const history = await call(root, "GET", `/legal-texts/documents/CONTACT_NOTICE/de?site=${COM}`);
+    expect(history.status).toBe(200);
+    expect((history.body.versions as unknown[]).length).toBe(3);
+  });
+
+  it("keeps the approval history append-only for the application role", async () => {
+    const ev = await owner.legalTextReviewEvent.findFirstOrThrow({ where: { versionId: first } });
+    await expect(
+      asApp.legalTextReviewEvent.update({ where: { id: ev.id }, data: { note: "x" } }),
+    ).rejects.toThrow(/permission denied/i);
+    await expect(asApp.legalTextReviewEvent.delete({ where: { id: ev.id } })).rejects.toThrow(
+      /permission denied/i,
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
 // COM-4: the dreampetroleum.com contact form → CRM. The corporate site's server forwards the
 // shared contact form with its own proxy key: the lead is the CORPORATE site's, its source is
 // CONTACT_FORM, the notice version is stored with the message, the site's staff see it and BV's

@@ -156,8 +156,15 @@ export const AdminSiteSchema = z.strictObject({
   /** ML-ADMIN-A: the language a visitor gets at `/` (`SiteLocale.publicDefault`). */
   publicDefaultLocale: z.string(),
   locales: z.array(SiteLocaleSchema),
-  /** ML-ADMIN-A: the languages the public site has a UI for (`PUBLIC_UI_LOCALES`). */
+  /**
+   * ML-ADMIN-B (DP-437 B6): the languages whose interface dictionary is complete (the source, and
+   * every language without a missing key): only these can be made public or the visitor default.
+   */
   uiLocales: z.array(z.string()),
+  /** B6: per language, the interface keys still missing (0 for complete languages). */
+  uiMissing: z.record(z.string(), z.number().int().nonnegative()),
+  /** B6: per language, whether the legal texts of the forms are published for this site. */
+  legalForms: z.record(z.string(), z.boolean()),
 });
 export type AdminSite = z.infer<typeof AdminSiteSchema>;
 
@@ -215,7 +222,7 @@ export type AdminSiteLocaleVisibilityResponse = z.infer<
 //  - `is_default`: the public default is never disabled or hidden (choose another one first);
 //  - `is_public`: a public language is hidden before it is disabled;
 //  - `not_enabled` / `not_public`: the public default must be enabled and public;
-//  - `ui_unavailable`: the public site has no UI for the language yet (`PUBLIC_UI_LOCALES`);
+//  - `ui_unavailable`: the language's interface dictionary still misses keys (ML-ADMIN-B, DP-437);
 //  - `order`: the order is not exactly the site's languages, each once;
 //  - `changed`: a concurrent change won; reload and try again.
 
@@ -270,13 +277,21 @@ export type AdminSiteLocaleOrderRequest = z.infer<typeof AdminSiteLocaleOrderReq
  *    translation was made; `current`: translated from the current source;
  *  - `reviewPending` / `reviewed`: AI drafts with their review mark (NL-1);
  *  - the source language itself answers 409 `locale:is_source` (it is the reference).
- * Kinds the packages do not hold yet (UI dictionary, legal texts) are listed in `notCovered`
- * (ML-ADMIN-B).
+ * ML-ADMIN-B (DP-437 B9): `ui` counts the interface keys, `legal` the form texts and the
+ * privacy policy of the language; `notCovered` stays for compatibility and is empty.
  */
 export const adminSiteLocaleCompletenessApi = (siteId: string, locale: string): string =>
   `${adminSiteLocalesApi(siteId)}/${encodeURIComponent(locale)}/completeness`;
 
-export const CompletenessKindSchema = z.enum(["cms", "listing", "category", "spec", "image"]);
+export const CompletenessKindSchema = z.enum([
+  "cms",
+  "listing",
+  "category",
+  "spec",
+  "image",
+  "ui",
+  "legal",
+]);
 export type CompletenessKind = z.infer<typeof CompletenessKindSchema>;
 
 export const CompletenessCountsSchema = z.strictObject({

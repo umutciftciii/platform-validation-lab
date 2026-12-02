@@ -32,6 +32,7 @@ import {
   type CmsPublicNews,
   type CmsPublicPage,
   type PublicSiteLocalesResponse,
+  type PublicUiTextsResponse,
 } from "@dream/contracts";
 import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
 import { ApiError } from "../iam/http/api-error.js";
@@ -48,6 +49,7 @@ import {
 } from "./cms-content.js";
 import { resolvePublicMenus } from "./menu-links.js";
 import { publicLocaleSet, publicSiteLocales } from "./site-locales.js";
+import { uiPairs } from "../ui-texts/ui-texts.js";
 
 /** "/", "/<slug>" or a news article "/news/<slug>" (DP-020). */
 const PATH = /^\/(news\/[a-z0-9]+(-[a-z0-9]+)*|([a-z0-9]+(-[a-z0-9]+)*)?)$/;
@@ -145,6 +147,25 @@ export class PublicCmsService {
   async locales(ctx: RequestContext): Promise<PublicSiteLocalesResponse> {
     const site = await this.sites.begin(ctx);
     return publicSiteLocales(site.db, site.siteId);
+  }
+
+  /** ML-ADMIN-B (DP-437 B3): a public language's interface texts and the source texts. */
+  async uiTexts(ctx: RequestContext, rawLocale: unknown): Promise<PublicUiTextsResponse> {
+    const site = await this.sites.begin(ctx);
+    const { sourceLocale, locales } = await publicSiteLocales(site.db, site.siteId);
+    const locale = typeof rawLocale === "string" && rawLocale !== "" ? rawLocale : sourceLocale;
+    if (!locales.some((l) => l.locale === locale)) throw new ApiError("NOT_FOUND");
+    const pairs = await uiPairs(site.db, site.siteId, sourceLocale, locale, site.siteKey);
+    const source = Object.fromEntries(pairs.map((p) => [p.key, p.source.value]));
+    const texts =
+      locale === sourceLocale
+        ? source
+        : Object.fromEntries(
+            pairs
+              .filter((p) => p.target)
+              .map((p) => [p.key, (p.target as { value: string }).value]),
+          );
+    return { locale, sourceLocale, texts, source };
   }
 
   async page(ctx: RequestContext, rawPath: unknown, rawLocale?: unknown): Promise<CmsPublicBundle> {

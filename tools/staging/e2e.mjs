@@ -215,6 +215,46 @@ async function waitFor(page, expr, ms = 20000) {
   }
 }
 
+/**
+ * ML-ADMIN-B (DP-437): what a visitor gets from a page, for comparing a page before and after a
+ * change. Raw HTML is no fingerprint: with streamed SSR the hidden `S:n` segments and Suspense
+ * fallbacks arrive in a different order and at a different stage on every request, so equal pages
+ * hashed differently (the false FAILs of the ML-ADMIN-A acceptance). This reads the page in the
+ * browser after the stream has completed (no `div[hidden][id^="S:"]` left, no pending `B:`
+ * template) and returns its language, title, description, canonical, hreflang alternates, h1, the
+ * main text and the main links. `skip` drops head links that must change (e.g. "x-default").
+ */
+async function renderedPage(page, url, skip = []) {
+  const st = await page.go(url, 800);
+  await waitFor(
+    page,
+    `!document.querySelector('div[hidden][id^="S:"]') && !document.querySelector('template[id^="B:"]')`,
+    20000,
+  );
+  const view = await page.eval(`(() => {
+    const abs = (h) => (h ?? '').replace(/^https?:\\/\\/[^/]+/, '');
+    const main = document.querySelector('main') ?? document.body;
+    return {
+      lang: document.documentElement.lang,
+      title: document.title,
+      description: document.querySelector('meta[name="description"]')?.content ?? null,
+      canonical: abs(document.querySelector('link[rel="canonical"]')?.getAttribute('href')),
+      alternates: [...document.querySelectorAll('link[rel="alternate"][hreflang]')]
+        .map((l) => l.getAttribute('hreflang') + ' ' + abs(l.getAttribute('href'))).sort(),
+      h1: document.querySelector('h1')?.textContent.trim() ?? null,
+      text: (main.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+      links: [...main.querySelectorAll('a[href]')].map((a) => abs(a.getAttribute('href'))).sort(),
+    };
+  })()`);
+  view.alternates = view.alternates.filter((a) => !skip.some((k) => a.startsWith(`${k} `)));
+  return { status: st, ...view };
+}
+
+/** Which fields of two `renderedPage` answers differ (empty: the same page for a visitor). */
+function pageDiff(a, b) {
+  return Object.keys({ ...a, ...b }).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+}
+
 async function loginUi(page, user, lang = "en") {
   await page.send("Network.setCookie", {
     name: "dp-admin-locale",

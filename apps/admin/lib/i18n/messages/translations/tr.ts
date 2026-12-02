@@ -25,6 +25,12 @@ export const translationPackages: Messages["translationPackages"] = {
     cmsHint: "Sayfalar, makaleler, menüler ve parçalar; başlıkları, adresleri ve SEO metinleriyle.",
     catalogHint:
       "Ürün sayfası metinleri ve SEO metinleri, kategoriler, özellik adları ve görsel alternatif metinleri.",
+    ui: "Arayüz metinleri",
+    uiHint:
+      "Public sitenin menüleri, düğmeleri, form etiketleri, hata mesajları ve ekran okuyucu metinleri. İçe aktarım yaklaşık bir dakika içinde sitede görünür.",
+    legal: "Hukuki metinler",
+    legalHint:
+      "Gizlilik politikası ve form bildirimleri. İçe aktarım yalnızca taslak oluşturur veya değiştirir: yayın için hukuki onay gerekir.",
     noRead: "Bu sitede bu bölümü okuma yetkiniz yok.",
   },
   export: {
@@ -118,6 +124,8 @@ export const translationPackages: Messages["translationPackages"] = {
     categories: "Kategoriler",
     specs: "Özellikler",
     images: "Görseller",
+    uiTexts: "Arayüz metinleri",
+    legalDrafts: "Hukuki metin taslakları",
   },
   table: {
     status: "Sonuç",
@@ -249,6 +257,8 @@ export const translationPackages: Messages["translationPackages"] = {
       category: "Kategoriler",
       spec: "Teknik özellik adları",
       image: "Görsel alt metinleri",
+      ui: "Arayüz metinleri",
+      legal: "Hukuki metin taslakları",
     },
     pendingCol: "Bekleyen",
     reviewedCol: "İncelenen",

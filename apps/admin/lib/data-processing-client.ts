@@ -120,9 +120,31 @@ export const publishLegalText = (id: string, sha256: string) =>
   });
 
 /** Records that a legal reviewer approved these exact words; sensitive: step-up. */
-export const approveLegalReview = (id: string, sha256: string) =>
+export const approveLegalReview = (id: string, sha256: string, note: string | null = null) =>
   call<LegalTextVersionResponse>("POST", `${LEGAL_TEXTS_API}/versions/${enc(id)}/legal-review`, {
     sha256,
+    note,
+  });
+
+/** ML-ADMIN-B (B8): sends a draft (these exact words) for legal approval. */
+export const submitLegalText = (id: string, sha256: string, note: string | null) =>
+  call<LegalTextVersionResponse>("POST", `${LEGAL_TEXTS_API}/drafts/${enc(id)}/submit`, {
+    sha256,
+    note,
+  });
+
+/** B8: sends a draft back to its editors with a note (not approved). */
+export const requestLegalChanges = (id: string, sha256: string, note: string) =>
+  call<LegalTextVersionResponse>("POST", `${LEGAL_TEXTS_API}/drafts/${enc(id)}/request-changes`, {
+    sha256,
+    note,
+  });
+
+/** B8: publishes an earlier version's text again as a new version; sensitive: step-up. */
+export const restoreLegalText = (id: string, sha256: string, note: string | null) =>
+  call<LegalTextVersionResponse>("POST", `${LEGAL_TEXTS_API}/versions/${enc(id)}/restore`, {
+    sha256,
+    note,
   });
 
 // --- lead consents ------------------------------------------------------------------------------

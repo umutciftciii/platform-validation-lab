@@ -39,8 +39,13 @@ function detail(preview: LegalTextVersionDetail["preview"]): LegalTextVersionDet
     reviewApprovedAt: null,
     reviewApprovedBy: null,
     revision: 1,
+    siteId: null,
+    reviewRequestedAt: null,
+    reviewRequestedBy: null,
+    origin: "manual",
     text: "Write to {privacyEmail}.",
     preview,
+    events: [],
   };
 }
 

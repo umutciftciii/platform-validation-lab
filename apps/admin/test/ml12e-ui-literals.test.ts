@@ -89,7 +89,8 @@ describe("Leads, Staff, Owner, Overview: no hard-coded UI text (ML-12e)", () => 
       // DP-391: + app/(console)/owner/email-sending, components/owner/email-sending.tsx.
       owner: 9,
       // ADM-1: − lib/demo-data.ts; + the audit log and Sites pages and lib/audit-view.ts.
-      dashboard: 13,
+      // ML-ADMIN-B: + app/(console)/sites/[siteId]/ui-texts/[locale]/page.tsx.
+      dashboard: 14,
     });
   });
 

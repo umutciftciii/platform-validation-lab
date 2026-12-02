@@ -40,7 +40,7 @@ export function sitemapUrls(
   const shown = (locale: string, kind: PublicSitemapEntry["kind"]): locale is RouteLocale =>
     isRouteLocale(locale) &&
     visible.has(locale) &&
-    (!CATALOGUE_KINDS.includes(kind) || CATALOGUE_LOCALES.includes(locale));
+    (!CATALOGUE_KINDS.includes(kind) || CATALOGUE_LOCALES().includes(locale));
   const listed = entries.filter((e) => shown(e.locale, e.kind));
   const keys = new Set(listed.map((e) => `${e.locale} ${e.path}`));
   const seen = new Set<string>();

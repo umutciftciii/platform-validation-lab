@@ -79,6 +79,7 @@ describe("DP-306 production gate", () => {
   let n = 0;
   const row = (p: Partial<PublishedRow> & Pick<PublishedRow, "key" | "version">): PublishedRow => ({
     id: `00000000-0000-7000-8000-${String(++n).padStart(12, "0")}`,
+    siteId: null,
     locale: "en",
     legalReview: "APPROVED",
     text: "t",

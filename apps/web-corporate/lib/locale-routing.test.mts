@@ -5,7 +5,11 @@ import { describe, it } from "node:test";
 
 import {
   DEFAULT_LOCALE,
-  ROUTE_LOCALES,
+  PREBUILT_LOCALES,
+  isRouteLocale,
+  languageName,
+  ogLocale,
+  registerSiteLocales,
   languageOptions,
   localePath,
   localizeHref,
@@ -16,8 +20,8 @@ import {
 } from "./locale-routing.ts";
 
 describe("corporate locales", () => {
-  it("has routes for English and Turkish, English the default (contract 3.2 b, owner K3)", () => {
-    assert.deepEqual([...ROUTE_LOCALES], ["en", "tr"]);
+  it("is built with English and Turkish, English the default (contract 3.2 b, owner K3)", () => {
+    assert.deepEqual([...PREBUILT_LOCALES], ["en", "tr"]);
     assert.equal(DEFAULT_LOCALE, "en");
   });
 
@@ -78,5 +82,22 @@ describe("corporate locales", () => {
     assert.equal(open[1]?.href, "/tr/hakkimizda");
     // Without a counterpart the other language's home, never a guessed address.
     assert.equal(languageOptions("en", ["en", "tr"])[1]?.href, "/tr");
+  });
+
+  it("ML-ADMIN-B (B5): a public language becomes a route language and joins the selector", () => {
+    assert.equal(isRouteLocale("de"), false);
+    registerSiteLocales(["de", "api"]);
+    assert.equal(isRouteLocale("de"), true);
+    assert.equal(isRouteLocale("api"), false);
+    assert.equal(languageName("de"), "Deutsch");
+    assert.equal(ogLocale("de"), "de_DE");
+    assert.deepEqual(
+      languageOptions("en", ["en", "de"]).map((o) => [o.locale, o.label, o.href]),
+      [
+        ["en", "English", "/en"],
+        ["tr", "Türkçe", null],
+        ["de", "Deutsch", "/de"],
+      ],
+    );
   });
 });

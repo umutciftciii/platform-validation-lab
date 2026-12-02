@@ -2,8 +2,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { dictionary } from "./i18n.ts";
-import { ROUTE_LOCALES } from "./locale-routing.ts";
+import { UI_FORM_SECTIONS, UI_TEXT_SEED, flattenDictionary } from "@dream/contracts";
+
+import {
+  FORM_SECTIONS,
+  clearLiveTexts,
+  dictionary,
+  setLiveTexts,
+  uiFormsComplete,
+} from "./i18n.ts";
+import { PREBUILT_LOCALES as ROUTE_LOCALES } from "./locale-routing.ts";
 
 function keys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) return [prefix];
@@ -39,5 +47,36 @@ describe("interpolate (COM-2a)", () => {
     for (const locale of ROUTE_LOCALES) {
       assert.match(dictionary(locale).openSubmenu, /\{label\}/, locale);
     }
+  });
+});
+
+// ML-ADMIN-B (DP-437, B2–B4): the dictionaries as data.
+describe("interface texts as data (ML-ADMIN-B)", () => {
+  it("the generated seed equals the code dictionaries word for word (lossless move)", () => {
+    const seed = UI_TEXT_SEED.CORPORATE;
+    assert.equal(seed.sourceLocale, "en");
+    assert.deepEqual(seed.locales["en"], flattenDictionary(dictionary("en")));
+    assert.deepEqual(seed.locales["tr"], flattenDictionary(dictionary("tr")));
+    assert.deepEqual(Object.keys(seed.locales).sort(), ["en", "tr"]);
+  });
+
+  it("the form sections are the contract's", () => {
+    assert.deepEqual([...FORM_SECTIONS], [...UI_FORM_SECTIONS.CORPORATE]);
+  });
+
+  it("a live language: own text, else source; a missing form key closes its form", () => {
+    clearLiveTexts();
+    const source = flattenDictionary(dictionary("en"));
+    const texts: Record<string, string> = { ...source, "notFound.title": "Seite nicht gefunden" };
+    delete texts["contactForm.send"];
+    assert.equal(setLiveTexts("de", "en", texts, source), false);
+    assert.equal(dictionary("de").notFound.title, "Seite nicht gefunden");
+    assert.equal(dictionary("de").contactForm.send, dictionary("en").contactForm.send);
+    assert.equal(uiFormsComplete("de"), false);
+    assert.equal(setLiveTexts("de", "en", source, source), true);
+    assert.equal(uiFormsComplete("de"), true);
+    assert.equal(uiFormsComplete("tr"), true);
+    assert.equal(uiFormsComplete("fr"), false);
+    clearLiveTexts();
   });
 });

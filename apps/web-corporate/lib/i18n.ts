@@ -9,6 +9,12 @@
  * is gone: the home page is the CMS page `corporate.home`.
  *
  * Pure (no Next.js, no `@/` imports) so `node --test` runs it as is.
+ *
+ * ML-ADMIN-B (DP-437, docs/i18n/ml-admin-b-design.md B3/B4): the texts are data (`SiteUiText`).
+ * The server reads them per language (lib/ui-texts-api.ts `ensureUi`, cached 30 s) and stores the
+ * built dictionary here (`setLiveTexts`); `dictionary(locale)` answers the live one, else the
+ * bundled one of the language, else English. `uiFormsComplete(locale)` is false while a form key
+ * (contact form, privacy, cookies) is missing in the language: its form stays closed.
  */
 import type { RouteLocale } from "./locale-routing.ts";
 
@@ -310,10 +316,65 @@ const TR: SiteDictionary = {
   home: { areas: "Faaliyet alanları", areaOf: "{n} / {total}", latest: "Son yazılar" },
 };
 
-const DICTIONARIES: Record<RouteLocale, SiteDictionary> = { en: EN, tr: TR };
+const DICTIONARIES: Record<string, SiteDictionary> = { en: EN, tr: TR };
+
+/** B4: the sections whose words must exist in the page's language (as `UI_FORM_SECTIONS.CORPORATE`). */
+export const FORM_SECTIONS: readonly string[] = ["contactForm", "privacy", "cookies"];
+
+interface Live {
+  dictionary: SiteDictionary;
+  formsComplete: boolean;
+}
+
+const live = new Map<string, Live>();
+
+function rebuild<T>(skeleton: T, pick: (key: string, code: string) => string, prefix = ""): T {
+  if (typeof skeleton === "string") return pick(prefix, skeleton) as T;
+  if (skeleton === null || typeof skeleton !== "object") return skeleton;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(skeleton as Record<string, unknown>)) {
+    out[k] = rebuild(v, pick, prefix ? `${prefix}.${k}` : k);
+  }
+  return out as T;
+}
+
+/**
+ * Builds and stores a language's live dictionary from the API's answer (own text, else source
+ * text, else code text); true when every form key has its own text (always for the source).
+ */
+export function setLiveTexts(
+  locale: string,
+  sourceLocale: string,
+  texts: Readonly<Record<string, string>>,
+  source: Readonly<Record<string, string>>,
+): boolean {
+  const isSource = locale === sourceLocale;
+  const own = isSource ? source : texts;
+  const skeleton = DICTIONARIES[locale] ?? EN;
+  const dict = rebuild(skeleton, (key, code) => own[key] ?? source[key] ?? code);
+  const formsComplete =
+    isSource ||
+    Object.keys(source).every(
+      (key) => !FORM_SECTIONS.includes(key.split(".")[0] ?? "") || key in texts,
+    );
+  live.set(locale, { dictionary: dict, formsComplete });
+  return formsComplete;
+}
+
+/** For tests: forget the live dictionaries. */
+export function clearLiveTexts(): void {
+  live.clear();
+}
 
 export function dictionary(locale: RouteLocale): SiteDictionary {
-  return DICTIONARIES[locale];
+  return live.get(locale)?.dictionary ?? DICTIONARIES[locale] ?? EN;
+}
+
+/** B4: whether the language's form may be shown (bundled languages are complete). */
+export function uiFormsComplete(locale: string): boolean {
+  const l = live.get(locale);
+  if (l) return l.formsComplete;
+  return locale in DICTIONARIES;
 }
 
 /** `{name}` placeholders filled from `values` (unknown names stay as they are). */

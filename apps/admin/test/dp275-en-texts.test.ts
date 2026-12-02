@@ -290,6 +290,10 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     const dp404 = (k: string) =>
       k.startsWith("notifications.") || k === "userMenu.notificationSettings";
     expect(Object.keys(before).filter(dp404)).toEqual([]);
+    // ML-ADMIN-B (DP-437) adds the interface-texts screen (Sites > Interface texts); its other
+    // new texts sit in modules the filters above cover (legal.*, translationPackages.*, sitesPage.*).
+    const mlAdminB = (k: string) => k.startsWith("uiTextsPage.");
+    expect(Object.keys(before).filter(mlAdminB)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -308,6 +312,7 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !e1(k) &&
           !dp391(k) &&
           !dp404(k) &&
+          !mlAdminB(k) &&
           !adm1Added(k),
       ),
     ).toEqual([

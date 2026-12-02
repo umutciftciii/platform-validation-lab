@@ -9,7 +9,7 @@
 import { PUBLIC_CMS_API, PublicSiteLocalesResponseSchema } from "@dream/contracts";
 
 import { apiGet } from "@/lib/api";
-import { DEFAULT_LOCALE } from "@/lib/locale-routing";
+import { DEFAULT_LOCALE, registerSiteLocales } from "@/lib/locale-routing";
 
 const TTL_MS = 30_000;
 interface LocaleAnswer {
@@ -36,7 +36,11 @@ async function fetchPublicLocales(): Promise<LocaleAnswer | null> {
 async function answer(now: number): Promise<LocaleAnswer | null> {
   if (cached && now - cached.at < TTL_MS) return cached;
   const fresh = await fetchPublicLocales();
-  if (fresh) cached = { at: now, ...fresh };
+  if (fresh) {
+    cached = { at: now, ...fresh };
+    // ML-ADMIN-B (B5): a public language is a route language from now on (in this module graph).
+    registerSiteLocales(fresh.locales);
+  }
   return fresh;
 }
 

@@ -28,7 +28,6 @@ import {
   AdminSiteLocaleVisibilityRequestSchema,
   LocaleTagSchema,
   MAX_SITE_LOCALES,
-  PUBLIC_UI_LOCALES,
   UuidSchema,
   isAddableLocaleTag,
   type AdminSite,
@@ -36,6 +35,7 @@ import {
   type AdminSiteLocaleCompletenessResponse,
   type AdminSitesResponse,
   type SiteLocale,
+  type UiSiteKey,
 } from "@dream/contracts";
 import { siteLocalesOf } from "../cms/site-locales.js";
 import { ApiError, parseBody } from "../iam/http/api-error.js";
@@ -43,20 +43,32 @@ import type { RequestContext } from "../iam/http/request-context.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
 import type { SiteScopedClient } from "../iam/site-scope.js";
 import { keepsOldAddress } from "../seo/redirects.js";
+import { loadPublishedTexts } from "../legal/published-texts.js";
 import { completenessOf } from "../translation-packages/completeness.js";
+import { uiMissingCounts } from "../ui-texts/ui-texts.js";
 
 export const SITE_READ = "site:read";
 export const SITE_MANAGE = "site:manage";
 const PLATFORM = { scope: "platform" } as const;
 
-type SiteKey = keyof typeof PUBLIC_UI_LOCALES;
 type Tx = Parameters<Parameters<SiteScopedClient["$transaction"]>[0]>[0];
 
 const conflict = (rule: string) => new ApiError("CONFLICT_STATE", [{ path: "locale", rule }]);
 
-/** The public site has a UI for the language (ML-ADMIN-B replaces the list with data, DP-437). */
-function uiAvailable(siteKey: string, locale: string): boolean {
-  return (PUBLIC_UI_LOCALES[siteKey as SiteKey] ?? []).includes(locale);
+/**
+ * ML-ADMIN-B (DP-437 B6): the public site can show the language — its interface dictionary has
+ * every key of the source (read inside the change's transaction).
+ */
+async function uiAvailable(
+  tx: Tx,
+  site: { id: string; key: string },
+  locales: readonly SiteLocale[],
+  locale: string,
+): Promise<boolean> {
+  const source = locales.find((l) => l.isDefault)?.locale;
+  if (!source) return false;
+  const missing = await uiMissingCounts(tx, site.id, source, [locale], site.key as UiSiteKey);
+  return (missing.get(locale) ?? 1) === 0;
 }
 
 interface ChangeFrame {
@@ -92,15 +104,29 @@ export class AdminSitesService {
       }),
       siteLocalesOf(db, ids),
     ]);
-    return rows.map((s) => {
-      const list = locales.get(s.id) ?? [];
-      return {
-        ...s,
-        publicDefaultLocale: list.find((l) => l.publicDefault)?.locale ?? s.defaultLocale,
-        locales: list,
-        uiLocales: [...(PUBLIC_UI_LOCALES[s.key as SiteKey] ?? [])],
-      };
-    });
+    return Promise.all(
+      rows.map(async (s) => {
+        const list = locales.get(s.id) ?? [];
+        const missing = await uiMissingCounts(
+          db,
+          s.id,
+          s.defaultLocale,
+          list.map((l) => l.locale),
+          s.key as UiSiteKey,
+        );
+        const legal = new Set((await loadPublishedTexts(db, s.id)).sets.map((x) => x.locale));
+        return {
+          ...s,
+          publicDefaultLocale: list.find((l) => l.publicDefault)?.locale ?? s.defaultLocale,
+          locales: list,
+          uiLocales: list.filter((l) => missing.get(l.locale) === 0).map((l) => l.locale),
+          uiMissing: Object.fromEntries(
+            list.map((l) => [l.locale, Math.min(missing.get(l.locale) ?? 0, 100_000)]),
+          ),
+          legalForms: Object.fromEntries(list.map((l) => [l.locale, legal.has(l.locale)])),
+        };
+      }),
+    );
   }
 
   // --- changes ---------------------------------------------------------------------------------
@@ -112,14 +138,16 @@ export class AdminSitesService {
     localeParam: unknown,
     body: unknown,
   ): Promise<AdminSiteChangeResponse> {
-    return this.change(ctx, siteIdParam, localeParam, async ({ tx, site, row, audit }) => {
+    return this.change(ctx, siteIdParam, localeParam, async ({ tx, site, locales, row, audit }) => {
       const input = parseBody(AdminSiteLocaleVisibilityRequestSchema, body);
       if (!row) throw new ApiError("NOT_FOUND");
       if (row.public === input.public) return false;
       if (row.publicDefault) throw conflict("is_default");
       if (row.isDefault) throw conflict("is_source");
       if (input.public && !row.enabled) throw conflict("not_enabled");
-      if (input.public && !uiAvailable(site.key, row.locale)) throw conflict("ui_unavailable");
+      if (input.public && !(await uiAvailable(tx, site, locales, row.locale))) {
+        throw conflict("ui_unavailable");
+      }
       await AdminSitesService.cas(tx, site.id, row, { public: input.public });
       await audit("site.locale_changed", {
         locale: row.locale,
@@ -198,7 +226,7 @@ export class AdminSitesService {
       if (row.publicDefault) return false;
       if (!row.enabled) throw conflict("not_enabled");
       if (!row.public) throw conflict("not_public");
-      if (!uiAvailable(site.key, row.locale)) throw conflict("ui_unavailable");
+      if (!(await uiAvailable(tx, site, locales, row.locale))) throw conflict("ui_unavailable");
       const current = locales.find((l) => l.publicDefault);
       // Old default off, new default on: the partial unique index allows this order, and the
       // deferred trigger checks "exactly one" at commit.
@@ -281,7 +309,7 @@ export class AdminSitesService {
       locale: locale.data,
       sourceLocale: source.locale,
       ...result,
-      notCovered: ["ui", "legal"],
+      notCovered: [],
     };
   }
 

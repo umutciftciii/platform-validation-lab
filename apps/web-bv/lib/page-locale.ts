@@ -8,11 +8,32 @@
  */
 import { locale as rootLocale } from "next/root-params";
 
-import { DEFAULT_LOCALE, isRouteLocale, localizeHref, type RouteLocale } from "@/lib/locale-routing";
+import {
+  DEFAULT_LOCALE,
+  isLocaleTag,
+  isRouteLocale,
+  localizeHref,
+  registerSiteLocales,
+  type RouteLocale,
+} from "@/lib/locale-routing";
+import { ensureUi } from "@/lib/ui-texts-api";
+
+/**
+ * ML-ADMIN-B (DP-437, B3/B5): the language of an address segment, made ready for rendering — its
+ * interface texts are current (`dictionary(locale)` answers them) and, as the API answers texts
+ * only for a public language, a language made public in the admin becomes a route language here
+ * without a deploy. Anything else is the default language. Every entry (layout, page, metadata,
+ * not-found) resolves its language through here: layouts and pages render in parallel.
+ */
+export async function readyLocale(value: string | null | undefined): Promise<RouteLocale> {
+  if (isLocaleTag(value) && (await ensureUi(value))) registerSiteLocales([value]);
+  if (isRouteLocale(value)) return value;
+  await ensureUi(DEFAULT_LOCALE);
+  return DEFAULT_LOCALE;
+}
 
 export async function pageLocale(): Promise<RouteLocale> {
-  const value = await rootLocale();
-  return isRouteLocale(value) ? value : DEFAULT_LOCALE;
+  return readyLocale(await rootLocale());
 }
 
 /** `localizeHref` for the page being rendered. */

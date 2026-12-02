@@ -30,6 +30,9 @@ import {
   deleteLegalTextDraft,
   getLegalTextVersion,
   publishLegalText,
+  requestLegalChanges,
+  restoreLegalText,
+  submitLegalText,
   updateLegalTextDraft,
   type DataProcessingCall,
 } from "../../lib/data-processing-client";
@@ -179,7 +182,22 @@ export function VersionMeta({ version: v }: { version: LegalTextVersionSummary }
     <div className="space-y-1.5 text-sm">
       <p className="flex flex-wrap items-center gap-2">
         <StatusPill tone={REVIEW_TONE[v.legalReview]}>{reviewLabel(v.legalReview, t)}</StatusPill>
+        {v.origin !== "manual" ? (
+          <StatusPill key="origin" tone={v.origin === "ai_draft" ? "amber" : "neutral"}>
+            {t(`legal.texts.workflow.origin.${v.origin}`)}
+          </StatusPill>
+        ) : null}
       </p>
+      {v.reviewRequestedAt ? (
+        <p key="requested" className="text-ink-2">
+          {v.reviewRequestedBy
+            ? t("legal.texts.workflow.requested", {
+                name: v.reviewRequestedBy.displayName,
+                date: date(v.reviewRequestedAt),
+              })
+            : t("legal.texts.workflow.requestedAt", { date: date(v.reviewRequestedAt) })}
+        </p>
+      ) : null}
       {v.legalReview === "APPROVED" && v.reviewApprovedAt ? (
         <p key="approved" className="text-ink-2">
           {v.reviewApprovedBy
@@ -232,6 +250,7 @@ function TextDialog({ id, title, onClose }: { id: string; title: string; onClose
       <DialogBody>
         <VersionText version={version} error={error} loading={loading} />
         {version ? <VersionPreview key="preview" version={version} /> : null}
+        {version ? <VersionEvents key="events" version={version} /> : null}
       </DialogBody>
       <DialogFooter>
         <button type="button" className={buttonStyles.secondary} onClick={onClose}>
@@ -352,8 +371,187 @@ export function ViewTextButton({ id, title }: { id: string; title: string }) {
   );
 }
 
+/** B8: the version's approval history (append-only), oldest first. */
+function VersionEvents({ version }: { version: LegalTextVersionDetail }) {
+  const t = useT();
+  const date = useLegalDate();
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className="mt-4 space-y-2">
+      <h3 id={headingId} className="text-sm font-semibold text-ink">
+        {t("legal.texts.workflow.events.title")}
+      </h3>
+      {version.events.length === 0 ? (
+        <p key="none" className="text-sm text-ink-3">
+          {t("legal.texts.workflow.events.none")}
+        </p>
+      ) : (
+        <ol key="list" className="space-y-1.5 text-sm">
+          {version.events.map((e, i) => {
+            const action =
+              e.action === "RESTORED"
+                ? t("legal.texts.workflow.events.RESTORED", {
+                    version: e.restoredFromVersion ?? "—",
+                  })
+                : t(`legal.texts.workflow.events.${e.action}`);
+            return (
+              <li key={`${e.at}-${i}`} className="space-y-0.5">
+                <p className="text-ink-2">
+                  {e.actor
+                    ? t("legal.texts.workflow.events.by", {
+                        action,
+                        name: e.actor.displayName,
+                        date: date(e.at),
+                      })
+                    : t("legal.texts.workflow.events.at", { action, date: date(e.at) })}
+                </p>
+                {e.note ? (
+                  <p className="whitespace-pre-line pl-3 text-xs text-ink-3">{e.note}</p>
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+/** B8: a step that takes a note (send for approval, request changes, restore), with step-up. */
+function NoteDialog({
+  title,
+  text,
+  noteLabel,
+  required,
+  confirmLabel,
+  call,
+  done,
+  onClose,
+  onDone,
+}: {
+  title: string;
+  text: string;
+  noteLabel: string;
+  required: boolean;
+  confirmLabel: string;
+  call: (note: string | null) => Promise<DataProcessingCall<unknown>>;
+  done: string;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const t = useT();
+  const change = useDataChange();
+  const [note, setNote] = useState("");
+  const noteId = useId();
+  const empty = note.trim() === "";
+  return (
+    <Dialog
+      title={title}
+      description={<p>{text}</p>}
+      size="md"
+      busy={change.busy}
+      closeLabel={t("legal.texts.common.close")}
+      onClose={() => {
+        change.clear();
+        onClose();
+      }}
+    >
+      {change.stepUp ? (
+        change.stepUp("dialog")
+      ) : (
+        <>
+          <DialogBody>
+            <Field label={noteLabel} htmlFor={noteId}>
+              <textarea
+                id={noteId}
+                rows={3}
+                maxLength={2_000}
+                required={required}
+                className={TEXTAREA}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </Field>
+            {change.error ? <FormMessage kind="error">{change.error}</FormMessage> : null}
+          </DialogBody>
+          <DialogFooter>
+            <button
+              type="button"
+              className={buttonStyles.secondary}
+              onClick={onClose}
+              disabled={change.busy}
+            >
+              {t("legal.texts.common.cancel")}
+            </button>
+            <button
+              type="button"
+              className={buttonStyles.primary}
+              disabled={change.busy || (required && empty)}
+              onClick={() =>
+                void change.run(
+                  () => call(empty ? null : note.trim()),
+                  () => onDone(done),
+                )
+              }
+            >
+              {change.busy ? <Spinner size={14} /> : null}
+              <span>{confirmLabel}</span>
+            </button>
+          </DialogFooter>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+/** B8: "Restore" on an earlier published version (history list; legal_text:publish). */
+export function RestoreButton({ version }: { version: LegalTextVersionSummary }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const name = version.version ?? "";
+  return (
+    <>
+      <button
+        type="button"
+        className={cx(buttonStyles.secondary, "h-8 px-2.5 text-xs")}
+        onClick={() => {
+          setNotice(null);
+          setOpen(true);
+        }}
+        aria-label={t("legal.texts.workflow.restore.label", { version: name })}
+      >
+        {t("legal.texts.workflow.restore.action")}
+      </button>
+      {notice ? (
+        <span role="status" className="text-xs text-ink-3">
+          {notice}
+        </span>
+      ) : null}
+      {open ? (
+        <NoteDialog
+          title={t("legal.texts.workflow.restore.title", { version: name })}
+          text={t("legal.texts.workflow.restore.text", { version: name })}
+          noteLabel={t("legal.texts.workflow.restore.note")}
+          required={false}
+          confirmLabel={t("legal.texts.workflow.restore.confirm")}
+          call={(note) => restoreLegalText(version.id, version.sha256, note)}
+          done={t("legal.texts.workflow.restore.done")}
+          onClose={() => setOpen(false)}
+          onDone={(m) => {
+            setOpen(false);
+            setNotice(m);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
 type RowDialog =
   | null
+  | { kind: "submit" }
+  | { kind: "changes" }
   | { kind: "view"; id: string }
   | { kind: "create"; sourceId: string | null }
   | { kind: "edit" }
@@ -369,12 +567,18 @@ export function LegalTextLocaleRow({
   draft,
   can,
   englishCurrent,
+  siteId = null,
+  inherited = false,
 }: {
   docKey: LegalDocumentKey;
   locale: string;
   current: LegalTextVersionSummary | null;
   draft: LegalTextVersionSummary | null;
   can: LegalTextsOverview["permissions"];
+  /** B7: the scope shown — null for the shared texts, else a site's own versions. */
+  siteId?: string | null;
+  /** B7: the current version is the shared one (the site has no own version). */
+  inherited?: boolean;
   /** The current English version, the source a translation names. */
   englishCurrent: LegalTextVersionSummary | null;
 }) {
@@ -398,7 +602,7 @@ export function LegalTextLocaleRow({
           {language}
         </h3>
         <Link
-          href={`/legal-texts?doc=${docKey}&locale=${encodeURIComponent(locale)}`}
+          href={`/legal-texts?doc=${docKey}&locale=${encodeURIComponent(locale)}${siteId ? `&site=${siteId}` : ""}`}
           className="text-sm font-medium text-petrol-strong hover:underline"
           aria-label={t("legal.texts.history.showLabel", names)}
         >
@@ -412,9 +616,21 @@ export function LegalTextLocaleRow({
           </p>
           {current ? (
             <div key="current" className="space-y-2">
-              <p className="font-mono text-sm font-medium text-ink">
-                {t("legal.texts.current.version", { version: current.version ?? "—" })}
+              <p className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-sm font-medium text-ink">
+                  {t("legal.texts.current.version", { version: current.version ?? "—" })}
+                </span>
+                {inherited ? (
+                  <StatusPill key="inherited" tone="neutral">
+                    {t("legal.texts.workflow.scope.inherited")}
+                  </StatusPill>
+                ) : null}
               </p>
+              {inherited ? (
+                <p key="inheritedHint" className="text-xs text-ink-3">
+                  {t("legal.texts.workflow.scope.inheritedHint")}
+                </p>
+              ) : null}
               <VersionMeta version={current} />
             </div>
           ) : (
@@ -499,6 +715,28 @@ export function LegalTextLocaleRow({
                   {t("legal.texts.draft.edit")}
                 </button>
               ) : null}
+              {actions.draft.includes("submit") ? (
+                <button
+                  key="submit"
+                  type="button"
+                  className={cx(buttonStyles.secondary, "h-8 px-2.5 text-xs")}
+                  onClick={() => setDialog({ kind: "submit" })}
+                  aria-label={t("legal.texts.workflow.submit.label", names)}
+                >
+                  {t("legal.texts.workflow.submit.action")}
+                </button>
+              ) : null}
+              {actions.draft.includes("requestChanges") ? (
+                <button
+                  key="changes"
+                  type="button"
+                  className={cx(buttonStyles.ghost, "h-8 px-2.5 text-xs")}
+                  onClick={() => setDialog({ kind: "changes" })}
+                  aria-label={t("legal.texts.workflow.changes.label", names)}
+                >
+                  {t("legal.texts.workflow.changes.action")}
+                </button>
+              ) : null}
               {actions.draft.includes("publish") ? (
                 <button
                   key="publish"
@@ -552,6 +790,7 @@ export function LegalTextLocaleRow({
         <DraftEditorDialog
           docKey={docKey}
           locale={locale}
+          siteId={siteId}
           mode="create"
           sourceId={dialog.sourceId}
           sourceTranslates={current?.translatesVersion != null}
@@ -564,6 +803,7 @@ export function LegalTextLocaleRow({
         <DraftEditorDialog
           docKey={docKey}
           locale={locale}
+          siteId={siteId}
           mode="edit"
           sourceId={draft.id}
           sourceTranslates={false}
@@ -582,6 +822,32 @@ export function LegalTextLocaleRow({
           onDone={done}
         />
       ) : null}
+      {dialog?.kind === "submit" && draft ? (
+        <NoteDialog
+          title={t("legal.texts.workflow.submit.title")}
+          text={t("legal.texts.workflow.submit.text", { hash: shortHash(draft.sha256) })}
+          noteLabel={t("legal.texts.workflow.submit.note")}
+          required={false}
+          confirmLabel={t("legal.texts.workflow.submit.confirm")}
+          call={(note) => submitLegalText(draft.id, draft.sha256, note)}
+          done={t("legal.texts.workflow.submit.done")}
+          onClose={() => setDialog(null)}
+          onDone={done}
+        />
+      ) : null}
+      {dialog?.kind === "changes" && draft ? (
+        <NoteDialog
+          title={t("legal.texts.workflow.changes.title")}
+          text={t("legal.texts.workflow.changes.text")}
+          noteLabel={t("legal.texts.workflow.changes.note")}
+          required
+          confirmLabel={t("legal.texts.workflow.changes.confirm")}
+          call={(note) => requestLegalChanges(draft.id, draft.sha256, note ?? "")}
+          done={t("legal.texts.workflow.changes.done")}
+          onClose={() => setDialog(null)}
+          onDone={done}
+        />
+      ) : null}
       {dialog?.kind === "delete" && draft ? (
         <DeleteDialog draft={draft} onClose={() => setDialog(null)} onDone={done} />
       ) : null}
@@ -592,6 +858,7 @@ export function LegalTextLocaleRow({
 function DraftEditorDialog({
   docKey,
   locale,
+  siteId,
   mode,
   sourceId,
   sourceTranslates,
@@ -601,6 +868,8 @@ function DraftEditorDialog({
 }: {
   docKey: LegalDocumentKey;
   locale: string;
+  /** B7: the scope of a new draft (null: shared by every site). */
+  siteId: string | null;
   mode: "create" | "edit";
   /** create: the version whose text prefills the draft (null: empty); edit: the draft itself. */
   sourceId: string | null;
@@ -656,6 +925,7 @@ function DraftEditorDialog({
             locale,
             text,
             reviewNote,
+            siteId,
             translatesId: offerTranslates && translates ? (englishCurrent?.id ?? null) : null,
           }),
         () => onDone(t("legal.texts.draft.created")),

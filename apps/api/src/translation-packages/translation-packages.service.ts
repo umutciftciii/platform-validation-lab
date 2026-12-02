@@ -9,6 +9,10 @@
  *  - import: `content:edit` of the site (CMS units), `product:edit` of the site (listing and
  *    category units), `product_master:edit` (platform; specification and image units). Every one
  *    of them or 403 before anything is read (owner decision 2026-11-25: refused as a whole).
+ *  - ML-ADMIN-B (DP-437, B9): "ui" units (interface texts) read with `content:read` of the site and
+ *    import with `site:manage` (platform, sensitive: fresh MFA step-up, as the Interface texts
+ *    editor); "legal" units (form legal texts) read and import with `legal_text:edit` (platform,
+ *    sensitive) and only ever become drafts. Neither publishes or approves anything.
  *
  * The package is refused as a whole (400) when it does not match the schema, when a unit's
  * `source`/`current` does not match its hash, or when it names another site key; 409 when the
@@ -41,6 +45,7 @@ import {
   TranslationReviewQuerySchema,
   TRANSLATION_UNIT_KINDS,
   parseTranslationUnitKey,
+  translationUnitType,
   type TranslationImportReport,
   type TranslationReviewItem,
   type TranslationReviewMarkResponse,
@@ -62,23 +67,32 @@ import { siteLocalesOf } from "../cms/site-locales.js";
 import { keepsOldAddress } from "../seo/redirects.js";
 import { applyCatalog, exportCatalog, planCatalog, type CatalogPlan } from "./catalog-part.js";
 import { applyCms, exportCms, planCms, type CmsEnv, type CmsPlan } from "./cms-part.js";
+import { applyLegal, exportLegal, planLegal, type LegalPlan } from "./legal-part.js";
 import { DRY_RUN_LIMITS, IMPORT_LIMITS } from "./limits.js";
+import { applyUi, exportUi, planUi, type UiEnv, type UiPlan } from "./ui-part.js";
 import { canonicalDigest, norm, textHash, verified } from "./units.js";
 
 const RESOURCE = "translation_package";
-const READ: Record<TranslationPackageType, string> = {
-  cms: "content:read",
-  catalog: "product:read",
-};
-
 type Edit = { permission: string; scope: "site" | "platform" };
+const READ = {
+  cms: { permission: "content:read", scope: "site" },
+  catalog: { permission: "product:read", scope: "site" },
+  ui: { permission: "content:read", scope: "site" },
+  legal: { permission: "legal_text:edit", scope: "platform" },
+} as const satisfies Record<TranslationPackageType, Edit>;
+
 const EDIT_OF = {
   cms: { permission: "content:edit", scope: "site" },
   listing: { permission: "product:edit", scope: "site" },
   category: { permission: "product:edit", scope: "site" },
   spec: { permission: "product_master:edit", scope: "platform" },
   image: { permission: "product_master:edit", scope: "platform" },
-} as const satisfies Record<string, Edit>;
+  ui: { permission: "site:manage", scope: "platform" },
+  legal: { permission: "legal_text:edit", scope: "platform" },
+} as const satisfies Record<TranslationUnitKind, Edit>;
+
+const targetOf = (e: Edit, siteId: string) =>
+  e.scope === "site" ? ({ scope: "site", siteId } as const) : ({ scope: "platform" } as const);
 
 @Injectable()
 export class TranslationPackagesService {
@@ -129,7 +143,7 @@ export class TranslationPackagesService {
     types: readonly TranslationPackageType[],
   ): Promise<void> {
     for (const t of types) {
-      await a.require(READ[t], { scope: "site", siteId }, { type: RESOURCE, id: null });
+      await a.require(READ[t].permission, targetOf(READ[t], siteId), { type: RESOURCE, id: null });
     }
   }
 
@@ -149,6 +163,8 @@ export class TranslationPackagesService {
     const db = a.db({ siteIds: [siteId], includePlatform: true });
     const cms = input.types.includes("cms") ? await exportCms(db, env) : { pages: [], units: [] };
     const catalog = input.types.includes("catalog") ? await exportCatalog(db, env) : [];
+    const ui = input.types.includes("ui") ? await exportUi(db, uiEnv(env)) : [];
+    const legal = input.types.includes("legal") ? await exportLegal(db, env) : [];
     const pkg: TranslationPackage = {
       format: TRANSLATION_PACKAGE_FORMAT,
       version: TRANSLATION_PACKAGE_VERSION,
@@ -158,14 +174,14 @@ export class TranslationPackagesService {
       exportedAt: this.clock.now().toISOString(),
       types: input.types,
       pages: cms.pages,
-      units: [...cms.units, ...catalog],
+      units: [...cms.units, ...catalog, ...ui, ...legal],
     };
     await a.audit(db, {
       action: "translation.package_exported",
       resourceType: RESOURCE,
       resourceId: null,
       siteId,
-      permission: READ[input.types[0] ?? "cms"],
+      permission: READ[input.types[0] ?? "cms"].permission,
       metadata: {
         locale: env.targetLocale,
         types: input.types,
@@ -213,8 +229,7 @@ export class TranslationPackagesService {
     const edits = new Map<string, Edit>();
     for (const u of pkg.units) edits.set(EDIT_OF[u.kind].permission, EDIT_OF[u.kind]);
     if (pkg.pages.length) edits.set(EDIT_OF.cms.permission, EDIT_OF.cms);
-    const target = (e: Edit) =>
-      e.scope === "site" ? ({ scope: "site", siteId } as const) : ({ scope: "platform" } as const);
+    const target = (e: Edit) => targetOf(e, siteId);
     let missingPermissions: string[] = [];
     if (dryRun) {
       await TranslationPackagesService.requireRead(a, siteId, pkg.types);
@@ -223,6 +238,11 @@ export class TranslationPackagesService {
         .map((e) => e.permission);
     } else {
       for (const e of edits.values()) {
+        // ML-ADMIN-B: the sensitive permissions (site:manage, legal_text:edit) need a fresh step-up.
+        if (a.refusal(e.permission, target(e)) === "mfa_required") {
+          await a.denied(e.permission, { type: RESOURCE, id: null }, "mfa_required");
+          throw new ApiError("AUTH_STEP_UP_REQUIRED");
+        }
         await a.require(e.permission, target(e), { type: RESOURCE, id: null });
       }
     }
@@ -238,7 +258,13 @@ export class TranslationPackagesService {
       if (env.defaultLocale !== pkg.sourceLocale) {
         throw new ApiError("CONFLICT_STATE", [{ path: "package.sourceLocale", rule: "changed" }]);
       }
-      return { env, cms: await planCms(d, env, pkg), catalog: await planCatalog(d, env, pkg) };
+      return {
+        env,
+        cms: await planCms(d, env, pkg),
+        catalog: await planCatalog(d, env, pkg),
+        ui: await planUi(d, uiEnv(env), pkg),
+        legal: await planLegal(d, env, pkg),
+      };
     };
 
     try {
@@ -261,10 +287,15 @@ export class TranslationPackagesService {
         const now = this.clock.now();
         const cms = await applyCms(tx, a, p.env, p.cms, { now, digest });
         const catalog = await applyCatalog(tx, a, p.env, p.catalog, { digest });
+        const how = { digest, now, origin: origin ?? ("import" as const) };
+        const uiTexts = await applyUi(tx, a, uiEnv(p.env), p.ui, how);
+        const legalDrafts = await applyLegal(tx, a, p.env, p.legal, how);
         const written = {
           cmsPagesCreated: cms.created,
           cmsPagesUpdated: cms.updated,
           ...catalog,
+          uiTexts,
+          legalDrafts,
         };
         const reviewMarks = origin
           ? await recordReviewMarks(tx, a, { pkg, siteId, origin, now, plan: p })
@@ -315,21 +346,26 @@ export class TranslationPackagesService {
     const input = parseBody(TranslationReviewQuerySchema, query);
     const siteId = input.siteId.toLowerCase();
     const target = { scope: "site", siteId } as const;
-    const types = (["cms", "catalog"] as const).filter((t) => a.allows(READ[t], target));
-    if (!types.length) await a.require(READ.cms, target, { type: RESOURCE, id: null });
+    const types = (["cms", "catalog", "ui"] as const).filter((t) =>
+      a.allows(READ[t].permission, targetOf(READ[t], siteId)),
+    );
+    if (!types.length) await a.require(READ.cms.permission, target, { type: RESOURCE, id: null });
     if (!a.sites.some((s) => s.id === siteId)) throw new ApiError("NOT_FOUND");
     const env = await TranslationPackagesService.env(a, siteId, input.locale);
     const db = a.db({ siteIds: [siteId], includePlatform: true });
-    const kinds = TRANSLATION_UNIT_KINDS.filter((k) => types.includes(typeOfKind(k)));
-    const [marks, cms, catalog] = await Promise.all([
+    const kinds = TRANSLATION_UNIT_KINDS.filter((k) =>
+      (types as readonly TranslationPackageType[]).includes(translationUnitType(k)),
+    );
+    const [marks, cms, catalog, ui] = await Promise.all([
       db.translationReviewMark.findMany({
         where: { siteId, locale: input.locale, kind: { in: [...kinds] } },
         orderBy: [{ kind: "asc" }, { unitKey: "asc" }],
       }),
       types.includes("cms") ? exportCms(db, env) : Promise.resolve({ pages: [], units: [] }),
       types.includes("catalog") ? exportCatalog(db, env) : Promise.resolve([]),
+      types.includes("ui") ? exportUi(db, uiEnv(env)) : Promise.resolve([]),
     ]);
-    const live = new Map([...cms.units, ...catalog].map((u) => [u.key, u]));
+    const live = new Map([...cms.units, ...catalog, ...ui].map((u) => [u.key, u]));
     const byKind = Object.fromEntries(
       kinds.map((k) => [k, { pending: 0, reviewed: 0 }]),
     ) as TranslationReviewResponse["byKind"];
@@ -361,7 +397,7 @@ export class TranslationPackagesService {
     const canMark = Object.fromEntries(
       TRANSLATION_UNIT_KINDS.map((k) => {
         const e = EDIT_OF[k];
-        return [k, a.allows(e.permission, e.scope === "site" ? target : { scope: "platform" })];
+        return [k, a.allows(e.permission, targetOf(e, siteId))];
       }),
     ) as TranslationReviewResponse["canMark"];
     return { siteId, locale: input.locale, counts, byKind, canMark, items };
@@ -414,8 +450,13 @@ export class TranslationPackagesService {
   }
 }
 
-const typeOfKind = (k: TranslationUnitKind): TranslationPackageType =>
-  k === "cms" ? "cms" : "catalog";
+/** ML-ADMIN-B: the env of the interface part (the site key decides the form keys). */
+const uiEnv = (env: CmsEnv): UiEnv => ({
+  siteId: env.siteId,
+  defaultLocale: env.defaultLocale,
+  targetLocale: env.targetLocale,
+  siteKey: env.siteKey as UiEnv["siteKey"],
+});
 
 /**
  * NL-1: one review mark per unit an `ai_draft` import verified (written, or already equal to the
@@ -430,7 +471,7 @@ async function recordReviewMarks(
     siteId: string;
     origin: "ai_draft";
     now: Date;
-    plan: { cms: CmsPlan; catalog: CatalogPlan };
+    plan: { cms: CmsPlan; catalog: CatalogPlan; ui: UiPlan };
   },
 ): Promise<number> {
   const { pkg, siteId, origin, now, plan } = input;
@@ -439,8 +480,15 @@ async function recordReviewMarks(
     { kind: TranslationUnitKind; id: string; hash: string; src: string }
   >();
   for (const u of pkg.units) {
-    const d = plan.cms.decisions.get(u.key) ?? plan.catalog.decisions.get(u.key);
-    const text = norm(u.target);
+    // ML-ADMIN-B: legal texts carry no mark (an AI legal text is a draft with `origin` ai_draft,
+    // and only the legal approval workflow publishes it).
+    if (u.kind === "legal") continue;
+    const d =
+      plan.cms.decisions.get(u.key) ??
+      plan.catalog.decisions.get(u.key) ??
+      plan.ui.decisions.get(u.key);
+    // An interface text is compared exactly (never trimmed).
+    const text = u.kind === "ui" ? (u.target?.trim() ? u.target : null) : norm(u.target);
     const parsed = parseTranslationUnitKey(u.key);
     if (!verified(d) || text === null || !parsed) continue;
     wanted.set(u.key, {
@@ -506,6 +554,8 @@ const EMPTY_WRITTEN = {
   categories: 0,
   specs: 0,
   images: 0,
+  uiTexts: 0,
+  legalDrafts: 0,
 };
 
 function report(input: {
@@ -516,6 +566,8 @@ function report(input: {
   missingPermissions: string[];
   cms: CmsPlan;
   catalog: CatalogPlan;
+  ui: UiPlan;
+  legal: LegalPlan;
   written: TranslationImportReport["written"];
   reviewMarks: number;
 }): TranslationImportReport {
@@ -525,7 +577,9 @@ function report(input: {
   >;
   const units = input.pkg.units.map((u) => {
     const d = input.cms.decisions.get(u.key) ??
-      input.catalog.decisions.get(u.key) ?? { status: "not_found" as const, rule: null };
+      input.catalog.decisions.get(u.key) ??
+      input.ui.decisions.get(u.key) ??
+      input.legal.decisions.get(u.key) ?? { status: "not_found" as const, rule: null };
     counts[d.status] += 1;
     return { key: u.key, status: d.status, rule: d.rule };
   });

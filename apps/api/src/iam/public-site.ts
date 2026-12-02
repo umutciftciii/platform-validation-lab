@@ -27,6 +27,11 @@ export interface PublicSite {
   siteKey: "BV" | "CORPORATE";
   db: SiteScopedClient;
   /**
+   * ML-ADMIN-B (DP-437 B7): the site's rows plus the platform rows of nullable site-bound models
+   * (the shared legal text versions next to the site's own).
+   */
+  withPlatform: SiteScopedClient;
+  /**
    * DP-103: lead-table work in ONE transaction whose database context is this site plus the
    * visitor's own key; row-level security opens only that lead or that grant (lead-data.ts).
    */
@@ -47,14 +52,30 @@ export class PublicSiteService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
   /**
-   * DP-298 (ADR-031 D1): platform-wide public data (the published legal texts) for a site's proxy
-   * key. Needs no Site row (the texts are the same on every site); the client sees no site-bound
-   * row at all (empty scope).
+   * DP-298 (ADR-031 D1) + ML-ADMIN-B (DP-437 B7): the client for a site's published legal texts —
+   * its own versions next to the shared ones. A proxy key whose Site row does not exist yet (a
+   * fresh stack before the catalogue sync) still gets the shared texts, as before B7: they need
+   * no Site row. `siteId` null: shared texts only.
    */
-  platform(ctx: RequestContext): SiteScopedClient {
+  async legalTexts(ctx: RequestContext): Promise<{ siteId: string | null; db: SiteScopedClient }> {
     const siteKey = ctx.app === "ADMIN" ? null : SITE_OF_APP[ctx.app];
     if (!siteKey) throw new ApiError("NOT_FOUND");
-    return withSiteScope(this.prisma, { siteIds: [], includePlatform: false });
+    let siteId = this.ids.get(siteKey) ?? null;
+    if (!siteId) {
+      const site = await this.prisma.site.findUnique({
+        where: { key: siteKey },
+        select: { id: true },
+      });
+      siteId = site?.id ?? null;
+      if (siteId) this.ids.set(siteKey, siteId);
+    }
+    return {
+      siteId,
+      db: withSiteScope(this.prisma, {
+        siteIds: siteId ? [siteId] : [],
+        includePlatform: true,
+      }),
+    };
   }
 
   async begin(ctx: RequestContext): Promise<PublicSite> {
@@ -76,6 +97,7 @@ export class PublicSiteService {
       siteId,
       siteKey,
       db: withSiteScope(this.prisma, scope),
+      withPlatform: withSiteScope(this.prisma, { siteIds: [siteId], includePlatform: true }),
       leadData: (key, fn) =>
         inLeadContext(this.prisma, scope, { kind: "public", siteId: site, ...key }, fn),
       previewSessionAllowed: (sessionId, userId) =>

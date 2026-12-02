@@ -23,6 +23,7 @@ import type {
 import {
   TRANSLATION_PACKAGE_MAX_BODY_BYTES,
   TRANSLATION_PACKAGE_MAX_UNITS,
+  TRANSLATION_PACKAGE_TYPES,
 } from "@dream/contracts";
 import { useId, useMemo, useRef, useState } from "react";
 import { dateTimeFormat, formatNumber } from "../../lib/i18n/format";
@@ -40,6 +41,7 @@ import {
   packageFileName,
   packageSummary,
   pageOf,
+  defaultTypes,
   readableTypes,
   readPackageFile,
   reportRows,
@@ -102,7 +104,7 @@ function ExportPanel({ sites }: { sites: readonly TranslationSite[] }) {
   const [siteId, setSiteId] = useState(sites[0]?.id ?? "");
   const site = sites.find((s) => s.id === siteId) ?? sites[0];
   const [target, setTarget] = useState(site?.targets[0]?.locale ?? "");
-  const [types, setTypes] = useState<TranslationPackageType[]>(site ? readableTypes(site) : []);
+  const [types, setTypes] = useState<TranslationPackageType[]>(site ? defaultTypes(site) : []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -116,7 +118,7 @@ function ExportPanel({ sites }: { sites: readonly TranslationSite[] }) {
     if (!s) return;
     setSiteId(s.id);
     setTarget(s.targets[0]?.locale ?? "");
-    setTypes(readableTypes(s));
+    setTypes(defaultTypes(s));
     setError(null);
     setDone(null);
   }
@@ -215,7 +217,7 @@ function ExportPanel({ sites }: { sites: readonly TranslationSite[] }) {
           {t("translationPackages.export.types")}
         </legend>
         <div className="flex flex-wrap gap-x-6 gap-y-2">
-          {(["cms", "catalog"] as const).map((type) => (
+          {TRANSLATION_PACKAGE_TYPES.map((type) => (
             <label key={type} className="flex items-start gap-2 text-sm text-ink-2">
               <input
                 type="checkbox"
@@ -225,7 +227,7 @@ function ExportPanel({ sites }: { sites: readonly TranslationSite[] }) {
                 onChange={(e) =>
                   setTypes((prev) =>
                     e.target.checked
-                      ? (["cms", "catalog"] as const).filter((x) => x === type || prev.includes(x))
+                      ? TRANSLATION_PACKAGE_TYPES.filter((x) => x === type || prev.includes(x))
                       : prev.filter((x) => x !== type),
                   )
                 }
@@ -606,6 +608,8 @@ function ReportView({
               ["categories", w.categories],
               ["specs", w.specs],
               ["images", w.images],
+              ["uiTexts", w.uiTexts],
+              ["legalDrafts", w.legalDrafts],
             ] as const
           ).map(([k, n]) => (
             <div key={k} className="rounded-lg bg-surface-2 px-3 py-2 ring-1 ring-inset ring-line">

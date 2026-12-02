@@ -6,6 +6,7 @@
  */
 import { MODULES, PERMISSIONS, ROLES, SITES } from "./catalog.js";
 import type { Db } from "./db.js";
+import { seedUiTexts } from "../ui-texts/ui-texts.js";
 
 export interface CatalogSyncResult {
   modules: number;
@@ -16,6 +17,9 @@ export interface CatalogSyncResult {
   roles: number;
   rolePermissionsAdded: number;
   rolePermissionsRemoved: number;
+  /** ML-ADMIN-B (DP-437 B2): interface texts seeded from the code dictionaries / keys removed. */
+  uiTextsAdded: number;
+  uiTextsRetired: number;
 }
 
 export async function syncCatalog(db: Db): Promise<CatalogSyncResult> {
@@ -98,6 +102,7 @@ export async function syncCatalog(db: Db): Promise<CatalogSyncResult> {
     });
     added += made.count;
   }
+  const ui = await seedUiTexts(db);
   return {
     modules: MODULES.length,
     sites: SITES.length,
@@ -106,6 +111,7 @@ export async function syncCatalog(db: Db): Promise<CatalogSyncResult> {
     roles: ROLES.length,
     rolePermissionsAdded: added,
     rolePermissionsRemoved: removed,
+    ...ui,
   };
 }
 

@@ -14,7 +14,7 @@
 import { PUBLIC_CMS_API, PublicSiteLocalesResponseSchema } from "@dream/contracts";
 
 import { catalogConfig } from "@/lib/catalog-api";
-import { DEFAULT_LOCALE } from "@/lib/locale-routing";
+import { DEFAULT_LOCALE, registerSiteLocales } from "@/lib/locale-routing";
 
 const TIMEOUT_MS = 5_000;
 /** Short enough that a language made public by an editor shows within a minute. */
@@ -55,7 +55,11 @@ async function fetchPublicLocales(): Promise<LocaleAnswer | null> {
 async function answer(now: number): Promise<LocaleAnswer | null> {
   if (cached && now - cached.at < TTL_MS) return cached;
   const fresh = await fetchPublicLocales();
-  if (fresh) cached = { at: now, ...fresh };
+  if (fresh) {
+    cached = { at: now, ...fresh };
+    // ML-ADMIN-B (B5): a public language is a route language from now on (in this module graph).
+    registerSiteLocales(fresh.locales);
+  }
   return fresh;
 }
 

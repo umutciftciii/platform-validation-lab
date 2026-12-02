@@ -10,6 +10,17 @@
  *   text they read; a draft edited meanwhile is refused (`stale`).
  * - Editing a draft resets its legal review to REQUIRED: an approval is for exact words.
  * - Every change is audited with ids, versions and hashes only (never the text).
+ *
+ * ML-ADMIN-B (DP-437, docs/i18n/ml-admin-b-design.md B7/B8):
+ * - A version is shared (`siteId` null, every site) or a site's own (replaces the shared one for
+ *   that site only). Drafts, version names and the one-draft rule are per scope.
+ * - Approval flow: a draft is sent for approval (`legal_text:edit`), then approved or sent back
+ *   with a note (`legal_text:publish`, step-up), then published. Every step is an append-only
+ *   `LegalTextReviewEvent` (action, SHA-256, person, time, note). Production refuses to publish a
+ *   text whose exact words are not approved (409 `legal_review_required`).
+ * - Restore: an earlier published version's text is published again as a new version; its
+ *   approval carries over only when the same words (SHA-256) were approved in that scope.
+ * - Nothing here approves on its own; imported and AI texts are drafts (`origin`).
  */
 import { Inject, Injectable } from "@nestjs/common";
 import {
@@ -20,6 +31,9 @@ import {
   LegalTextDraftUpdateRequestSchema,
   LegalTextPublishRequestSchema,
   LegalTextReviewRequestSchema,
+  LegalTextSubmitRequestSchema,
+  LegalTextChangesRequestSchema,
+  LegalTextRestoreRequestSchema,
   UuidSchema,
   PRIVACY_FILL_LABELS,
   PRIVACY_FILL_LABELS_EN,
@@ -38,13 +52,15 @@ import {
   type LegalTextVersionDetail,
   type LegalTextVersionResponse,
   type LegalTextVersionSummary,
+  type LegalTextReviewEvent,
   type LegalTextsOverview,
   type PrivacySection,
   type PublicLegalTextsResponse,
 } from "@dream/contracts";
 import { ApiError, parseBody } from "../iam/http/api-error.js";
 import type { RequestContext } from "../iam/http/request-context.js";
-import { PublicSiteService } from "../iam/public-site.js";
+import { PublicSiteService, type PublicSite } from "../iam/public-site.js";
+import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
 import { Clock } from "../iam/http/clock.js";
 import { loadPublishedTexts, sha256Hex, type PublishedTexts } from "./published-texts.js";
@@ -55,6 +71,10 @@ const PLATFORM = { scope: "platform" } as const;
 
 const SELECT = {
   id: true,
+  siteId: true,
+  origin: true,
+  reviewRequestedAt: true,
+  reviewRequestedById: true,
   key: true,
   locale: true,
   version: true,
@@ -77,6 +97,10 @@ const SELECT = {
 
 interface Row {
   id: string;
+  siteId: string | null;
+  origin: "manual" | "import" | "ai_draft";
+  reviewRequestedAt: Date | null;
+  reviewRequestedById: string | null;
   key: LegalDocumentKey;
   locale: string;
   version: string | null;
@@ -109,7 +133,25 @@ type Tx = {
     delete(args: unknown): Promise<unknown>;
   };
   siteLocale: { findMany(args: unknown): Promise<{ locale: string }[]> };
+  site: { findMany(args: unknown): Promise<{ id: string; key: string; name: string }[]> };
+  legalTextReviewEvent: {
+    create(args: unknown): Promise<unknown>;
+    findMany(args: unknown): Promise<EventRow[]>;
+    count(args: unknown): Promise<number>;
+  };
 };
+
+interface EventRow {
+  action: LegalTextReviewEvent["action"];
+  sha256: string;
+  note: string | null;
+  actorId: string | null;
+  createdAt: Date;
+  restoredFrom: { version: string | null } | null;
+}
+
+/** B7: the rows of one scope (`null` = shared). */
+const inScope = (siteId: string | null) => ({ siteId });
 
 const conflict = (rule: string, path = "version") =>
   new ApiError("CONFLICT_STATE", [{ path, rule }]);
@@ -210,19 +252,20 @@ export class LegalTextsService {
     @Inject(StaffAccessService) private readonly access: StaffAccessService,
     @Inject(PublicSiteService) private readonly sites: PublicSiteService,
     @Inject(Clock) private readonly clock: Clock,
+    @Inject(API_CONFIG) private readonly config: ApiConfig,
   ) {}
 
   // --- public ----------------------------------------------------------------------------------
 
-  /** For the lead services: the published texts, read through the form's own client. */
-  published(db: unknown): Promise<PublishedTexts> {
-    return loadPublishedTexts(db);
+  /** For the lead services: the site's published texts (its own and the shared ones). */
+  published(site: PublicSite): Promise<PublishedTexts> {
+    return loadPublishedTexts(site.withPlatform, site.siteId);
   }
 
-  /** GET /api/v1/public/legal-texts (proxy key): the offered languages and the review gate. */
+  /** GET /api/v1/public/legal-texts (proxy key): the site's offered languages and review gate. */
   async publicSnapshot(ctx: RequestContext): Promise<PublicLegalTextsResponse> {
-    // Platform-wide texts: a site's proxy key, no Site row needed (fail closed for the admin key).
-    const t = await loadPublishedTexts(this.sites.platform(ctx));
+    const scope = await this.sites.legalTexts(ctx);
+    const t = await loadPublishedTexts(scope.db, scope.siteId);
     return { sets: t.sets, missingValues: t.missingValues, pendingReview: t.pendingReview };
   }
 
@@ -246,7 +289,14 @@ export class LegalTextsService {
   private async names(access: StaffAccess, rows: Row[]): Promise<Map<string, string>> {
     const ids = new Set<string>();
     for (const r of rows) {
-      for (const id of [r.createdById, r.publishedById, r.reviewApprovedById]) if (id) ids.add(id);
+      for (const id of [
+        r.createdById,
+        r.publishedById,
+        r.reviewApprovedById,
+        r.reviewRequestedById,
+      ]) {
+        if (id) ids.add(id);
+      }
     }
     return access.staffNames([...ids]);
   }
@@ -272,30 +322,101 @@ export class LegalTextsService {
       reviewApprovedAt: r.reviewApprovedAt?.toISOString() ?? null,
       reviewApprovedBy: person(r.reviewApprovedById),
       revision: r.revision,
+      siteId: r.siteId,
+      reviewRequestedAt: r.reviewRequestedAt?.toISOString() ?? null,
+      reviewRequestedBy: person(r.reviewRequestedById),
+      origin: r.origin,
     };
   }
 
-  private detail(r: Row, names: Map<string, string>): LegalTextVersionDetail {
+  private async detail(access: StaffAccess, r: Row): Promise<LegalTextVersionDetail> {
+    const events = await access.staffData((raw) =>
+      (raw as unknown as Tx).legalTextReviewEvent.findMany({
+        where: { versionId: r.id },
+        orderBy: { createdAt: "asc" },
+        select: {
+          action: true,
+          sha256: true,
+          note: true,
+          actorId: true,
+          createdAt: true,
+          restoredFrom: { select: { version: true } },
+        },
+      }),
+    );
+    const names = await this.names(access, [r]);
+    const extra = await access.staffNames(
+      events.map((e) => e.actorId).filter((id): id is string => !!id && !names.has(id)),
+    );
+    for (const [k, v] of extra) names.set(k, v);
     return {
       ...this.summary(r, names),
       text: r.text,
       preview: previewOf(r.key, r.locale, r.text, r.version),
+      events: events.map((e) => ({
+        action: e.action,
+        sha256: e.sha256,
+        note: e.note,
+        restoredFromVersion: e.restoredFrom?.version ?? null,
+        actor: e.actorId
+          ? { id: e.actorId, displayName: names.get(e.actorId) ?? "Former staff member" }
+          : null,
+        at: e.createdAt.toISOString(),
+      })),
     };
   }
 
-  async overview(ctx: RequestContext): Promise<LegalTextsOverview> {
+  /** B7: `?site=` — a site's id (its view), anything else the shared texts. */
+  private static scopeOf(access: StaffAccess, siteParam: unknown): string | null {
+    if (typeof siteParam !== "string" || siteParam === "" || siteParam === "shared") return null;
+    const id = UuidSchema.safeParse(siteParam);
+    const site = id.success ? access.sites.find((x) => x.id === id.data.toLowerCase()) : undefined;
+    if (!site) throw new ApiError("NOT_FOUND");
+    return site.id;
+  }
+
+  /** One history entry (append-only evidence), in the transaction of the step it records. */
+  private static event(
+    tx: Tx,
+    row: Row,
+    action: LegalTextReviewEvent["action"],
+    actorId: string,
+    note: string | null = null,
+    restoredFromId: string | null = null,
+  ) {
+    return tx.legalTextReviewEvent.create({
+      data: { versionId: row.id, action, sha256: row.sha256, note, actorId, restoredFromId },
+    });
+  }
+
+  private get production(): boolean {
+    return this.config.deployEnv === "production";
+  }
+
+  async overview(ctx: RequestContext, siteParam?: unknown): Promise<LegalTextsOverview> {
     const access = await this.begin(ctx, "read");
-    const { rows, locales, published } = await access.staffData(async (raw) => {
+    const scope = LegalTextsService.scopeOf(access, siteParam);
+    const { rows, locales, published, sites } = await access.staffData(async (raw) => {
       const tx = raw as unknown as Tx;
       const rows = await tx.legalTextVersion.findMany({
+        where: scope === null ? { siteId: null } : { OR: [{ siteId: null }, { siteId: scope }] },
         orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
         select: SELECT,
       });
-      const siteLocales = await tx.siteLocale.findMany({ select: { locale: true } });
+      const siteLocales = await tx.siteLocale.findMany({
+        where: scope === null ? {} : { siteId: scope },
+        select: { locale: true },
+      });
+      const sites = await tx.site.findMany({
+        where: { id: { in: access.sites.map((x) => x.id) } },
+        orderBy: { key: "asc" },
+        select: { id: true, key: true, name: true },
+      });
       return {
         rows,
         locales: siteLocales.map((l) => l.locale),
-        published: await loadPublishedTexts(raw),
+        published: await loadPublishedTexts(raw, scope),
+        sites,
       };
     });
     const names = await this.names(access, rows);
@@ -307,16 +428,21 @@ export class LegalTextsService {
           const cur = published.current.get(`${key}|${locale}`);
           const curRow = cur ? rows.find((r) => r.id === cur.id) : undefined;
           const draft = rows.find(
-            (r) => r.key === key && r.locale === locale && r.status === "DRAFT",
+            (r) =>
+              r.key === key && r.locale === locale && r.status === "DRAFT" && r.siteId === scope,
           );
           return {
             locale,
             current: curRow ? this.summary(curRow, names) : null,
+            inherited: scope !== null && !!curRow && curRow.siteId === null,
             draft: draft ? this.summary(draft, names) : null,
           };
         }),
       })),
       locales: allLocales,
+      siteId: scope,
+      sites,
+      production: this.production,
       blockers: published.blockers,
       permissions: {
         edit: access.allows(EDIT, PLATFORM),
@@ -329,13 +455,17 @@ export class LegalTextsService {
     ctx: RequestContext,
     rawKey: string,
     locale: string,
+    siteParam?: unknown,
   ): Promise<LegalTextHistoryResponse> {
     const access = await this.begin(ctx, "read");
+    const scope = LegalTextsService.scopeOf(access, siteParam);
     const key = LegalDocumentKeySchema.safeParse(rawKey);
-    if (!key.success || !/^[a-z]{2}$/.test(locale)) throw new ApiError("NOT_FOUND");
+    if (!key.success || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$/.test(locale)) {
+      throw new ApiError("NOT_FOUND");
+    }
     const rows = await access.staffData((raw) =>
       (raw as unknown as Tx).legalTextVersion.findMany({
-        where: { key: key.data, locale },
+        where: { key: key.data, locale, ...inScope(scope) },
         orderBy: [{ publishedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }],
         take: 500,
         select: SELECT,
@@ -348,7 +478,7 @@ export class LegalTextsService {
   async get(ctx: RequestContext, rawId: string): Promise<LegalTextVersionResponse> {
     const access = await this.begin(ctx, "read");
     const row = await this.find(access, rawId);
-    return { version: this.detail(row, await this.names(access, [row])) };
+    return { version: await this.detail(access, row) };
   }
 
   private async find(access: StaffAccess, rawId: string): Promise<Row> {
@@ -387,7 +517,7 @@ export class LegalTextsService {
       action,
       resourceType: "legal_text",
       resourceId: row.id,
-      siteId: null,
+      siteId: row.siteId,
       permission,
       metadata: {
         key: row.key,
@@ -403,10 +533,11 @@ export class LegalTextsService {
     const access = await this.begin(ctx, "edit");
     const input = parseBody(LegalTextDraftCreateRequestSchema, body);
     const ev = evidenceOf(input.key, input.text);
+    const scope = LegalTextsService.scopeOf(access, input.siteId);
     const row = await this.mutate(access, async (tx, raw) => {
       if (
         await tx.legalTextVersion.count({
-          where: { key: input.key, locale: input.locale, status: "DRAFT" },
+          where: { key: input.key, locale: input.locale, status: "DRAFT", ...inScope(scope) },
         })
       ) {
         throw conflict("draft_exists", "key");
@@ -420,7 +551,8 @@ export class LegalTextsService {
           !src ||
           src.status !== "PUBLISHED" ||
           src.key !== input.key ||
-          src.locale === input.locale
+          src.locale === input.locale ||
+          (src.siteId !== null && src.siteId !== scope)
         ) {
           throw invalid("translatesId", "published_source_of_same_document");
         }
@@ -429,6 +561,7 @@ export class LegalTextsService {
         data: {
           key: input.key,
           locale: input.locale,
+          siteId: scope,
           text: ev.text,
           sections: ev.sections ?? undefined,
           sha256: ev.sha256,
@@ -441,7 +574,7 @@ export class LegalTextsService {
       await this.auditEvent(access, raw, "legal_text.draft_created", created, EDIT);
       return created;
     });
-    return { version: this.detail(row, await this.names(access, [row])) };
+    return { version: await this.detail(access, row) };
   }
 
   async updateDraft(
@@ -471,8 +604,15 @@ export class LegalTextsService {
           revision: cur.revision + 1,
           updatedAt: this.clock.now(),
           // An approval is for exact words: a changed text needs its review again.
+          // …and a changed text is no longer the one sent for approval.
           ...(ev.sha256 !== cur.sha256
-            ? { legalReview: "REQUIRED", reviewApprovedAt: null, reviewApprovedById: null }
+            ? {
+                legalReview: "REQUIRED",
+                reviewApprovedAt: null,
+                reviewApprovedById: null,
+                reviewRequestedAt: null,
+                reviewRequestedById: null,
+              }
             : {}),
         },
         select: SELECT,
@@ -482,7 +622,7 @@ export class LegalTextsService {
       });
       return updated;
     });
-    return { version: this.detail(row, await this.names(access, [row])) };
+    return { version: await this.detail(access, row) };
   }
 
   async deleteDraft(ctx: RequestContext, rawId: string): Promise<void> {
@@ -490,6 +630,12 @@ export class LegalTextsService {
     const existing = await this.find(access, rawId);
     if (existing.status !== "DRAFT") throw conflict("published");
     await this.mutate(access, async (tx, raw) => {
+      // B8: a draft that was sent for approval has review events, which are history (append-only,
+      // never deleted): it is changed or sent back, not deleted.
+      const events = await tx.legalTextReviewEvent.count({
+        where: { versionId: existing.id },
+      });
+      if (events > 0) throw conflict("has_history");
       await tx.legalTextVersion.delete({ where: { id: existing.id } });
       await this.auditEvent(access, raw, "legal_text.draft_deleted", existing, EDIT);
     });
@@ -518,12 +664,17 @@ export class LegalTextsService {
       const frozen = publicationText(cur.key, cur.text, { labels: labelsFor(cur.locale) });
       if (!frozen.ok) throw invalid("text", frozen.rule);
       const textChanged = frozen.text !== cur.text;
+      // B8: production publishes only approved words (filled-in values are new words).
+      if (this.production && (textChanged || cur.legalReview !== "APPROVED")) {
+        throw conflict("legal_review_required", "legalReview");
+      }
       const sameDay = await tx.legalTextVersion.count({
         where: {
           key: cur.key,
           locale: cur.locale,
           status: "PUBLISHED",
           version: { startsWith: `${day}.` },
+          ...inScope(cur.siteId),
         },
       });
       const published = await tx.legalTextVersion.update({
@@ -534,6 +685,8 @@ export class LegalTextsService {
           publishedAt: now,
           publishedById: access.userId,
           updatedAt: now,
+          reviewRequestedAt: null,
+          reviewRequestedById: null,
           ...(textChanged
             ? {
                 text: frozen.text,
@@ -547,13 +700,14 @@ export class LegalTextsService {
         },
         select: SELECT,
       });
+      await LegalTextsService.event(tx, published, "PUBLISHED", access.userId);
       await this.auditEvent(access, raw, "legal_text.published", published, PUBLISH, {
         legalReview: published.legalReview,
         valuesFilledIn: textChanged,
       });
       return published;
     });
-    return { version: this.detail(row, await this.names(access, [row])) };
+    return { version: await this.detail(access, row) };
   }
 
   async approveReview(
@@ -574,6 +728,11 @@ export class LegalTextsService {
       if (!cur) throw new ApiError("NOT_FOUND");
       if (cur.sha256 !== input.sha256) throw conflict("stale", "sha256");
       if (cur.legalReview === "APPROVED") throw conflict("already_approved", "legalReview");
+      // B8: a draft is approved after it was sent for approval (a published version of before
+      // DP-437 may still get its recorded review).
+      if (cur.status === "DRAFT" && !cur.reviewRequestedAt) {
+        throw conflict("not_submitted", "legalReview");
+      }
       const updated = await tx.legalTextVersion.update({
         where: { id: cur.id },
         data: {
@@ -584,9 +743,160 @@ export class LegalTextsService {
         },
         select: SELECT,
       });
+      await LegalTextsService.event(tx, updated, "APPROVED", access.userId, input.note);
       await this.auditEvent(access, raw, "legal_text.review_approved", updated, PUBLISH);
       return updated;
     });
-    return { version: this.detail(row, await this.names(access, [row])) };
+    return { version: await this.detail(access, row) };
+  }
+
+  /** B8: send a draft for approval (the exact words: its SHA-256). */
+  async submit(
+    ctx: RequestContext,
+    rawId: string,
+    body: unknown,
+  ): Promise<LegalTextVersionResponse> {
+    const access = await this.begin(ctx, "edit");
+    const input = parseBody(LegalTextSubmitRequestSchema, body);
+    const existing = await this.find(access, rawId);
+    if (existing.status !== "DRAFT") throw conflict("published");
+    const now = this.clock.now();
+    const row = await this.mutate(access, async (tx, raw) => {
+      const cur = await tx.legalTextVersion.findUnique({
+        where: { id: existing.id },
+        select: SELECT,
+      });
+      if (!cur || cur.status !== "DRAFT") throw conflict("published");
+      if (cur.sha256 !== input.sha256) throw conflict("stale", "sha256");
+      if (cur.reviewRequestedAt) throw conflict("already_submitted", "legalReview");
+      if (cur.legalReview === "APPROVED") throw conflict("already_approved", "legalReview");
+      const updated = await tx.legalTextVersion.update({
+        where: { id: cur.id },
+        data: { reviewRequestedAt: now, reviewRequestedById: access.userId, updatedAt: now },
+        select: SELECT,
+      });
+      await LegalTextsService.event(tx, updated, "SUBMITTED", access.userId, input.note);
+      await this.auditEvent(access, raw, "legal_text.review_requested", updated, EDIT);
+      return updated;
+    });
+    return { version: await this.detail(access, row) };
+  }
+
+  /** B8: send a draft back to its editors with a note (not approved). */
+  async requestChanges(
+    ctx: RequestContext,
+    rawId: string,
+    body: unknown,
+  ): Promise<LegalTextVersionResponse> {
+    const access = await this.begin(ctx, "publish");
+    const input = parseBody(LegalTextChangesRequestSchema, body);
+    const existing = await this.find(access, rawId);
+    if (existing.status !== "DRAFT") throw conflict("published");
+    const now = this.clock.now();
+    const row = await this.mutate(access, async (tx, raw) => {
+      const cur = await tx.legalTextVersion.findUnique({
+        where: { id: existing.id },
+        select: SELECT,
+      });
+      if (!cur || cur.status !== "DRAFT") throw conflict("published");
+      if (cur.sha256 !== input.sha256) throw conflict("stale", "sha256");
+      if (!cur.reviewRequestedAt && cur.legalReview !== "APPROVED") {
+        throw conflict("not_submitted", "legalReview");
+      }
+      const updated = await tx.legalTextVersion.update({
+        where: { id: cur.id },
+        data: {
+          reviewRequestedAt: null,
+          reviewRequestedById: null,
+          legalReview: "REQUIRED",
+          reviewApprovedAt: null,
+          reviewApprovedById: null,
+          updatedAt: now,
+        },
+        select: SELECT,
+      });
+      await LegalTextsService.event(tx, updated, "CHANGES_REQUESTED", access.userId, input.note);
+      await this.auditEvent(access, raw, "legal_text.changes_requested", updated, PUBLISH);
+      return updated;
+    });
+    return { version: await this.detail(access, row) };
+  }
+
+  /**
+   * B8: publish the text of an earlier published version again, as a new version of the same
+   * scope (the earlier version is never changed). Approved only when the same words were approved
+   * in this scope; production refuses words without that approval.
+   */
+  async restore(
+    ctx: RequestContext,
+    rawId: string,
+    body: unknown,
+  ): Promise<LegalTextVersionResponse> {
+    const access = await this.begin(ctx, "publish");
+    const input = parseBody(LegalTextRestoreRequestSchema, body);
+    const old = await this.find(access, rawId);
+    if (old.status !== "PUBLISHED") throw conflict("not_published");
+    if (old.sha256 !== input.sha256) throw conflict("stale", "sha256");
+    const now = this.clock.now();
+    const day = now.toISOString().slice(0, 10);
+    const row = await this.mutate(access, async (tx, raw) => {
+      const scope = {
+        key: old.key,
+        locale: old.locale,
+        status: "PUBLISHED",
+        ...inScope(old.siteId),
+      };
+      const newest = await tx.legalTextVersion.findFirst({
+        where: scope,
+        orderBy: [{ publishedAt: "desc" }, { version: "desc" }],
+        select: SELECT,
+      });
+      if (newest?.id === old.id) throw conflict("is_current");
+      const approved = await tx.legalTextVersion.findFirst({
+        where: { ...scope, sha256: old.sha256, legalReview: "APPROVED" },
+        select: SELECT,
+      });
+      if (this.production && !approved) throw conflict("legal_review_required", "legalReview");
+      const sameDay = await tx.legalTextVersion.count({
+        where: { ...scope, version: { startsWith: `${day}.` } },
+      });
+      const full = await tx.legalTextVersion.findUnique({
+        where: { id: old.id },
+        select: { sections: true },
+      });
+      const created = await tx.legalTextVersion.create({
+        data: {
+          key: old.key,
+          locale: old.locale,
+          siteId: old.siteId,
+          status: "PUBLISHED",
+          version: versionName(day, old.locale, sameDay),
+          text: old.text,
+          sections: (full as unknown as { sections: unknown } | null)?.sections ?? undefined,
+          sha256: old.sha256,
+          translatesId: old.translatesId,
+          reviewNote: input.note ?? `Restored from ${old.version ?? "an earlier version"}`,
+          createdById: access.userId,
+          publishedAt: now,
+          publishedById: access.userId,
+          updatedAt: now,
+          ...(approved
+            ? {
+                legalReview: "APPROVED",
+                reviewApprovedAt: approved.reviewApprovedAt,
+                reviewApprovedById: approved.reviewApprovedById,
+              }
+            : {}),
+        },
+        select: SELECT,
+      });
+      await LegalTextsService.event(tx, created, "RESTORED", access.userId, input.note, old.id);
+      await this.auditEvent(access, raw, "legal_text.restored", created, PUBLISH, {
+        restoredFrom: old.version,
+        approvalCarried: !!approved,
+      });
+      return created;
+    });
+    return { version: await this.detail(access, row) };
   }
 }

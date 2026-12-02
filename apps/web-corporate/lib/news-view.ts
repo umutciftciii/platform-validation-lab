@@ -43,11 +43,13 @@ export function newsPageHref(listHref: string, page: number): string {
   return page <= 1 ? listHref : `${listHref}?page=${page}`;
 }
 
-const DATE_LOCALE: Record<RouteLocale, string> = { en: "en-GB", tr: "tr-TR" };
+const DATE_LOCALE: Record<string, string> = { en: "en-GB", tr: "tr-TR" };
 
 /** The date of an ISO instant in the page's language ("27 November 2026", "27 Kasım 2026"). */
 export function formatNewsDate(locale: RouteLocale, iso: string): string {
-  return new Intl.DateTimeFormat(DATE_LOCALE[locale], {
+  // ML-ADMIN-B (B5): another language formats by its own tag where Intl knows it.
+  const tag = DATE_LOCALE[locale] ?? Intl.DateTimeFormat.supportedLocalesOf([locale])[0] ?? "en-GB";
+  return new Intl.DateTimeFormat(tag, {
     day: "numeric",
     month: "long",
     year: "numeric",

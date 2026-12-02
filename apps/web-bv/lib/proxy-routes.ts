@@ -38,7 +38,7 @@ import {
 
 import {
   DEFAULT_LOCALE,
-  ROUTE_LOCALES,
+  routeLocales,
   TECHNICAL_SEGMENTS,
   isRouteLocale,
   localePath,
@@ -64,7 +64,7 @@ const LANGUAGE_LIKE = /^[a-z]{2}$/;
  * English content under a Dutch address (D7). The policy's languages are data too since DP-298
  * (`privacyLocalesOf` below).
  */
-export const CATALOGUE_LOCALES: readonly RouteLocale[] = ROUTE_LOCALES;
+export const CATALOGUE_LOCALES = (): readonly RouteLocale[] => routeLocales();
 
 /**
  * ML-10 (DP-241, ADR-028 D12): the policy exists in a language once its legal texts may be offered
@@ -74,7 +74,7 @@ export const CATALOGUE_LOCALES: readonly RouteLocale[] = ROUTE_LOCALES;
  * public (checked before, like every page).
  */
 export function privacyLocalesOf(registry: LegalTextRegistry): readonly RouteLocale[] {
-  return ROUTE_LOCALES.filter((l) => legalTextsFor(l, registry) !== null);
+  return routeLocales().filter((l) => legalTextsFor(l, registry) !== null);
 }
 
 /** At most this many redirects are followed to find the final address of a chain. */
@@ -288,7 +288,7 @@ export async function step(
     case "home":
       return { action: "next" };
     case "list": {
-      if (route.section === "products" && !CATALOGUE_LOCALES.includes(locale)) {
+      if (route.section === "products" && !CATALOGUE_LOCALES().includes(locale)) {
         return { action: "not-found", locale };
       }
       // ML-8c: the product list of another language exists only while it has a product; an
@@ -316,7 +316,7 @@ export async function step(
         ? { action: "next" }
         : { action: "not-found", locale };
     case "document-request": {
-      if (!CATALOGUE_LOCALES.includes(locale)) return { action: "not-found", locale };
+      if (!CATALOGUE_LOCALES().includes(locale)) return { action: "not-found", locale };
       // DP-220: the lead form of a requestable document (metadata read only, no file access).
       const docs = await deps.documents(route.slug, locale);
       return documentRequestStatus(docs, route.id) === "page"
@@ -332,7 +332,7 @@ export async function step(
     }
     case "content": {
       const isProduct = route.rest.startsWith("/products/");
-      if (isProduct && !CATALOGUE_LOCALES.includes(locale)) return { action: "not-found", locale };
+      if (isProduct && !CATALOGUE_LOCALES().includes(locale)) return { action: "not-found", locale };
       const res =
         locale === DEFAULT_LOCALE
           ? await deps.resolve(storedAddress(locale, route.rest), search)
