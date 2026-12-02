@@ -29,6 +29,7 @@ const ROUTED_KINDS: readonly PublicSitemapEntry["kind"][] = ["home", "page", "ne
 export function sitemapUrls(
   entries: readonly PublicSitemapEntry[],
   publicLocales: readonly string[] | null,
+  xDefault: string | null = null,
 ): SitemapUrl[] {
   const visible = new Set<string>(publicLocales ?? [DEFAULT_LOCALE]);
   const shown = (e: PublicSitemapEntry): boolean =>
@@ -49,7 +50,7 @@ export function sitemapUrls(
       href,
       locale,
       lastModified: e.lastModified,
-      languages: hreflangMap(locale, e.path, alternates),
+      languages: hreflangMap(locale, e.path, alternates, { xDefault }),
     });
   }
   return out;

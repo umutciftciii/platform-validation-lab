@@ -42,6 +42,7 @@ function site(rows: Map<string, string>, live: Set<string>, locales: string[]) {
       return target ? { status: "redirect", target, statusCode: 301 } : { status: "not_found" };
     },
     publicLocales: async () => locales,
+    publicDefault: async () => "en",
     privacyPublished: true,
     privacyLocales: ["en"],
     onLoop: (t) => loops.push([...t]),
@@ -78,7 +79,9 @@ describe("old corporate addresses today (Turkish not public)", () => {
       if (r.decision === "ROW") variants.push(r.source.toUpperCase());
       for (const v of variants) {
         const answer = await get(deps, v);
-        assert.deepEqual(answer, { action: "redirect", location: r.now, status: 301 }, v);
+        // ML-ADMIN-A: the root follows the visitor default, so it is a 302.
+        const status = r.source === "/" ? 302 : 301;
+        assert.deepEqual(answer, { action: "redirect", location: r.now, status }, v);
         // The target is final: asking it again renders it (no second hop).
         assert.deepEqual(await get(deps, r.now), { action: "next" }, r.now);
       }
@@ -137,7 +140,7 @@ describe("old corporate addresses once Turkish is public (transition file import
     for (const r of CORPORATE_LEGACY_INVENTORY.filter((x) => x.decision === "SITE_RULE")) {
       assert.deepEqual(
         await get(deps, r.source),
-        { action: "redirect", location: r.now, status: 301 },
+        { action: "redirect", location: r.now, status: r.source === "/" ? 302 : 301 },
         r.source,
       );
     }

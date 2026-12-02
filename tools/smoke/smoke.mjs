@@ -119,8 +119,9 @@ for (const [name, url, init, status, code] of boundary) {
 const pages = {};
 // 2. BV routes (CMS S2, DP-134): the CMS home page (or its unavailable state when nothing is
 // published; never content from code); the former demo routes redirect to the home page.
-// ML-3 (DP-236, ADR-028 D3): every page address carries its language: "/" answers one 301 to
-// "/en", an unprefixed page address one 301 to "/en/...", a language that is not public is 404.
+// ML-3 (DP-236, ADR-028 D3): every page address carries its language: "/" answers one redirect to
+// the home of the visitor default (ML-ADMIN-A: a 302, the language is switched in the admin), an
+// unprefixed page address one 301 to "/en/...", a language that is not public is 404.
 for (const route of [
   "/demo/iccsyn-hero",
   "/demo/iccsyn-hero-compact",
@@ -140,10 +141,28 @@ for (const route of [
     record("bv-route", route, false, String(e));
   }
 }
-// ML-3: one 301 per address, never Accept-Language, the query kept.
+// ML-ADMIN-A (DP-436): "/" answers ONE 302 to the home of the visitor default (`/en` unless the
+// admin switched it), never Accept-Language, the query kept.
+const LANGUAGE_HOME = /^\/[a-z]{2,3}(?:-[a-z0-9]+)*$/;
+for (const [site, from, query] of [
+  ["web-bv", "/", ""],
+  ["web-bv", "/?utm_source=smoke", "?utm_source=smoke"],
+]) {
+  try {
+    const res = await get(base(site) + from, { headers: { "accept-language": "nl-NL,nl" } });
+    const loc = new URL(res.headers.get("location") ?? "x:", base(site));
+    record(
+      "bv-route",
+      `${from} -> 302 /<visitor default>${query}`,
+      res.status === 302 && LANGUAGE_HOME.test(loc.pathname) && loc.search === query,
+      `HTTP ${res.status} ${loc.pathname}${loc.search}`,
+    );
+  } catch (e) {
+    record("bv-route", `${from} -> 302 /<visitor default>`, false, String(e));
+  }
+}
+// ML-3: one 301 per unprefixed address, never Accept-Language, the query kept.
 for (const [from, to] of [
-  ["/", "/en"],
-  ["/?utm_source=smoke", "/en?utm_source=smoke"],
   ["/news", "/en/news"],
   ["/products", "/en/products"],
   ["/cms-smoke-no-such-page", "/en/cms-smoke-no-such-page"],
@@ -334,16 +353,19 @@ await eachLimited([...refs], FETCH_CONCURRENCY, async (url) => {
   }
 });
 
-// 5. Corporate home (web-corporate). COM-1: every page carries its language; `/` answers one 301
-// to `/en`. COM-2b: `/en` is the CMS page `corporate.home` — 200 once it is published, the site's
+// 5. Corporate home (web-corporate). COM-1: every page carries its language; `/` answers one 302
+// to the visitor default's home (ML-ADMIN-A; `/en` unless switched). COM-2b: `/en` is the CMS page `corporate.home` — 200 once it is published, the site's
 // designed 404 (noindex) before that (an environment without imported content); both in English.
 // Anything else (5xx, an error page without the site's frame) fails.
 try {
   const root = await get(base("web-corporate") + "/");
   record(
     "corporate",
-    "web-corporate / -> /en",
-    root.status === 301 && (root.headers.get("location") ?? "").endsWith("/en"),
+    "web-corporate / -> 302 /<visitor default>",
+    root.status === 302 &&
+      LANGUAGE_HOME.test(
+        new URL(root.headers.get("location") ?? "x:", base("web-corporate")).pathname,
+      ),
     `HTTP ${root.status} ${root.headers.get("location") ?? ""}`,
   );
   const res = await get(base("web-corporate") + "/en");

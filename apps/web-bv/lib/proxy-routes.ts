@@ -6,7 +6,8 @@
  * reads come in as `ProxyDeps`.
  *
  * Address forms (the language prefix is `/en` or `/nl`, see lib/locale-routing.ts):
- *  - `root`: `/` answers ONE 301 to `/en` (the old site's own behaviour; no Accept-Language).
+ *  - `root`: `/` answers ONE 302 to the home of the visitor default (ML-ADMIN-A: switched in the
+ *    admin, `/en` by default; the old site's own behaviour; no Accept-Language).
  *  - `home`: `/en`, `/nl`.
  *  - `content`: `/<l>/<slug>`, `/<l>/news/<slug>`, `/<l>/products/<slug>`: asked to the SEO
  *    resolve API with the STORED address (`/about-us` for English, `/over-ons` + `locale=nl`).
@@ -203,6 +204,11 @@ export interface ProxyDeps {
   resolve(path: string, search: string, locale?: RouteLocale): Promise<ResolveAnswer>;
   /** The public languages of the site; null while the API cannot answer. */
   publicLocales(): Promise<readonly string[] | null>;
+  /**
+   * ML-ADMIN-A (DP-436): the visitor default the root leads to (switched in the admin); null
+   * while the API cannot answer (the root then leads to the source language, `DEFAULT_LOCALE`).
+   */
+  publicDefault(): Promise<string | null>;
   /** ML-8c: the documents of a product published in `locale` (404 when it is not). */
   documents(slug: string, locale: RouteLocale): Promise<DocumentsRead>;
   /**
@@ -251,12 +257,16 @@ export async function step(
   switch (route.kind) {
     case "next":
       return { action: "next" };
-    case "root":
-      return {
-        action: "redirect",
-        location: `${localePath(DEFAULT_LOCALE, "/")}${search}`,
-        status: 301,
-      };
+    case "root": {
+      // ML-ADMIN-A: the visitor default, a 302 (it can be switched in the admin, so no browser or
+      // crawler may keep the answer); a language without routes or not public: the source one.
+      const wanted = await deps.publicDefault();
+      const target =
+        wanted && isRouteLocale(wanted) && (await localeIsPublic(wanted, deps))
+          ? wanted
+          : DEFAULT_LOCALE;
+      return { action: "redirect", location: `${localePath(target, "/")}${search}`, status: 302 };
+    }
     case "unprefixed":
       return {
         action: "redirect",

@@ -186,8 +186,22 @@ describe("/content renders on the server", () => {
         {
           ...site("BV", BV),
           locales: [
-            { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
-            { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
+            {
+              locale: "nl",
+              enabled: true,
+              public: false,
+              isDefault: false,
+              publicDefault: false,
+              sortOrder: 10,
+            },
+            {
+              locale: "en",
+              enabled: true,
+              public: true,
+              isDefault: true,
+              publicDefault: true,
+              sortOrder: 0,
+            },
           ],
         },
         site("CORPORATE", COM),
@@ -350,8 +364,22 @@ describe("/content/[id] renders on the server", () => {
 
   it("ML-2: shows the language tabs, the translation state and the create action of a missing language", async () => {
     const locales = [
-      { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-      { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
+      {
+        locale: "en",
+        enabled: true,
+        public: true,
+        isDefault: true,
+        publicDefault: true,
+        sortOrder: 0,
+      },
+      {
+        locale: "nl",
+        enabled: true,
+        public: false,
+        isDefault: false,
+        publicDefault: false,
+        sortOrder: 10,
+      },
     ];
     const bv = { ...site("BV", BV), locales };
     const NL = "0190f2a1-0000-7000-8000-000000000104";
@@ -421,8 +449,22 @@ describe("/content/[id] renders on the server", () => {
 
   it("ML-2: the page list shows one language at a time and the Dutch state of each page", async () => {
     const locales = [
-      { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-      { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
+      {
+        locale: "en",
+        enabled: true,
+        public: true,
+        isDefault: true,
+        publicDefault: true,
+        sortOrder: 0,
+      },
+      {
+        locale: "nl",
+        enabled: true,
+        public: false,
+        isDefault: false,
+        publicDefault: false,
+        sortOrder: 10,
+      },
     ];
     const bv = { ...site("BV", BV), locales };
     reads.set("/api/v1/admin/cms/context", { sites: [bv, site("CORPORATE", COM)] });

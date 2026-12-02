@@ -155,6 +155,7 @@ function fakeDeps(
   answers: Record<string, ResolveAnswer>,
   {
     publicLocales = ["en"] as readonly string[] | null,
+    publicDefault = "en" as string | null,
     privacyPublished = true,
     privacyLocales = ["en"] as readonly RouteLocale[],
     docs = { ok: true, data: [{ id: DOC, requestable: true }] } as DocumentsRead,
@@ -172,6 +173,7 @@ function fakeDeps(
       return answers[`${locale ?? "en"} ${path}`] ?? { status: "not_found" };
     },
     publicLocales: async () => publicLocales,
+    publicDefault: async () => publicDefault,
     documents: async (slug, locale) => {
       docCalls.push(`${locale} ${slug}`);
       return docs;
@@ -185,19 +187,44 @@ function fakeDeps(
 }
 
 describe("decide", () => {
-  it("answers / with one 301 to /en, keeping the query, without an API call", async () => {
+  it("answers / with one 302 to /en, keeping the query, without a resolve call", async () => {
     const deps = fakeDeps({});
     assert.deepEqual(await decide("/", "", deps), {
       action: "redirect",
       location: "/en",
-      status: 301,
+      status: 302,
     });
     assert.deepEqual(await decide("/", "?utm=a", deps), {
       action: "redirect",
       location: "/en?utm=a",
-      status: 301,
+      status: 302,
     });
     assert.equal(deps.calls.length, 0);
+  });
+
+  it("ML-ADMIN-A: / follows the visitor default switched in the admin (302)", async () => {
+    const nl = fakeDeps({}, { publicLocales: ["en", "nl"], publicDefault: "nl" });
+    assert.deepEqual(await decide("/", "?utm=a", nl), {
+      action: "redirect",
+      location: "/nl?utm=a",
+      status: 302,
+    });
+    // /en keeps working after the switch.
+    assert.deepEqual(await decide("/en", "", nl), { action: "next" });
+    // The default not (yet) public here, without routes, or unknown: the source language.
+    for (const [publicLocales, publicDefault] of [
+      [["en"], "nl"],
+      [["en", "nl", "de"], "de"],
+      [["en", "nl"], null],
+      [null, "nl"],
+    ] as const) {
+      const deps = fakeDeps({}, { publicLocales, publicDefault });
+      assert.deepEqual(await decide("/", "", deps), {
+        action: "redirect",
+        location: "/en",
+        status: 302,
+      });
+    }
   });
 
   it("answers an unprefixed address with one 301 to the /en address", async () => {
@@ -561,6 +588,7 @@ describe("ML-4: trailing slash (decideRequest)", () => {
       return { status: "not_found" };
     },
     publicLocales: async () => ["en"],
+    publicDefault: async () => "en",
     documents: async () => ({ ok: false, reason: "not_found" }),
     catalogue: async () => "empty",
     privacyPublished: true,

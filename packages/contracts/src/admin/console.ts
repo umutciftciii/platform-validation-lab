@@ -151,8 +151,13 @@ export const AdminSiteSchema = z.strictObject({
   key: SiteKeySchema,
   name: z.string(),
   primaryDomain: z.string(),
+  /** The source language (`Site.defaultLocale`, migration data; see `SiteLocale.isDefault`). */
   defaultLocale: z.string(),
+  /** ML-ADMIN-A: the language a visitor gets at `/` (`SiteLocale.publicDefault`). */
+  publicDefaultLocale: z.string(),
   locales: z.array(SiteLocaleSchema),
+  /** ML-ADMIN-A: the languages the public site has a UI for (`PUBLIC_UI_LOCALES`). */
+  uiLocales: z.array(z.string()),
 });
 export type AdminSite = z.infer<typeof AdminSiteSchema>;
 
@@ -194,4 +199,108 @@ export const AdminSiteLocaleVisibilityResponseSchema = z.strictObject({
 });
 export type AdminSiteLocaleVisibilityResponse = z.infer<
   typeof AdminSiteLocaleVisibilityResponseSchema
+>;
+
+// --- language management (ML-ADMIN-A, DP-436, ADR-028 "ML-ADMIN-A as built") ---------------------
+//
+// Every change below needs `site:manage` (platform) with a fresh MFA step-up
+// (AUTH_STEP_UP_REQUIRED otherwise), runs in one transaction and writes one audit event with the
+// old and new values. Setting the current value changes nothing and writes no event
+// (`changed: false`). 404 for an unknown site or language; 409 CONFLICT_STATE with detail
+// `{ path: "locale", rule }` for a refused change:
+//  - `exists`: the language is already a language of the site;
+//  - `invalid_tag`: not an addable BCP 47 tag (`isAddableLocaleTag`);
+//  - `too_many`: the site has `MAX_SITE_LOCALES` languages;
+//  - `is_source`: the source language is never disabled or hidden;
+//  - `is_default`: the public default is never disabled or hidden (choose another one first);
+//  - `is_public`: a public language is hidden before it is disabled;
+//  - `not_enabled` / `not_public`: the public default must be enabled and public;
+//  - `ui_unavailable`: the public site has no UI for the language yet (`PUBLIC_UI_LOCALES`);
+//  - `order`: the order is not exactly the site's languages, each once;
+//  - `changed`: a concurrent change won; reload and try again.
+
+/** The answer of every language change: the site as it is now. */
+export const AdminSiteChangeResponseSchema = AdminSiteLocaleVisibilityResponseSchema;
+export type AdminSiteChangeResponse = AdminSiteLocaleVisibilityResponse;
+
+/** `POST /api/v1/admin/sites/:siteId/locales` — add a language (never public, never a default). */
+export const adminSiteLocalesApi = (siteId: string): string =>
+  `${ADMIN_SITES_API}/${encodeURIComponent(siteId)}/locales`;
+
+export const AdminSiteLocaleAddRequestSchema = z.strictObject({
+  /** BCP 47, canonical form ("de", "pt-BR"). */
+  locale: z.string().trim().min(2).max(35),
+  /** Open the language for editing at once (default true); it stays hidden from visitors. */
+  enabled: z.boolean().optional(),
+});
+export type AdminSiteLocaleAddRequest = z.infer<typeof AdminSiteLocaleAddRequestSchema>;
+
+/** `POST /api/v1/admin/sites/:siteId/locales/:locale/enabled` — open or close for editing. */
+export const adminSiteLocaleEnabledApi = (siteId: string, locale: string): string =>
+  `${adminSiteLocalesApi(siteId)}/${encodeURIComponent(locale)}/enabled`;
+
+export const AdminSiteLocaleEnabledRequestSchema = z.strictObject({ enabled: z.boolean() });
+export type AdminSiteLocaleEnabledRequest = z.infer<typeof AdminSiteLocaleEnabledRequestSchema>;
+
+/** `POST /api/v1/admin/sites/:siteId/default-locale` — the visitor's default language. */
+export const adminSiteDefaultLocaleApi = (siteId: string): string =>
+  `${ADMIN_SITES_API}/${encodeURIComponent(siteId)}/default-locale`;
+
+export const AdminSiteDefaultLocaleRequestSchema = z.strictObject({ locale: z.string().max(35) });
+export type AdminSiteDefaultLocaleRequest = z.infer<typeof AdminSiteDefaultLocaleRequestSchema>;
+
+/** `POST /api/v1/admin/sites/:siteId/locale-order` — the order of the language lists. */
+export const adminSiteLocaleOrderApi = (siteId: string): string =>
+  `${ADMIN_SITES_API}/${encodeURIComponent(siteId)}/locale-order`;
+
+export const AdminSiteLocaleOrderRequestSchema = z.strictObject({
+  /** Every language of the site exactly once, in the new order. */
+  locales: z.array(z.string().max(35)).min(1).max(50),
+});
+export type AdminSiteLocaleOrderRequest = z.infer<typeof AdminSiteLocaleOrderRequestSchema>;
+
+// --- content completeness of a language (ML-ADMIN-A, DP-436) -----------------------------------
+
+/**
+ * `GET /api/v1/admin/sites/:siteId/locales/:locale/completeness` (`site:read`): how much of the
+ * source language's translatable content exists in `locale`, per kind of content, from the same
+ * units an ML-13 translation package holds (published CMS pages, menus and footers with their SEO
+ * fields, catalogue listings, categories, specification names and image alt texts).
+ *  - `missing`: no text in the language yet; `outdated`: the source changed after the
+ *    translation was made; `current`: translated from the current source;
+ *  - `reviewPending` / `reviewed`: AI drafts with their review mark (NL-1);
+ *  - the source language itself answers 409 `locale:is_source` (it is the reference).
+ * Kinds the packages do not hold yet (UI dictionary, legal texts) are listed in `notCovered`
+ * (ML-ADMIN-B).
+ */
+export const adminSiteLocaleCompletenessApi = (siteId: string, locale: string): string =>
+  `${adminSiteLocalesApi(siteId)}/${encodeURIComponent(locale)}/completeness`;
+
+export const CompletenessKindSchema = z.enum(["cms", "listing", "category", "spec", "image"]);
+export type CompletenessKind = z.infer<typeof CompletenessKindSchema>;
+
+export const CompletenessCountsSchema = z.strictObject({
+  total: z.number().int().nonnegative(),
+  current: z.number().int().nonnegative(),
+  outdated: z.number().int().nonnegative(),
+  missing: z.number().int().nonnegative(),
+  reviewPending: z.number().int().nonnegative(),
+  reviewed: z.number().int().nonnegative(),
+});
+export type CompletenessCounts = z.infer<typeof CompletenessCountsSchema>;
+
+export const AdminSiteLocaleCompletenessResponseSchema = z.strictObject({
+  siteId: UuidSchema,
+  locale: z.string(),
+  sourceLocale: z.string(),
+  /** Share of `total` that is `current`, 0…100 (whole number; 100 when there is nothing). */
+  percent: z.number().int().min(0).max(100),
+  totals: CompletenessCountsSchema,
+  kinds: z.array(
+    z.strictObject({ kind: CompletenessKindSchema, counts: CompletenessCountsSchema }),
+  ),
+  notCovered: z.array(z.enum(["ui", "legal"])),
+});
+export type AdminSiteLocaleCompletenessResponse = z.infer<
+  typeof AdminSiteLocaleCompletenessResponseSchema
 >;

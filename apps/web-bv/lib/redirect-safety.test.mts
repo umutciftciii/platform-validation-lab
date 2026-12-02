@@ -115,7 +115,7 @@ describe("ML-3 routing with the 83 DEV rows", () => {
     assert.equal((await follow(s, "/en")).final, "page");
   });
 
-  it("answers / and unprefixed addresses with exactly one 301 to /en", async () => {
+  it("answers / (302, ML-ADMIN-A) and unprefixed addresses (301) with exactly one hop to /en", async () => {
     const s = site(["/about-us"]);
     assert.deepEqual((await follow(s, "/")).hops, ["/en"]);
     assert.deepEqual((await follow(s, "/about-us")).hops, ["/en/about-us"]);

@@ -1,9 +1,23 @@
 import type { Metadata } from "next";
-import { ADMIN_SITES_API, AdminSitesResponseSchema, type SiteLocale } from "@dream/contracts";
+import {
+  ADMIN_SITES_API,
+  AdminSitesResponseSchema,
+  type AdminSite,
+  type SiteLocale,
+} from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../components/catalog/parts";
+import { languageLabel } from "../../../components/cms/site-languages";
+import {
+  AddLocaleForm,
+  LocaleDefaultButton,
+  LocaleEnabledButton,
+  LocaleMoveButton,
+} from "../../../components/sites/locale-actions";
+import { LocaleCompleteness } from "../../../components/sites/locale-completeness";
 import { LocaleVisibilityButton } from "../../../components/sites/locale-visibility";
 import { EmptyState, ErrorState, Panel, StatusPill } from "../../../components/ui";
-import { getTranslator } from "../../../lib/i18n/server";
+import type { AdminLocale } from "../../../lib/i18n/config";
+import { getAdminLocale, getTranslator } from "../../../lib/i18n/server";
 import type { Translate } from "../../../lib/i18n/types";
 import { serverRead } from "../../../lib/server-api";
 import { requireStaffSession } from "../../../lib/server-session";
@@ -17,6 +31,9 @@ function LocaleBadges({ locale, t }: { locale: SiteLocale; t: Translate }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {locale.isDefault ? (
+        <StatusPill tone="neutral">{t("sitesPage.locale.source")}</StatusPill>
+      ) : null}
+      {locale.publicDefault ? (
         <StatusPill tone="petrol">{t("sitesPage.locale.default")}</StatusPill>
       ) : null}
       {!locale.enabled ? (
@@ -30,14 +47,66 @@ function LocaleBadges({ locale, t }: { locale: SiteLocale; t: Translate }) {
   );
 }
 
+/** One language of a site: its name and state, and the changes the viewer may make. */
+function LocaleRow({
+  site,
+  locale: l,
+  canManage,
+  ui,
+  t,
+}: {
+  site: AdminSite;
+  locale: SiteLocale;
+  canManage: boolean;
+  ui: AdminLocale;
+  t: Translate;
+}) {
+  const siteName = SITE_SHORT[site.key];
+  const order = site.locales.map((x) => x.locale);
+  const hasUi = site.uiLocales.includes(l.locale);
+  const common = { siteId: site.id, siteName, locale: l.locale };
+  return (
+    <li className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-28 text-ink">{languageLabel(l.locale, ui)}</span>
+        <LocaleBadges locale={l} t={t} />
+      </div>
+      {canManage ? (
+        <div className="flex flex-wrap items-center gap-1">
+          <LocaleMoveButton {...common} order={order} direction="up" />
+          <LocaleMoveButton {...common} order={order} direction="down" />
+          {!l.isDefault && !l.publicDefault && !l.public ? (
+            <LocaleEnabledButton {...common} enabled={l.enabled} />
+          ) : null}
+          {l.enabled && !l.isDefault && !l.publicDefault && (l.public || hasUi) ? (
+            <LocaleVisibilityButton {...common} isPublic={l.public} />
+          ) : null}
+          {l.enabled && l.public && !l.publicDefault && hasUi ? (
+            <LocaleDefaultButton {...common} />
+          ) : null}
+        </div>
+      ) : null}
+      {canManage && l.enabled && !l.public && !hasUi ? (
+        <p className="text-xs text-ink-3">{t("sitesPage.visibility.noUi")}</p>
+      ) : null}
+      {!l.isDefault ? <LocaleCompleteness {...common} /> : null}
+    </li>
+  );
+}
+
 /**
  * ADM-1 / DP-316 (roadmap A3): the sites, their domain and languages (`site:read`, platform
  * administrators). NL-1 (DP-431): with `site:manage` a non-default, enabled language can be made
  * public or hidden (step-up, audited); modules stay in the owner console.
+ * ML-ADMIN-A (DP-436): with `site:manage` languages are added, opened for editing or switched off,
+ * ordered and one public language is made the visitor default (each step-up, audited); the source
+ * language (what translations are made from) is shown apart and is not switched here. Every
+ * language but the source one shows its translation status on demand (`site:read`).
  */
 export default async function SitesPage() {
   await requireStaffSession();
   const t = await getTranslator();
+  const ui = await getAdminLocale();
   const res = await serverRead(ADMIN_SITES_API, AdminSitesResponseSchema);
   const header = (
     <PageHeader
@@ -89,27 +158,29 @@ export default async function SitesPage() {
                   {site.primaryDomain}
                 </a>
               </dd>
-              <dt className="text-ink-3">{t("sitesPage.site.defaultLanguage")}</dt>
+              <dt className="text-ink-3">{t("sitesPage.site.sourceLanguage")}</dt>
               <dd>
-                <code className="font-mono text-xs text-ink">{site.defaultLocale}</code>
+                <span className="text-ink">{languageLabel(site.defaultLocale, ui)}</span>
+                <p className="text-xs text-ink-3">{t("sitesPage.site.sourceHint")}</p>
+              </dd>
+              <dt className="text-ink-3">{t("sitesPage.site.visitorDefault")}</dt>
+              <dd>
+                <span className="text-ink">{languageLabel(site.publicDefaultLocale, ui)}</span>
+                <p className="text-xs text-ink-3">{t("sitesPage.site.visitorDefaultHint")}</p>
               </dd>
               <dt className="text-ink-3">{t("sitesPage.site.languages")}</dt>
-              <dd>
+              <dd className="min-w-0">
                 {site.locales.length ? (
-                  <ul className="space-y-1.5">
+                  <ul className="space-y-3">
                     {site.locales.map((l) => (
-                      <li key={l.locale} className="flex flex-wrap items-center gap-2">
-                        <code className="w-14 font-mono text-xs text-ink">{l.locale}</code>
-                        <LocaleBadges locale={l} t={t} />
-                        {res.data.canManage && l.enabled && !l.isDefault ? (
-                          <LocaleVisibilityButton
-                            siteId={site.id}
-                            siteName={SITE_SHORT[site.key]}
-                            locale={l.locale}
-                            isPublic={l.public}
-                          />
-                        ) : null}
-                      </li>
+                      <LocaleRow
+                        key={l.locale}
+                        site={site}
+                        locale={l}
+                        canManage={res.data.canManage}
+                        ui={ui}
+                        t={t}
+                      />
                     ))}
                   </ul>
                 ) : (
@@ -117,6 +188,12 @@ export default async function SitesPage() {
                 )}
               </dd>
             </dl>
+            {res.data.canManage ? (
+              <div className="mt-5 border-t border-line pt-4">
+                <h3 className="mb-2 text-sm font-semibold text-ink">{t("sitesPage.add.title")}</h3>
+                <AddLocaleForm siteId={site.id} siteName={SITE_SHORT[site.key]} />
+              </div>
+            ) : null}
           </Panel>
         ))}
       </div>

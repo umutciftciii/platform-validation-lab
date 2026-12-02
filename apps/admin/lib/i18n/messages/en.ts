@@ -121,7 +121,11 @@ export const en = {
         label: "CRM",
         summary: "Companies, people and their leads in one place (customer data, audited).",
       },
-      sites: { label: "Sites", summary: "Domain and languages of each site, read-only." },
+      sites: {
+        label: "Sites",
+        summary:
+          "Domains and languages of each site: add languages, show them to visitors, choose the default.",
+      },
       staff: {
         label: "Staff and access",
         summary: "Invite staff and give or remove roles, lead access included.",

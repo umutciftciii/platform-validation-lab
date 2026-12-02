@@ -49,8 +49,22 @@ export function catalogFixtures(opts: { canEdit: boolean; canApprove?: boolean }
     items: [category(CAT, "Engine oils", null), category(CAT2, "Gear oils", CAT)],
   });
   const locales = [
-    { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-    { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 1 },
+    {
+      locale: "en",
+      enabled: true,
+      public: true,
+      isDefault: true,
+      publicDefault: true,
+      sortOrder: 0,
+    },
+    {
+      locale: "nl",
+      enabled: true,
+      public: false,
+      isDefault: false,
+      publicDefault: false,
+      sortOrder: 1,
+    },
   ];
   const catText = (locale: string) => ({
     siteId: BV,

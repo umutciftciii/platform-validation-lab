@@ -4,7 +4,8 @@
  * for both). The rules of the BV site (apps/web-bv/lib/hreflang.ts, ML-5): only published,
  * indexable counterparts in public languages of the same translation group (the API sends nothing
  * else), one address per language, none with fewer than two languages, `x-default` the address in
- * the site's default language.
+ * the visitor default (`xDefault`, ML-ADMIN-A) when the page has one there, else in the source
+ * language (`DEFAULT_LOCALE`).
  *
  * Pure (no Next.js, no fetch, no `@/` imports) so `node --test` runs it as is.
  */
@@ -32,7 +33,10 @@ export function hreflangMap(
   locale: RouteLocale,
   path: string,
   alternates: readonly HreflangAlternate[],
-  { requireIndexable = true }: { requireIndexable?: boolean } = {},
+  {
+    requireIndexable = true,
+    xDefault = null,
+  }: { requireIndexable?: boolean; xDefault?: string | null } = {},
 ): HreflangMap | null {
   if (!SITE_PATH.test(path)) return null;
   const byLocale = new Map<RouteLocale, string>([[locale, localePath(locale, path)]]);
@@ -48,7 +52,8 @@ export function hreflangMap(
     const href = byLocale.get(l);
     if (href) out[l] = href;
   }
-  const fallback = byLocale.get(DEFAULT_LOCALE);
+  const preferred = xDefault && isRouteLocale(xDefault) ? byLocale.get(xDefault) : undefined;
+  const fallback = preferred ?? byLocale.get(DEFAULT_LOCALE);
   if (fallback) out["x-default"] = fallback;
   return out;
 }

@@ -10,8 +10,22 @@ import {
   sortSiteLocales,
 } from "../src/index.js";
 
-const EN = { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 };
-const NL = { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 };
+const EN = {
+  locale: "en",
+  enabled: true,
+  public: true,
+  isDefault: true,
+  publicDefault: true,
+  sortOrder: 0,
+};
+const NL = {
+  locale: "nl",
+  enabled: true,
+  public: false,
+  isDefault: false,
+  publicDefault: false,
+  sortOrder: 10,
+};
 
 describe("locale tags", () => {
   it("accepts the database rule and refuses anything else", () => {
@@ -26,11 +40,16 @@ describe("locale tags", () => {
   it("keeps the admin and public shapes strict", () => {
     expect(SiteLocaleSchema.safeParse({ ...NL, extra: 1 }).success).toBe(false);
     expect(
-      PublicSiteLocalesResponseSchema.safeParse({ defaultLocale: "en", locales: [] }).success,
+      PublicSiteLocalesResponseSchema.safeParse({
+        defaultLocale: "en",
+        sourceLocale: "en",
+        locales: [],
+      }).success,
     ).toBe(false);
     expect(
       PublicSiteLocalesResponseSchema.parse({
         defaultLocale: "en",
+        sourceLocale: "en",
         locales: [{ locale: "en", isDefault: true }],
       }).locales,
     ).toHaveLength(1);
