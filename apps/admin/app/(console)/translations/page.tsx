@@ -3,10 +3,14 @@ import {
   CatalogContextResponseSchema,
   CategoryTranslationListResponseSchema,
   CmsContextResponseSchema,
+  TRANSLATION_REVIEW_API,
+  TranslationReviewResponseSchema,
   type SiteLocale,
+  type TranslationReviewResponse,
 } from "@dream/contracts";
 import { PageHeader } from "../../../components/catalog/parts";
 import { Icon } from "../../../components/icons";
+import { ReviewPanel } from "../../../components/translations/review-panel";
 import { TranslationWorkspace } from "../../../components/translations/translation-workspace";
 import { EmptyState, ErrorState } from "../../../components/ui";
 import { getTranslator } from "../../../lib/i18n/server";
@@ -31,7 +35,8 @@ function targetsOf(locales: readonly SiteLocale[]) {
  * with their languages) and the catalogue context (`product:read`, `product:edit`); a site the
  * user reads only in the catalogue gets its languages from the category translations route (any
  * valid tag answers with the site's language list). The client part exports, checks and imports;
- * the API decides every permission and unit (ML-13a).
+ * the API decides every permission and unit (ML-13a). NL-1 (DP-431): above them, the AI drafts
+ * of each target language that wait for a human review.
  */
 export default async function TranslationsPage() {
   await requireStaffSession();
@@ -85,9 +90,31 @@ export default async function TranslationsPage() {
     });
   }
 
+  // NL-1 (DP-431): the AI drafts waiting for review, per site and target language.
+  const reviews: { name: string; review: TranslationReviewResponse }[] = [];
+  for (const site of sites) {
+    for (const target of site.targets) {
+      const q = new URLSearchParams({ siteId: site.id, locale: target.locale });
+      const res = await serverRead(
+        `${TRANSLATION_REVIEW_API}?${q}`,
+        TranslationReviewResponseSchema,
+      );
+      if (res.ok && res.data.counts.pending + res.data.counts.reviewed > 0) {
+        reviews.push({ name: site.name, review: res.data });
+      }
+    }
+  }
+
   return (
     <div className="space-y-6 sm:space-y-8">
       {header}
+      {reviews.map((r) => (
+        <ReviewPanel
+          key={`${r.review.siteId}-${r.review.locale}`}
+          siteName={r.name}
+          review={r.review}
+        />
+      ))}
       <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-4 py-3 text-sm text-ink-2 ring-1 ring-inset ring-line">
         <Icon name="shield" size={16} className="mt-0.5 shrink-0 text-ink-3" />
         <span>{t("translationPackages.rulesNote")}</span>

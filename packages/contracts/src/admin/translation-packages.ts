@@ -266,6 +266,13 @@ export type TranslationExportQuery = z.input<typeof TranslationExportQuerySchema
  */
 export const TranslationImportRequestSchema = z.strictObject({
   package: TranslationPackageSchema,
+  /**
+   * NL-1 (DP-431): where the package's translations come from. `ai_draft` = written by an AI
+   * outside the platform: the import records a review mark for every unit it verifies (written or
+   * already equal), shown in the admin as "AI draft — review required" until a person marks it
+   * reviewed. Absent = a person's translation (no mark). Ignored by the dry run.
+   */
+  origin: z.enum(["ai_draft"]).optional(),
 });
 export type TranslationImportRequest = z.input<typeof TranslationImportRequestSchema>;
 
@@ -319,6 +326,8 @@ export const TranslationImportReportSchema = z.strictObject({
   counts: z.record(TranslationUnitStatusSchema, z.number().int().min(0)),
   pages: z.array(TranslationPageResultSchema).max(TRANSLATION_PACKAGE_MAX_PAGES),
   units: z.array(TranslationUnitResultSchema).max(TRANSLATION_PACKAGE_MAX_UNITS),
+  /** NL-1: review marks recorded or renewed by an `ai_draft` import (0 otherwise). */
+  reviewMarks: z.number().int().min(0),
   /** Rows written by the import (all zero for a dry run). */
   written: z.strictObject({
     cmsPagesCreated: z.number().int().min(0),
@@ -330,3 +339,75 @@ export const TranslationImportReportSchema = z.strictObject({
   }),
 });
 export type TranslationImportReport = z.infer<typeof TranslationImportReportSchema>;
+
+// --- NL-1 (DP-431): review marks of AI drafts ------------------------------------------------------
+
+export const TRANSLATION_REVIEW_ORIGINS = ["ai_draft"] as const;
+export const TRANSLATION_REVIEW_API = `${TRANSLATION_PACKAGE_API}/review`;
+export const TRANSLATION_REVIEW_MARK_API = `${TRANSLATION_PACKAGE_API}/review/mark-reviewed`;
+export const TRANSLATION_REVIEW_MAX_ITEMS = TRANSLATION_PACKAGE_MAX_UNITS;
+/** Keys per "mark reviewed" request (keeps the body under the default JSON limit). */
+export const TRANSLATION_REVIEW_MAX_KEYS = 1_000;
+
+/**
+ * `GET …/review?siteId=&locale=`: the AI drafts of a site's language and their review state.
+ * Needs `content:read` or `product:read` of the site; lists only the kinds the caller may read
+ * (cms → content:read, catalogue kinds → product:read).
+ */
+export const TranslationReviewQuerySchema = z.strictObject({
+  siteId: UuidSchema,
+  locale: LocaleTagSchema,
+});
+export type TranslationReviewQuery = z.input<typeof TranslationReviewQuerySchema>;
+
+/**
+ * One AI-drafted text. `state`: pending until a person marks it reviewed. `edited`: the stored
+ * text is no longer the imported draft (an editor changed it; still pending until marked).
+ * `missing`: the text is no longer in an exportable place (page unpublished, product archived).
+ */
+export const TranslationReviewItemSchema = z.strictObject({
+  key: z.string(),
+  kind: TranslationUnitKindSchema,
+  entityId: z.string(),
+  field: z.string(),
+  context: z.string().max(400).nullable(),
+  origin: z.enum(TRANSLATION_REVIEW_ORIGINS),
+  state: z.enum(["pending", "reviewed"]),
+  edited: z.boolean(),
+  missing: z.boolean(),
+  importedAt: z.iso.datetime({ offset: true }),
+  reviewedAt: z.iso.datetime({ offset: true }).nullable(),
+});
+export type TranslationReviewItem = z.infer<typeof TranslationReviewItemSchema>;
+
+const ReviewCountsSchema = z.strictObject({
+  pending: z.number().int().min(0),
+  reviewed: z.number().int().min(0),
+});
+
+export const TranslationReviewResponseSchema = z.strictObject({
+  siteId: z.string(),
+  locale: LocaleTagSchema,
+  counts: ReviewCountsSchema.extend({ edited: z.number().int().min(0) }),
+  byKind: z.partialRecord(TranslationUnitKindSchema, ReviewCountsSchema),
+  /** Whether the caller may mark each kind reviewed (its edit permission). */
+  canMark: z.record(TranslationUnitKindSchema, z.boolean()),
+  items: z.array(TranslationReviewItemSchema).max(TRANSLATION_REVIEW_MAX_ITEMS),
+});
+export type TranslationReviewResponse = z.infer<typeof TranslationReviewResponseSchema>;
+
+/**
+ * `POST …/review/mark-reviewed`: mark pending AI drafts reviewed. Needs the edit permission of
+ * every key's kind (as the import); keys that are not pending are ignored. One audit event.
+ */
+export const TranslationReviewMarkRequestSchema = z.strictObject({
+  siteId: UuidSchema,
+  locale: LocaleTagSchema,
+  keys: z.array(z.string().regex(KEY)).min(1).max(TRANSLATION_REVIEW_MAX_KEYS),
+});
+export type TranslationReviewMarkRequest = z.input<typeof TranslationReviewMarkRequestSchema>;
+
+export const TranslationReviewMarkResponseSchema = z.strictObject({
+  marked: z.number().int().min(0),
+});
+export type TranslationReviewMarkResponse = z.infer<typeof TranslationReviewMarkResponseSchema>;

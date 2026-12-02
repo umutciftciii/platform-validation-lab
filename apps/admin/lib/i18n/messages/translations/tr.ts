@@ -232,4 +232,36 @@ export const translationPackages: Messages["translationPackages"] = {
     invalidAt: "Paket geçerli değil ({paths}).",
     failed: "İstek başarısız oldu. Tekrar deneyin.",
   },
+  review: {
+    title: "İnceleme bekleyen AI taslakları — {site} · {locale}",
+    intro:
+      "Bu {locale} metinleri platform dışında bir AI tarafından yazıldı ve taslak olarak içe aktarıldı. Bu ortamda inceleme için yayımlanmış olabilirler. Anadili konuşan biri her metni kendi düzenleyicisinde (CMS sayfası, ürün, kategori) kontrol etmeli ve sonra incelendi olarak işaretlemeli. Bir metni düzenlemek onu incelendi yapmaz.",
+    pending: { one: "{count} inceleme bekliyor", other: "{count} inceleme bekliyor" },
+    reviewed: { one: "{count} incelendi", other: "{count} incelendi" },
+    edited: {
+      one: "{count} içe aktarmadan sonra düzenlendi",
+      other: "{count} içe aktarmadan sonra düzenlendi",
+    },
+    kind: "Tür",
+    kinds: {
+      cms: "CMS sayfaları, menüler ve SEO",
+      listing: "Ürün metinleri",
+      category: "Kategoriler",
+      spec: "Teknik özellik adları",
+      image: "Görsel alt metinleri",
+    },
+    pendingCol: "Bekleyen",
+    reviewedCol: "İncelenen",
+    markAll: "{count} metni incelendi işaretle",
+    markAllLabel: "Bekleyen {count} {kind} metnini incelendi işaretle",
+    marked: {
+      one: "{count} metin incelendi işaretlendi.",
+      other: "{count} metin incelendi işaretlendi.",
+    },
+    show: "Bekleyen metinleri göster",
+    editedBadge: "düzenlendi",
+    missingBadge: "artık yayında değil",
+    noContext: "(bağlam yok)",
+    failed: "Metinler incelendi olarak işaretlenemedi.",
+  },
 };

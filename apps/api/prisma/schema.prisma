@@ -156,6 +156,8 @@ model User {
   cmsPublicationsUnpublished  CmsPagePublication[]         @relation("CmsPublicationUnpublishedBy")
   // DP-210: redirects this user created or last changed.
   redirectsCreated            SiteRedirect[]               @relation("SiteRedirectCreatedBy")
+  translationMarksImported    TranslationReviewMark[]      @relation("TranslationReviewMarkImportedBy")
+  translationMarksReviewed    TranslationReviewMark[]      @relation("TranslationReviewMarkReviewedBy")
   redirectsUpdated            SiteRedirect[]               @relation("SiteRedirectUpdatedBy")
   // DP-171 (ADR-022): content proposals this user started, decided and their review history.
   contentProposalsCreated     ProductContentProposal[]      @relation("ProductContentProposalCreatedBy")
@@ -2113,9 +2115,45 @@ model SiteLocale {
   /// ML-10: forms sent in this language.
   leadDocumentRequests LeadDocumentRequest[]
   leadContactMessages  LeadContactMessage[]
+  /// NL-1: AI drafts imported in this language that wait for a human review.
+  translationReviewMarks TranslationReviewMark[]
 
   @@id([siteId, locale])
   @@unique([siteId], map: "SiteLocale_default_siteId_key", where: raw("\"isDefault\""))
+}
+
+/// NL-1 (DP-431, ADR-028 "NL-1 as built"): one text of a translation package imported as an AI
+/// DRAFT (`origin`), waiting for a human review. Written only by the translation package import
+/// with `origin: "ai_draft"`; a reviewer sets `reviewedAt` ("Mark as reviewed"). Never read by a
+/// public endpoint. `unitKey` is the package key `<kind>:<id>:<field>` (contracts
+/// translation-packages.ts); `targetHash` the SHA-256 of the imported text, so the admin shows
+/// when an editor has changed it since.
+model TranslationReviewMark {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  siteId       String    @db.Uuid
+  locale       String    @db.VarChar(35)
+  unitKey      String    @db.VarChar(400)
+  /// cms | listing | category | spec | image (CHECK).
+  kind         String    @db.VarChar(16)
+  /// The translation group (cms), listing, category, definition or image of the key.
+  entityId     String    @db.Uuid
+  /// ai_draft (CHECK).
+  origin       String    @db.VarChar(16)
+  sourceHash   String    @db.Char(64)
+  targetHash   String    @db.Char(64)
+  importedAt   DateTime  @db.Timestamptz(3)
+  importedById String    @db.Uuid
+  reviewedAt   DateTime? @db.Timestamptz(3)
+  reviewedById String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  siteLocale SiteLocale @relation(fields: [siteId, locale], references: [siteId, locale], onDelete: Restrict)
+  importedBy User       @relation("TranslationReviewMarkImportedBy", fields: [importedById], references: [id], onDelete: Restrict)
+  reviewedBy User?      @relation("TranslationReviewMarkReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  @@unique([siteId, locale, unitKey])
+  @@index([siteId, locale, reviewedAt])
 }
 
 // =============================================================================================

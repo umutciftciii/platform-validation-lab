@@ -178,6 +178,7 @@ describe("Sites page", () => {
         locales: [],
       },
     ],
+    canManage: false,
   };
 
   it("shows each site's domain and languages, read-only (EN, TR)", async () => {
@@ -205,8 +206,33 @@ describe("Sites page", () => {
     );
     reads.set(SITES, FAIL);
     expect(await render(() => sitesModule.default(), "tr")).toContain("Siteler yüklenemedi");
-    reads.set(SITES, { sites: [] });
+    reads.set(SITES, { sites: [], canManage: false });
     expect(await render(() => sitesModule.default())).toContain("No sites");
+  });
+
+  it("NL-1: with site:manage only an enabled, non-default language gets the switch (EN, TR)", async () => {
+    reads.set(SITES, { ...SITE_LIST, canManage: true });
+    const en = await render(() => sitesModule.default());
+    const buttons = en.match(/<button[^>]*>/g) ?? [];
+    expect(buttons).toHaveLength(1);
+    expect(en).toContain('aria-label="Make NL public on Dream Petroleum BV"');
+    expect(en).toContain(">Make public<");
+    const tr = await render(() => sitesModule.default(), "tr");
+    expect(tr).toContain(">Public yap<");
+    const shown = {
+      ...SITE_LIST,
+      canManage: true,
+      sites: [
+        {
+          ...SITE_LIST.sites[0]!,
+          locales: SITE_LIST.sites[0]!.locales.map((l) =>
+            l.locale === "nl" ? { ...l, public: true } : l,
+          ),
+        },
+      ],
+    };
+    reads.set(SITES, shown);
+    expect(await render(() => sitesModule.default())).toContain(">Hide from visitors<");
   });
 });
 

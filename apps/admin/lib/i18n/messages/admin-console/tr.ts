@@ -52,7 +52,7 @@ export const sitesPage: Messages["sitesPage"] = {
   page: {
     title: "Siteler",
     description:
-      "Public siteler, alan adları ve dilleri. Salt okunur: diller İçerik bölümünde, modüller Sistem yönetiminde yönetilir.",
+      "Public siteler, alan adları ve dilleri. Platform yöneticileri bir dili ziyaretçilere açabilir veya gizleyebilir; içerik İçerik bölümünde, modüller Sistem yönetiminde yönetilir.",
     forbiddenTitle: "Sitelere erişiminiz yok",
     forbiddenBody: "Siteleri okumak için platform yöneticisi rolü gerekir.",
     errorTitle: "Siteler yüklenemedi",
@@ -72,5 +72,24 @@ export const sitesPage: Messages["sitesPage"] = {
     public: "public",
     notPublic: "public değil",
     disabled: "kapalı",
+  },
+  visibility: {
+    show: "Public yap",
+    hide: "Ziyaretçilerden gizle",
+    showLabel: "{site} sitesinde {locale} dilini public yap",
+    hideLabel: "{site} sitesinde {locale} dilini ziyaretçilerden gizle",
+    showTitle: "{site} sitesinde {locale} public yapılsın mı?",
+    hideTitle: "{site} sitesinde {locale} gizlensin mi?",
+    showText:
+      "Ziyaretçiler yayındaki {locale} sayfalarını ve ürünlerini, dil seçiciyi, hreflang bağlantılarını ve site haritasını görür. Yayınlanmamış taslaklar gizli kalır. Doğrulama kodunuz istenir ve işlem denetim kaydına yazılır.",
+    hideText:
+      "Ziyaretçiler için tüm {locale} adresleri 404 döner; dil seçiciden, hreflang bağlantılarından ve site haritasından çıkar. İçerik ve taslaklar korunur. Doğrulama kodunuz istenir ve işlem denetim kaydına yazılır.",
+    confirmShow: "Public yap",
+    confirmHide: "Gizle",
+    cancel: "Vazgeç",
+    doneShown: "{locale} artık {site} sitesinde public.",
+    doneHidden: "{locale} artık {site} sitesinde gizli.",
+    unchanged: "Değişiklik yok: {locale} zaten bu ayardaydı.",
+    failed: "Dil ayarı değiştirilemedi.",
   },
 };

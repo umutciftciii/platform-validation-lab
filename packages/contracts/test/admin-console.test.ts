@@ -4,6 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   AUDIT_PAGE_MAX,
   AdminOverviewResponseSchema,
+  AdminSiteLocaleVisibilityRequestSchema,
+  AdminSitesResponseSchema,
+  adminSiteLocaleVisibilityApi,
   AuditListQuerySchema,
   AuditListResponseSchema,
   StaffMemberSchema,
@@ -108,6 +111,36 @@ describe("staff list", () => {
     expect(StaffMemberSchema.safeParse(member).success).toBe(true);
     expect(StaffMemberSchema.safeParse({ ...member, actions: { suspend: true } }).success).toBe(
       false,
+    );
+  });
+});
+
+describe("sites and the language switch (NL-1, DP-431)", () => {
+  const site = {
+    id: ID,
+    key: "BV",
+    name: "Dream Petroleum BV",
+    primaryDomain: "dreampetroleumbv.com",
+    defaultLocale: "en",
+    locales: [
+      { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
+      { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
+    ],
+  };
+
+  it("the list says whether the viewer may switch a language", () => {
+    expect(AdminSitesResponseSchema.safeParse({ sites: [site], canManage: true }).success).toBe(
+      true,
+    );
+    expect(AdminSitesResponseSchema.safeParse({ sites: [site] }).success).toBe(false);
+  });
+
+  it("the switch takes exactly one boolean and has its own path", () => {
+    expect(AdminSiteLocaleVisibilityRequestSchema.safeParse({ public: true }).success).toBe(true);
+    for (const bad of [{}, { public: "yes" }, { public: true, isDefault: true }])
+      expect(AdminSiteLocaleVisibilityRequestSchema.safeParse(bad).success).toBe(false);
+    expect(adminSiteLocaleVisibilityApi(ID, "nl")).toBe(
+      `/api/v1/admin/sites/${ID}/locales/nl/visibility`,
     );
   });
 });

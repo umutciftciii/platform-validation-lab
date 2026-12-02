@@ -699,6 +699,8 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "platform_module_switch_lock", owner: "dp_owner", lead: false },
       { f: "platform_modules_enabled", owner: "dp_owner", lead: false },
       // ML-1 (DP-073): trigger only — a new site's default language row (no EXECUTE for anyone).
+      // NL-1 (DP-431): the deferred SiteLocale check runs as its owner (the API switches `public`).
+      { f: "site_locale_consistent", owner: "dp_owner", lead: false },
       { f: "site_locale_default_row", owner: "dp_owner", lead: false },
     ]);
     // Every one pins its search_path (no shadowing through a schema the caller controls).

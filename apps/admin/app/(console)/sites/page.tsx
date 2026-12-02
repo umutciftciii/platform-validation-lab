@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ADMIN_SITES_API, AdminSitesResponseSchema, type SiteLocale } from "@dream/contracts";
 import { PageHeader, SITE_SHORT } from "../../../components/catalog/parts";
+import { LocaleVisibilityButton } from "../../../components/sites/locale-visibility";
 import { EmptyState, ErrorState, Panel, StatusPill } from "../../../components/ui";
 import { getTranslator } from "../../../lib/i18n/server";
 import type { Translate } from "../../../lib/i18n/types";
@@ -30,9 +31,9 @@ function LocaleBadges({ locale, t }: { locale: SiteLocale; t: Translate }) {
 }
 
 /**
- * ADM-1 / DP-316 (roadmap A3): the sites, their domain and languages — read-only (`site:read`,
- * platform administrators). Languages are changed in Content (ADR-028), modules in the owner
- * console; this screen only shows the state.
+ * ADM-1 / DP-316 (roadmap A3): the sites, their domain and languages (`site:read`, platform
+ * administrators). NL-1 (DP-431): with `site:manage` a non-default, enabled language can be made
+ * public or hidden (step-up, audited); modules stay in the owner console.
  */
 export default async function SitesPage() {
   await requireStaffSession();
@@ -100,6 +101,14 @@ export default async function SitesPage() {
                       <li key={l.locale} className="flex flex-wrap items-center gap-2">
                         <code className="w-14 font-mono text-xs text-ink">{l.locale}</code>
                         <LocaleBadges locale={l} t={t} />
+                        {res.data.canManage && l.enabled && !l.isDefault ? (
+                          <LocaleVisibilityButton
+                            siteId={site.id}
+                            siteName={SITE_SHORT[site.key]}
+                            locale={l.locale}
+                            isPublic={l.public}
+                          />
+                        ) : null}
                       </li>
                     ))}
                   </ul>

@@ -3,7 +3,8 @@
 #
 #   infra/docker/staging/ship.sh release <git rev> <ssh target>
 #       git archive of the operator files of <rev> (infra/docker, tools/staging, docs/ops, the Corporate
-#       redirect import files, the BV catalogue mapping and content proposals) into
+#       redirect import files, the BV catalogue mapping and content proposals, the NL-1 Dutch
+#       draft package) into
 #       ~/dream-petroleum-staging/releases/<rev12>/ on the host; `current` points at it.
 #   infra/docker/staging/ship.sh image <image> <ssh target>
 #       docker save | gzip | ssh docker load, then the revision label is checked on both sides.
@@ -24,7 +25,7 @@ case "${1:-}" in
     rev="$(git rev-parse --verify "${2:?release <rev> <ssh>}^{commit}")"; target="${3:?ssh target}"
     dir="releases/${rev:0:12}"
     git archive --format=tar "$rev" infra/docker tools/staging docs/ops docs/cms/corporate-content/redirects \
-      docs/catalog/bv-catalog-mapping.json docs/catalog/proposals \
+      docs/catalog/bv-catalog-mapping.json docs/catalog/proposals docs/i18n/nl-drafts \
       | ssh -o BatchMode=yes "$target" "mkdir -p $REMOTE_HOME/$dir && tar -x -C $REMOTE_HOME/$dir && printf '%s\n' $rev > $REMOTE_HOME/$dir/REVISION && ln -sfn $dir $REMOTE_HOME/current && echo release $rev"
     ;;
   image)
