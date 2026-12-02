@@ -2100,7 +2100,12 @@ model SiteLocale {
   locale    String   @db.VarChar(35)
   enabled   Boolean  @default(false)
   public    Boolean  @default(false)
+  /// The source language (= Site.defaultLocale): what translations are made from, and the language
+  /// whose stored addresses carry no prefix. Migration data only.
   isDefault Boolean  @default(false)
+  /// ML-ADMIN-A: the language a visitor gets at `/` (and hreflang x-default); exactly one per site,
+  /// enabled and public; switched in the admin (site:manage, step-up, audit).
+  publicDefault Boolean @default(false)
   /// Order in language lists (0…1000).
   sortOrder Int      @default(0)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
@@ -2120,6 +2125,7 @@ model SiteLocale {
 
   @@id([siteId, locale])
   @@unique([siteId], map: "SiteLocale_default_siteId_key", where: raw("\"isDefault\""))
+  @@unique([siteId], map: "SiteLocale_publicDefault_siteId_key", where: raw("\"publicDefault\""))
 }
 
 /// NL-1 (DP-431, ADR-028 "NL-1 as built"): one text of a translation package imported as an AI

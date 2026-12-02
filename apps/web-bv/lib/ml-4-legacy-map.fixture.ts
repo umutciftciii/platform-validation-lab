@@ -61,7 +61,7 @@ export const ML_4_INVENTORY: readonly {
   publicTarget: string;
   expected: string;
 }[] = [
-  { source: "/", action: "REDIRECT", mechanism: "ml-3", publicTarget: "/en", expected: "301 /en > 200" },
+  { source: "/", action: "REDIRECT", mechanism: "ml-3", publicTarget: "/en", expected: "302 /en > 200" },
   { source: "/assets/specs/base-oil-2-150n.pdf", action: "REVIEW", mechanism: "none", publicTarget: "", expected: "404" },
   { source: "/assets/specs/base-oil-2-500n.pdf", action: "REVIEW", mechanism: "none", publicTarget: "", expected: "404" },
   { source: "/assets/specs/base-oil-2-90bs.pdf", action: "REVIEW", mechanism: "none", publicTarget: "", expected: "404" },

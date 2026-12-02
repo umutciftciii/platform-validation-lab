@@ -17,7 +17,7 @@ import type { RouteLocale } from "@/lib/locale-routing";
 import { NOT_FOUND_LOCALE_HEADER, NOT_FOUND_TARGET } from "@/lib/not-found";
 import { sitePrivacy } from "@/lib/privacy";
 import { decideRequest, type ProxyDeps } from "@/lib/proxy-routes";
-import { publicLocales } from "@/lib/public-locales";
+import { publicDefaultLocale, publicLocales } from "@/lib/public-locales";
 import { resolvePath, sitePolicy } from "@/lib/seo";
 
 function notFound(request: NextRequest, locale: RouteLocale): NextResponse {
@@ -37,6 +37,7 @@ async function deps(): Promise<ProxyDeps> {
   return {
     resolve: (path, search, locale) => resolvePath(path, search, locale),
     publicLocales,
+    publicDefault: () => publicDefaultLocale(),
     // The gate of this environment (DP-095), read with the default language's texts; each
     // language's page exists where its own texts are published (`privacyLocales`).
     privacyPublished: privacy.gate.publish,

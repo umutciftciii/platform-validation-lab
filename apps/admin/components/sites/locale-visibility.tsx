@@ -11,6 +11,7 @@ import {
   type AdminSiteLocaleVisibilityResponse,
 } from "@dream/contracts";
 import { postJson } from "../../lib/staff-client";
+import { siteLocaleRule } from "./locale-actions";
 import { FormMessage } from "../catalog/parts";
 import { Dialog, DialogBody, DialogFooter } from "../dialog";
 import { StepUpPrompt, useStepUp } from "../owner/owner-actions";
@@ -49,9 +50,11 @@ export function LocaleVisibilityButton({
     setError(null);
     await step.run(
       () =>
-        postJson<AdminSiteLocaleVisibilityResponse>(adminSiteLocaleVisibilityApi(siteId, locale), {
-          public: !isPublic,
-        }),
+        postJson<AdminSiteLocaleVisibilityResponse>(
+          adminSiteLocaleVisibilityApi(siteId, locale),
+          { public: !isPublic },
+          siteLocaleRule,
+        ),
       (res) => {
         step.clear();
         if (!res.ok) {

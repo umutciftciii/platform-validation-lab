@@ -18,7 +18,9 @@ export const ADM1_CHANGED: Readonly<Record<string, readonly [before: string, now
   "dashboard.sites.pages": ["pages,", "Pages"],
   "nav.items.sites.summary": [
     "Domains, navigation and publishing for each site.",
-    "Domain and languages of each site, read-only.",
+    // DP-434 / ML-ADMIN-A (DP-436): the screen changes languages since NL-1 (owner-approved
+    // with the ML-ADMIN-A PR).
+    "Domains and languages of each site: add languages, show them to visitors, choose the default.",
   ],
   "nav.items.audit.summary": [
     "Every sign-in, permission change and publication, in order.",

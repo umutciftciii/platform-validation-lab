@@ -188,6 +188,8 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
     enabled: true,
     public: l.public,
     isDefault: l.isDefault,
+    // ML-ADMIN-A: the visitor default plays no part in the editor tabs (they follow the source).
+    publicDefault: false,
     sortOrder: i,
   }));
   const defaultLocale = languages.find((l) => l.isDefault)?.locale ?? "en";

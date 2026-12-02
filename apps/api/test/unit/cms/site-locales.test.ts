@@ -11,9 +11,33 @@ import {
 const BV = "0190f2a1-0000-7000-8000-0000000000b1";
 const COM = "0190f2a1-0000-7000-8000-0000000000c1";
 const ROWS = [
-  { siteId: BV, locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
-  { siteId: COM, locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-  { siteId: BV, locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
+  {
+    siteId: BV,
+    locale: "nl",
+    enabled: true,
+    public: false,
+    isDefault: false,
+    publicDefault: false,
+    sortOrder: 10,
+  },
+  {
+    siteId: COM,
+    locale: "en",
+    enabled: true,
+    public: true,
+    isDefault: true,
+    publicDefault: true,
+    sortOrder: 0,
+  },
+  {
+    siteId: BV,
+    locale: "en",
+    enabled: true,
+    public: true,
+    isDefault: true,
+    publicDefault: true,
+    sortOrder: 0,
+  },
 ];
 
 function reader(rows = ROWS): LocaleReader {
@@ -38,7 +62,26 @@ describe("site language lists", () => {
   it("gives the public sites only their public languages", async () => {
     expect(await publicSiteLocales(reader(), BV)).toEqual({
       defaultLocale: "en",
+      sourceLocale: "en",
       locales: [{ locale: "en", isDefault: true }],
+    });
+  });
+
+  it("ML-ADMIN-A: the visitor's default may differ from the source language", async () => {
+    const rows = ROWS.map((r) =>
+      r.siteId !== BV
+        ? r
+        : r.locale === "nl"
+          ? { ...r, public: true, publicDefault: true }
+          : { ...r, publicDefault: false },
+    );
+    expect(await publicSiteLocales(reader(rows), BV)).toEqual({
+      defaultLocale: "nl",
+      sourceLocale: "en",
+      locales: [
+        { locale: "en", isDefault: false },
+        { locale: "nl", isDefault: true },
+      ],
     });
   });
 

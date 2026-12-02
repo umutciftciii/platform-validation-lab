@@ -129,7 +129,8 @@ export const tr: Messages = {
       },
       sites: {
         label: "Siteler",
-        summary: "Her sitenin alan adı ve dilleri, salt okunur.",
+        summary:
+          "Her sitenin alan adı ve dilleri: dil ekleme, ziyaretçilere açma, varsayılanı seçme.",
       },
       staff: {
         label: "Personel ve erişim",

@@ -1,8 +1,9 @@
 /**
  * ML-1 (DP-073, ADR-028 D2): the languages of the sites ("SiteLocale").
  *
- * The API only reads them (dp_app has SELECT only); languages come from migrations and the
- * catalogue sync. Three uses, with publication and visibility kept apart:
+ * Languages come from migrations, the catalogue sync and (ML-ADMIN-A) the admin's Sites screen
+ * (`AdminSitesService`: add, enable, show, order, public default). Three uses, with publication
+ * and visibility kept apart:
  *  - lists: the admin's CMS context shows every language of the readable sites, the public
  *    sites get only their public languages;
  *  - the edit gate: content is edited, previewed, published or taken back only in a language
@@ -43,6 +44,7 @@ const SELECT = {
   enabled: true,
   public: true,
   isDefault: true,
+  publicDefault: true,
   sortOrder: true,
 } as const;
 
@@ -61,19 +63,27 @@ export async function siteLocalesOf(
   return out;
 }
 
-/** The public languages of one site (default first). */
+/**
+ * The public languages of one site (source language first). `defaultLocale`: the visitor's
+ * default (`publicDefault`, ML-ADMIN-A); `sourceLocale`: the source language — the language of a
+ * read without `locale` and of stored addresses without a prefix. Server code that resolves
+ * content or addresses uses `sourceLocale`; only the public sites' root and `x-default` follow
+ * `defaultLocale`.
+ */
 export async function publicSiteLocales(
   db: LocaleReader,
   siteId: string,
 ): Promise<PublicSiteLocalesResponse> {
   const all = (await siteLocalesOf(db, [siteId])).get(siteId) ?? [];
   const visible = all.filter((l) => l.enabled && l.public);
-  const def = visible.find((l) => l.isDefault);
-  // The database guarantees a public default for every site; without one the site is broken.
-  if (!def) throw new ApiError("INTERNAL_ERROR");
+  const source = visible.find((l) => l.isDefault);
+  const def = visible.find((l) => l.publicDefault);
+  // The database guarantees both for every site (enabled and public); without them it is broken.
+  if (!source || !def) throw new ApiError("INTERNAL_ERROR");
   return {
     defaultLocale: def.locale,
-    locales: visible.map((l) => ({ locale: l.locale, isDefault: l.isDefault })),
+    sourceLocale: source.locale,
+    locales: visible.map((l) => ({ locale: l.locale, isDefault: l.publicDefault })),
   };
 }
 

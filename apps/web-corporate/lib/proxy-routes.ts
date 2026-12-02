@@ -4,7 +4,8 @@
  * DP-211, DP-212, ML-3, ML-4), without the catalogue and document forms the corporate site does
  * not have:
  *
- *  - `root`: `/` answers ONE 301 to the default language's home (`/en`); never Accept-Language.
+ *  - `root`: `/` answers ONE 302 to the visitor default's home (ML-ADMIN-A; `/en` unless the
+ *    admin switched it); never Accept-Language.
  *  - `home`: `/en`, `/tr`, asked to the SEO resolve API as `/` (COM-2b: the CMS home page; not
  *    published in the language: 404).
  *  - `content`: `/<l>/<slug>`, asked to the SEO resolve API with the STORED address (`/about-us`
@@ -113,6 +114,8 @@ export interface ProxyDeps {
   resolve(path: string, search: string, locale?: RouteLocale): Promise<ResolveAnswer>;
   /** The public languages of the site; null while the API cannot answer. */
   publicLocales(): Promise<readonly string[] | null>;
+  /** ML-ADMIN-A (DP-436): the visitor default the root leads to; null while unknown. */
+  publicDefault(): Promise<string | null>;
   /** DP-095: whether the privacy policy is published in this environment. */
   privacyPublished: boolean;
   /** DP-298: the languages whose legal texts are published. */
@@ -152,12 +155,16 @@ export async function step(
   switch (route.kind) {
     case "next":
       return { action: "next" };
-    case "root":
-      return {
-        action: "redirect",
-        location: `${localePath(DEFAULT_LOCALE, "/")}${search}`,
-        status: 301,
-      };
+    case "root": {
+      // ML-ADMIN-A: the visitor default, a 302 (switchable in the admin); a language without
+      // routes, not public or unknown: the source language.
+      const wanted = await deps.publicDefault();
+      const target =
+        wanted && isRouteLocale(wanted) && (await localeIsPublic(wanted, deps))
+          ? wanted
+          : DEFAULT_LOCALE;
+      return { action: "redirect", location: `${localePath(target, "/")}${search}`, status: 302 };
+    }
     case "unprefixed":
       return {
         action: "redirect",

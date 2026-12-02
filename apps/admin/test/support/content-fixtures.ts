@@ -35,8 +35,15 @@ export const AT = "2026-11-13T12:00:00.000Z";
 export const LATER = "2026-11-20T09:30:00.000Z";
 
 export const LOCALES = [
-  { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-  { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
+  { locale: "en", enabled: true, public: true, isDefault: true, publicDefault: true, sortOrder: 0 },
+  {
+    locale: "nl",
+    enabled: true,
+    public: false,
+    isDefault: false,
+    publicDefault: false,
+    sortOrder: 10,
+  },
 ];
 
 export const site = (

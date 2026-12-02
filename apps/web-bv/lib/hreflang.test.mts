@@ -25,6 +25,32 @@ describe("hreflangMap", () => {
     });
   });
 
+  it("ML-ADMIN-A: x-default follows the visitor default when the page exists in it", () => {
+    const nl = { xDefault: "nl" };
+    assert.deepEqual(
+      hreflangMap("en", "/about-us", [{ locale: "nl", path: "/over-ons", indexable: true }], nl),
+      { en: "/en/about-us", nl: "/nl/over-ons", "x-default": "/nl/over-ons" },
+    );
+    // No page in the visitor default, or a language without routes: the source language.
+    assert.deepEqual(
+      hreflangMap("en", "/about-us", [{ locale: "nl", path: "/over-ons", indexable: true }], {
+        xDefault: "de",
+      }),
+      { en: "/en/about-us", nl: "/nl/over-ons", "x-default": "/en/about-us" },
+    );
+    assert.deepEqual(
+      sitemapUrls(
+        [
+          { locale: "en", path: "/", kind: "page", lastModified: null, alternates: [{ locale: "nl", path: "/" }] },
+          { locale: "nl", path: "/", kind: "page", lastModified: null, alternates: [{ locale: "en", path: "/" }] },
+        ] as unknown as PublicSitemapEntry[],
+        ["en", "nl"],
+        "nl",
+      ).map((u) => u.languages?.["x-default"]),
+      ["/nl", "/nl"],
+    );
+  });
+
   it("an untranslated page has no hreflang, never a guessed /nl address", () => {
     assert.equal(hreflangMap("en", "/about-us", []), null);
     // A counterpart that may not be named (noindex, another canonical, unmarked) is left out.

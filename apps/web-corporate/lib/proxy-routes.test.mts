@@ -28,6 +28,7 @@ function fakeDeps(table: Table = {}, opts: Partial<ProxyDeps> = {}) {
       return table[key] ?? { status: "not_found" };
     },
     publicLocales: async () => ["en"],
+    publicDefault: async () => "en",
     privacyPublished: true,
     privacyLocales: ["en"],
     onLoop: (t) => loops.push([...t]),
@@ -96,17 +97,41 @@ describe("classifyPath", () => {
 });
 
 describe("decide", () => {
-  it("answers / and unprefixed addresses with one 301 into English (query kept)", async () => {
+  it("answers / with one 302 and unprefixed addresses with one 301 into English", async () => {
     const { deps } = fakeDeps({ "- /about-us": found });
     assert.deepEqual(await decide("/", "?utm=1", deps), {
       action: "redirect",
       location: "/en?utm=1",
-      status: 301,
+      status: 302,
     });
     assert.deepEqual(await decide("/about-us", "", deps), {
       action: "redirect",
       location: "/en/about-us",
       status: 301,
+    });
+  });
+
+  it("ML-ADMIN-A: / follows the visitor default once it is public (302)", async () => {
+    const tr = fakeDeps(
+      {},
+      { publicLocales: async () => ["en", "tr"], publicDefault: async () => "tr" },
+    );
+    assert.deepEqual(await decide("/", "", tr.deps), {
+      action: "redirect",
+      location: "/tr",
+      status: 302,
+    });
+    const hidden = fakeDeps({}, { publicDefault: async () => "tr" });
+    assert.deepEqual(await decide("/", "", hidden.deps), {
+      action: "redirect",
+      location: "/en",
+      status: 302,
+    });
+    const unknown = fakeDeps({}, { publicDefault: async () => null });
+    assert.deepEqual(await decide("/", "", unknown.deps), {
+      action: "redirect",
+      location: "/en",
+      status: 302,
     });
   });
 

@@ -10,7 +10,7 @@
  *    (`CATALOGUE_LOCALES`, every language since ML-8c); the API lists a language's products only
  *    where they are published in it, and its list only while it has one.
  *  - Alternates (`xhtml:link`, hreflang): only counterparts that are themselves listed here, so
- *    every hreflang pair is reciprocal; `x-default` is the English address (lib/hreflang.ts).
+ *    every hreflang pair is reciprocal; `x-default` follows the visitor default (lib/hreflang.ts).
  *
  * Pure (no Next.js, no fetch, no `@/` imports) so `node --test` runs it as is.
  */
@@ -34,6 +34,7 @@ const CATALOGUE_KINDS: readonly PublicSitemapEntry["kind"][] = ["products", "pro
 export function sitemapUrls(
   entries: readonly PublicSitemapEntry[],
   publicLocales: readonly string[] | null,
+  xDefault: string | null = null,
 ): SitemapUrl[] {
   const visible = new Set<string>(publicLocales ?? [DEFAULT_LOCALE]);
   const shown = (locale: string, kind: PublicSitemapEntry["kind"]): locale is RouteLocale =>
@@ -57,7 +58,7 @@ export function sitemapUrls(
       href,
       locale,
       lastModified: e.lastModified,
-      languages: hreflangMap(locale, e.path, alternates),
+      languages: hreflangMap(locale, e.path, alternates, { xDefault }),
     });
   }
   return out;

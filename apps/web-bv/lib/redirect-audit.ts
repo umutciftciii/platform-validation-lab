@@ -100,6 +100,8 @@ export function simulatedDeps(site: SiteState, loops: string[][] = []): ProxyDep
   return {
     resolve: simulatedResolve(site),
     publicLocales: async () => site.publicLocales,
+    // ML-ADMIN-A: the audit simulates the source language as the visitor default.
+    publicDefault: async () => DEFAULT_LOCALE,
     documents: async () => ({ ok: false, reason: "not_found" }),
     // ML-8c: the audit simulates addresses only; another language's catalogue has no product.
     catalogue: async () => "empty",
