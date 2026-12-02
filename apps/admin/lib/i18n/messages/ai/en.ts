@@ -268,7 +268,8 @@ export const ai = {
     },
     descriptions: {
       DIAGNOSTIC_PING: "A minimal call that proves the provider, key, model and budgets work.",
-      TRANSLATION: "Drafts of translations that a person reviews and applies (later release).",
+      TRANSLATION:
+        "Drafts of the missing translations of a site language (Translations screen); imported as AI drafts for review.",
       SEO_META: "Drafts of titles and descriptions that a person reviews (later release).",
       CONTENT_DRAFT: "Drafts of content that a person reviews (later release).",
     },

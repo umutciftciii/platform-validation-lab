@@ -255,8 +255,11 @@ services:
       DP_CALENDAR_TRANSPORT: "off"
       DP_CALENDAR_ENC_KEYS: ${DP_CALENDAR_ENC_KEYS:?set DP_CALENDAR_ENC_KEYS}
       DP_CALENDAR_INVITES: "off"
-      # AI stays off: no provider key exists in staging.
-      DP_AI_TRANSPORT: "off"
+      # AI stays off: no provider key exists in staging. ML-ADMIN-C (DP-438) acceptance may set
+      # DP_AI_TRANSPORT=fake in .env.staging (the deterministic fake provider, no outbound call);
+      # the API refuses `live` outside the local deployment (DP-294), so nothing here can reach
+      # a paid provider.
+      DP_AI_TRANSPORT: ${DP_AI_TRANSPORT:-off}
       DP_AI_ENC_KEYS: ${DP_AI_ENC_KEYS:?set DP_AI_ENC_KEYS}
       # Media in S3 (MinIO on the staging network; the API refuses filesystem storage here).
       DP_MEDIA_STORAGE: s3

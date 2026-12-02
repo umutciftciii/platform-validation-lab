@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import {
+  AI_API,
+  AiOverviewResponseSchema,
   CatalogContextResponseSchema,
   CategoryTranslationListResponseSchema,
   CmsContextResponseSchema,
@@ -10,6 +12,7 @@ import {
 } from "@dream/contracts";
 import { PageHeader } from "../../../components/catalog/parts";
 import { Icon } from "../../../components/icons";
+import { AiTranslationPanel } from "../../../components/translations/ai-translation-panel";
 import { ReviewPanel } from "../../../components/translations/review-panel";
 import { TranslationWorkspace } from "../../../components/translations/translation-workspace";
 import { EmptyState, ErrorState } from "../../../components/ui";
@@ -36,7 +39,8 @@ function targetsOf(locales: readonly SiteLocale[]) {
  * user reads only in the catalogue gets its languages from the category translations route (any
  * valid tag answers with the site's language list). The client part exports, checks and imports;
  * the API decides every permission and unit (ML-13a). NL-1 (DP-431): above them, the AI drafts
- * of each target language that wait for a human review.
+ * of each target language that wait for a human review. ML-ADMIN-C (DP-438): below those, the AI
+ * translation of the missing texts (when AI is on and the user holds ai:invoke).
  */
 export default async function TranslationsPage() {
   const session = await requireStaffSession();
@@ -112,6 +116,19 @@ export default async function TranslationsPage() {
     }
   }
 
+  // ML-ADMIN-C (DP-438): AI translation of missing texts, when AI is on (the overview is a 404
+  // while it is off) and the user may start AI operations (ai:invoke).
+  const ai =
+    sites.length > 0 ? await serverRead(`${AI_API}/overview`, AiOverviewResponseSchema) : null;
+  const aiPanel =
+    ai?.ok && ai.data.permissions.invoke ? (
+      <AiTranslationPanel
+        sites={sites}
+        readiness={{ callsPossible: ai.data.callsPossible, blockers: ai.data.blockers }}
+        userId={session.user.id}
+      />
+    ) : null;
+
   return (
     <div className="space-y-6 sm:space-y-8">
       {header}
@@ -122,6 +139,7 @@ export default async function TranslationsPage() {
           review={r.review}
         />
       ))}
+      {aiPanel}
       <p className="flex items-start gap-2 rounded-xl bg-surface-2 px-4 py-3 text-sm text-ink-2 ring-1 ring-inset ring-line">
         <Icon name="shield" size={16} className="mt-0.5 shrink-0 text-ink-3" />
         <span>{t("translationPackages.rulesNote")}</span>

@@ -119,7 +119,8 @@ test("media in S3, mail captured over STARTTLS, integrations and AI off", () => 
   assert.match(api, /DP_SMTP_SECURITY: starttls/);
   assert.match(api, /DP_EMAIL_TRANSPORT: "off"/);
   assert.match(api, /DP_CALENDAR_TRANSPORT: "off"/);
-  assert.match(api, /DP_AI_TRANSPORT: "off"/);
+  // AI off by default; an acceptance run may choose fake (the API refuses live outside local).
+  assert.match(api, /DP_AI_TRANSPORT: \$\{DP_AI_TRANSPORT:-off\}/);
   const mp = body("mailpit");
   assert.match(mp, /MP_SMTP_REQUIRE_STARTTLS: "true"/);
   assert.doesNotMatch(mp, /RELAY/i, "Mailpit never relays");

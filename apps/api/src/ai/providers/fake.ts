@@ -24,6 +24,7 @@ import { geminiModel } from "./gemini.js";
 import { openAiModel } from "./openai.js";
 import {
   AI_PROVIDER_RESULT_CODES,
+  parseAiTranslationInput,
   type AiProviderKey,
   type AiProviderResultCode,
 } from "@dream/contracts";
@@ -146,13 +147,17 @@ export class FakeAdapter implements AiProviderAdapter {
     const bytes = Buffer.byteLength(r.system, "utf8") + Buffer.byteLength(r.input, "utf8");
     const refused = r.input.includes("[fake:refuse]");
     const capped = r.input.includes("[fake:max_tokens]");
+    // ML-ADMIN-C (DP-438): a translation input gets a translation-shaped answer.
+    const translated = refused ? null : fakeTranslation(r.input);
     const output = r.input.includes("[fake:overrun]")
       ? r.maxOutputTokens * 2
       : capped
         ? r.maxOutputTokens
-        : Math.min(r.maxOutputTokens, 2);
+        : translated !== null
+          ? Math.min(r.maxOutputTokens, Math.ceil(Buffer.byteLength(translated, "utf8") / 4))
+          : Math.min(r.maxOutputTokens, 2);
     return {
-      text: refused ? "" : "pong",
+      text: refused ? "" : (translated ?? "pong"),
       usage: {
         inputTokens: Math.ceil(bytes / 4),
         cachedReadTokens: 0,
@@ -164,4 +169,26 @@ export class FakeAdapter implements AiProviderAdapter {
       providerRequestId: `fake-${this.provider.toLowerCase()}-${FakeAdapter.generateCalls}`,
     };
   }
+}
+
+/**
+ * ML-ADMIN-C (DP-438): the fake answer to a TRANSLATION input — every unit's text marked with the
+ * target language (`[de] …`), or unchanged when the mark would pass its maxLength. A unit whose
+ * text contains `[fake:drop]` is left out of the answer; `[fake:wrong]` answers "x" (which loses
+ * the unit's numbers and placeholders). Any other input: null (the usual "pong").
+ */
+export function fakeTranslation(input: string): string | null {
+  const parsed = parseAiTranslationInput(input);
+  if (!parsed) return null;
+  const units = parsed.units
+    .filter((u) => !u.text.includes("[fake:drop]"))
+    .map((u) => {
+      if (u.text.includes("[fake:wrong]")) return { id: u.id, text: "x" };
+      const marked = `[${parsed.targetLocale}] ${u.text}`;
+      return {
+        id: u.id,
+        text: u.maxLength !== null && marked.length > u.maxLength ? u.text : marked,
+      };
+    });
+  return JSON.stringify({ units });
 }

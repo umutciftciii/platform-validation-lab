@@ -21,6 +21,10 @@ import {
   AiAlertsResponseSchema,
   AiAuditResponseSchema,
   AiOperationCreatedSchema,
+  AiTranslationApplySchema,
+  AiTranslationBatchStartedSchema,
+  AiTranslationPlanSchema,
+  UiTextsResponseSchema,
   AiOperationDetailSchema,
   AiOperationHistorySchema,
   AiPriceListResponseSchema,
@@ -3848,7 +3852,8 @@ describe("DP-291: the AI operation service", () => {
     expect(JSON.stringify(pd.body)).toContain("input_rejected_personal_data:email");
     expect(JSON.stringify(pd.body)).not.toContain(CANARY);
     expectError(await run(admin, "x".repeat(501)), 400, "VALIDATION_FAILED");
-    expectError(await run(admin, "translate this", key(), "TRANSLATION"), 409, "CONFLICT_STATE");
+    // ML-ADMIN-C (DP-438): TRANSLATION is defined now; SEO_META is still a later task.
+    expectError(await run(admin, "describe this", key(), "SEO_META"), 409, "CONFLICT_STATE");
     const daily = await dbo.aiBudget.findFirstOrThrow({
       where: { active: true, scope: "PLATFORM", period: "DAILY" },
     });
@@ -3988,6 +3993,347 @@ describe("DP-291: the AI operation service", () => {
     expect((await owner.call("POST", AI, { enabled: false, reason: "DP-291 done" })).status).toBe(
       200,
     );
+  });
+});
+
+// ML-ADMIN-C (DP-438): AI translation of a site's missing texts through the TRANSLATION task (fake
+// provider) and the ML-13 package import as ai_draft: plan → batches → apply, explicit refusals
+// when AI cannot run, checks of every answer, review marks, no duplicates on a repeated run.
+describe("ML-ADMIN-C: AI translation of missing texts", () => {
+  let factory: { createApiApp(o: { logger: false }): Promise<App> };
+  let owner: Staff; // system owner: ai:invoke and the edit permissions of the import
+  let viewer: Staff;
+  let runner: { whenIdle(): Promise<void> };
+  let fake: { generateCalls: number };
+  const TR = "/ai-translation";
+  const TYPES = ["ui"];
+  const body = { siteId: "", locale: "de", types: TYPES };
+  const runId = `mladminc-${Date.now()}`;
+  let wrongKey = ""; // its answer loses the number (fake "[fake:wrong]")
+  let dropKey = ""; // no answer for it (fake "[fake:drop]")
+  let sample = ""; // an ordinary key, translated as "[de] <source>"
+
+  async function restart(env: Record<string, string | undefined>) {
+    for (const [k, v] of Object.entries(env)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await app.close();
+    app = await factory.createApiApp({ logger: false });
+    await app.listen(0, "127.0.0.1");
+    base = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}`;
+    const mod = (await import(
+      pathToFileURL(path.join(API_DIR, "dist/ai/runner/runner.service.js")).href
+    )) as { AiRunnerService: abstract new (...a: never[]) => unknown };
+    runner = (app as unknown as { get(t: unknown): typeof runner }).get(mod.AiRunnerService);
+  }
+  const plan = async () => {
+    const res = await owner.call("POST", `${TR}/plan`, body);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return AiTranslationPlanSchema.parse(res.body);
+  };
+  const enRow = async (key: string) => {
+    const res = await owner.call("GET", `/sites/${BV}/ui-texts/en`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return UiTextsResponseSchema.parse(res.body).rows.find((r) => r.key === key)!;
+  };
+  const setEn = async (key: string, value: string) => {
+    const r = await enRow(key);
+    const res = await owner.call("POST", `/sites/${BV}/ui-texts/en`, {
+      key,
+      value,
+      revision: r.revision,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+  async function translate(batch: { units: { key: string; sourceHash: string }[] }) {
+    const started = await owner.call("POST", `${TR}/batches`, {
+      ...body,
+      units: batch.units,
+      runId,
+    });
+    expect(started.status, JSON.stringify(started.body)).toBe(202);
+    const op = AiTranslationBatchStartedSchema.parse(started.body);
+    await runner.whenIdle();
+    const applied = await owner.call("POST", `${TR}/apply`, {
+      ...body,
+      operationId: op.operationId,
+      units: batch.units,
+    });
+    expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+    return { op, result: AiTranslationApplySchema.parse(applied.body) };
+  }
+
+  beforeAll(async () => {
+    factory = (await import(
+      pathToFileURL(path.join(API_DIR, "dist/app.factory.js")).href
+    )) as typeof factory;
+    fake = (
+      (await import(pathToFileURL(path.join(API_DIR, "dist/ai/providers/fake.js")).href)) as {
+        FakeAdapter: { generateCalls: number };
+      }
+    ).FakeAdapter;
+    await restart({
+      DP_AI_TRANSPORT: "off",
+      DP_AI_ENC_KEYS: AI_ENC_KEYS,
+      AI_SWEEP_INTERVAL_SECONDS: "0",
+    });
+    owner = new Staff("root-mlc", root.userId, await session(root.userId));
+    const pw = (await dbo.user.findUniqueOrThrow({ where: { id: root.userId } })).passwordHash!;
+    viewer = await staff("viewer-mlc", pw, [{ role: "platform_super_admin" }], root.userId);
+    body.siteId = BV;
+    expect(
+      (
+        await owner.call("POST", "/owner/modules/ai/platform", {
+          enabled: true,
+          reason: "ML-ADMIN-C test",
+        })
+      ).status,
+    ).toBe(200);
+    // Room in the budgets the earlier blocks spent or tightened.
+    for (const bud of await dbo.aiBudget.findMany({ where: { active: true } })) {
+      const res = await owner.call("POST", `/ai/budgets/${bud.id}`, {
+        limitMicros: "100000000",
+        warnPct: bud.warnPct,
+        active: true,
+        version: bud.version,
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    }
+    const add = await owner.call("POST", `/sites/${BV}/locales`, { locale: "de" });
+    expect([201, 200, 409], JSON.stringify(add.body)).toContain(add.status);
+    if (add.status === 409) {
+      expect(
+        (await owner.call("POST", `/sites/${BV}/locales/de/enabled`, { enabled: true })).status,
+      ).toBe(200);
+    }
+    // Two source texts drive the fake provider: one answer loses its number, one is missing.
+    const rows = UiTextsResponseSchema.parse(
+      (await owner.call("GET", `/sites/${BV}/ui-texts/en`)).body,
+    ).rows.filter((r) => !r.form && !/[{}\d@]/.test(r.source) && r.source.length < 40);
+    [wrongKey, dropKey, sample] = [rows[0]!.key, rows[1]!.key, rows[2]!.key];
+    await setEn(wrongKey, "Select 1 [fake:wrong]");
+    await setEn(dropKey, "Website [fake:drop]");
+  });
+
+  afterAll(async () => {
+    expect(
+      (
+        await owner.call("POST", "/owner/modules/ai/platform", {
+          enabled: false,
+          reason: "ML-ADMIN-C done",
+        })
+      ).status,
+    ).toBe(200);
+    await restart({
+      DP_AI_TRANSPORT: undefined,
+      DP_AI_ENC_KEYS: undefined,
+      AI_SWEEP_INTERVAL_SECONDS: undefined,
+    });
+  });
+
+  it("refuses explicitly while AI cannot run: transport off, then the task disabled", async () => {
+    const p = await plan();
+    expect(p.totals.missing).toBe(p.totals.units);
+    expect(p.totals.selected + p.totals.excluded).toBe(p.totals.missing);
+    expect(p.totals.selected).toBeGreaterThan(30);
+    const calls = fake.generateCalls;
+    const off = await owner.call("POST", `${TR}/batches`, {
+      ...body,
+      units: p.batches[0]!.units,
+      runId,
+    });
+    expectError(off, 409, "CONFLICT_STATE");
+    expect(JSON.stringify(off.body)).toContain("transport_off");
+    await restart({ DP_AI_TRANSPORT: "fake" });
+    const disabled = await owner.call("POST", `${TR}/batches`, {
+      ...body,
+      units: p.batches[0]!.units,
+      runId: `${runId}-d`,
+    });
+    expectError(disabled, 409, "CONFLICT_STATE");
+    expect(JSON.stringify(disabled.body)).toContain("task_disabled");
+    expect(fake.generateCalls).toBe(calls);
+    expect(await dbo.siteUiText.count({ where: { siteId: BV, locale: "de" } })).toBe(0);
+  });
+
+  it("translates the missing texts as AI drafts with review marks; bad answers are not imported", async () => {
+    const tasks = AiTasksResponseSchema.parse((await owner.call("GET", "/ai/tasks")).body).items;
+    const ping = tasks.find((t) => t.task === "DIAGNOSTIC_PING")!;
+    const tr = tasks.find((t) => t.task === "TRANSLATION")!;
+    const on = await owner.call("POST", "/ai/tasks/translation", {
+      enabled: true,
+      modelId: ping.modelId,
+      maxInputTokens: 8000,
+      maxOutputTokens: 4000,
+      thinkingBudget: 0,
+      maxCostPerOpMicros: "100000",
+      temperatureMilli: null,
+      version: tr.version,
+    });
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    const nl = await dbo.siteUiText.count({ where: { siteId: BV, locale: "nl" } });
+    const p = await plan();
+    expect(p.missingPermissions).toEqual([]);
+    expect(p.batches.length).toBeGreaterThan(1);
+    const outcomes: Record<string, number> = {};
+    let imported = 0;
+    for (const b of p.batches) {
+      const { result } = await translate(b);
+      expect(result.state).toBe("applied");
+      expect(result.operationStatus).toBe("SUCCEEDED");
+      imported += result.imported;
+      for (const u of result.units) outcomes[u.outcome] = (outcomes[u.outcome] ?? 0) + 1;
+    }
+    expect(outcomes).toEqual({ imported: p.totals.selected - 2, rejected: 1, no_answer: 1 });
+    expect(imported).toBe(p.totals.selected - 2);
+    const rows = await dbo.siteUiText.findMany({ where: { siteId: BV, locale: "de" } });
+    expect(rows).toHaveLength(imported);
+    expect(rows.every((r) => r.origin === "ai_draft")).toBe(true);
+    const src = (await enRow(sample)).source;
+    expect(rows.find((r) => r.key === sample)?.value).toBe(`[de] ${src}`);
+    const marks = await dbo.translationReviewMark.findMany({
+      where: { siteId: BV, locale: "de", kind: "ui" },
+    });
+    expect(marks).toHaveLength(imported);
+    expect(marks.every((m) => m.reviewedAt === null && m.origin === "ai_draft")).toBe(true);
+    expect(await dbo.siteUiText.count({ where: { siteId: BV, locale: "nl" } })).toBe(nl);
+    // The import and each operation are audited.
+    expect(
+      await dbo.auditEvent.count({ where: { action: "site.ui_texts_imported" } }),
+    ).toBeGreaterThanOrEqual(p.batches.length);
+  });
+
+  it("a repeated run sends only what is still missing; the same batch is the same operation", async () => {
+    const p = await plan();
+    const left = p.batches.flatMap((b) => b.units.map((u) => u.key));
+    expect(left).toHaveLength(2);
+    const first = p.batches[0]!;
+    const once = await translate(first);
+    const calls = fake.generateCalls;
+    const again = await owner.call("POST", `${TR}/batches`, { ...body, units: first.units, runId });
+    expect(again.status, JSON.stringify(again.body)).toBe(202);
+    expect(AiTranslationBatchStartedSchema.parse(again.body)).toMatchObject({
+      operationId: once.op.operationId,
+      existing: true,
+    });
+    expect(fake.generateCalls).toBe(calls);
+    const before = await dbo.siteUiText.count({ where: { siteId: BV, locale: "de" } });
+    const applied = await owner.call("POST", `${TR}/apply`, {
+      ...body,
+      operationId: once.op.operationId,
+      units: first.units,
+    });
+    expect(AiTranslationApplySchema.parse(applied.body).imported).toBe(0);
+    expect(await dbo.siteUiText.count({ where: { siteId: BV, locale: "de" } })).toBe(before);
+  });
+
+  it("an answer for a source that changed meanwhile is not imported", async () => {
+    await setEn(wrongKey, "Select 2 [fake:wrong]");
+    const p = await plan();
+    const unit = p.batches.flatMap((b) => b.units).find((u) => u.key.length > 0)!;
+    const started = await owner.call("POST", `${TR}/batches`, {
+      ...body,
+      units: [unit],
+      runId: `${runId}-s`,
+    });
+    expect(started.status, JSON.stringify(started.body)).toBe(202);
+    const op = AiTranslationBatchStartedSchema.parse(started.body);
+    await runner.whenIdle();
+    await setEn(wrongKey, "Select");
+    await setEn(dropKey, "Website");
+    const res = await owner.call("POST", `${TR}/apply`, {
+      ...body,
+      operationId: op.operationId,
+      units: [unit],
+    });
+    expect(AiTranslationApplySchema.parse(res.body).units[0]?.outcome).toBe("source_changed");
+  });
+
+  it("only the operation's actor applies its answer; without ai:invoke no batch starts", async () => {
+    const p = await plan();
+    const b = p.batches[0]!;
+    const started = await owner.call("POST", `${TR}/batches`, {
+      ...body,
+      units: b.units,
+      runId: `${runId}-v`,
+    });
+    const op = AiTranslationBatchStartedSchema.parse(started.body);
+    await runner.whenIdle();
+    const other = await viewer.call("POST", `${TR}/apply`, {
+      ...body,
+      operationId: op.operationId,
+      units: b.units,
+    });
+    expect([403, 404]).toContain(other.status);
+    const denied = await viewer.call("POST", `${TR}/batches`, {
+      ...body,
+      units: b.units,
+      runId: `${runId}-w`,
+    });
+    expect([403, 404]).toContain(denied.status);
+  });
+
+  it("the same content is one paid operation across runs while its answer is held; after expiry it is sent once more", async () => {
+    const p = await plan();
+    const units = p.batches.flatMap((b) => b.units);
+    expect(units).toHaveLength(2);
+    const send = async (id: string) => {
+      const res = await owner.call("POST", `${TR}/batches`, { ...body, units, runId: id });
+      expect(res.status, JSON.stringify(res.body)).toBe(202);
+      return AiTranslationBatchStartedSchema.parse(res.body);
+    };
+    // (An earlier test may have sent these two texts already; then this is its held answer.)
+    const op = await send(`${runId}-x`);
+    await runner.whenIdle();
+    const calls0 = fake.generateCalls - 1;
+    // Another run of the same texts (another tab or browser, a cleared run) while the answer is
+    // held: the same operation, no second paid call.
+    expect(await send(`${runId}-other`)).toMatchObject({
+      operationId: op.operationId,
+      existing: true,
+    });
+    expect(fake.generateCalls).toBe(calls0 + 1);
+    // The held answer outlives its 15 minutes (as after a closed tab).
+    await dbo.$executeRaw`UPDATE "AiTransient" SET "createdAt" = now() - interval '20 minutes',
+                            "expiresAt" = now() - interval '5 minutes'
+                          WHERE "operationId" = ${op.operationId}::uuid AND "kind" = 'RESULT'`;
+    const applyOf = async (operationId: string) =>
+      AiTranslationApplySchema.parse(
+        (await owner.call("POST", `${TR}/apply`, { ...body, operationId, units })).body,
+      );
+    expect(await applyOf(op.operationId)).toMatchObject({
+      state: "failed",
+      rule: "result_expired",
+      imported: 0,
+    });
+    // The expired answer can never be fetched again: the batch is sent once more (charged), keyed
+    // by the run; repeating that request is again the same operation.
+    const op2 = await send(`${runId}-y`);
+    expect(op2.operationId).not.toBe(op.operationId);
+    expect(op2.existing).toBe(false);
+    await runner.whenIdle();
+    expect(fake.generateCalls).toBe(calls0 + 2);
+    expect(await send(`${runId}-y`)).toMatchObject({
+      operationId: op2.operationId,
+      existing: true,
+    });
+    expect(fake.generateCalls).toBe(calls0 + 2);
+    expect(await applyOf(op2.operationId)).toMatchObject({ state: "applied", imported: 2 });
+    // The answer is still held: applying it again (as after a lost response) writes nothing twice
+    // and reports the texts as imported before, not as translated by someone else.
+    const again = await applyOf(op2.operationId);
+    expect(again).toMatchObject({ state: "applied", imported: 0 });
+    expect(again.units.map((u) => u.outcome)).toEqual(["imported_before", "imported_before"]);
+    expect((await plan()).totals.missing).toBe(0);
+    // The expired answer of the first operation, asked again now that its texts are translated:
+    // not a failed batch (nothing is missing, nothing to resend).
+    const late = await applyOf(op.operationId);
+    expect(late).toMatchObject({ state: "applied", imported: 0 });
+    expect(late.units.map((u) => u.outcome)).toEqual([
+      "translated_meanwhile",
+      "translated_meanwhile",
+    ]);
   });
 });
 

@@ -273,7 +273,8 @@ export const ai: Messages["ai"] = {
     descriptions: {
       DIAGNOSTIC_PING:
         "Sağlayıcının, anahtarın, modelin ve bütçelerin çalıştığını gösteren en küçük çağrı.",
-      TRANSLATION: "Bir kişinin inceleyip uyguladığı çeviri taslakları (sonraki sürüm).",
+      TRANSLATION:
+        "Bir site dilinin eksik çevirilerinin taslakları (Çeviriler ekranı); inceleme için AI taslağı olarak içe aktarılır.",
       SEO_META: "Bir kişinin incelediği başlık ve açıklama taslakları (sonraki sürüm).",
       CONTENT_DRAFT: "Bir kişinin incelediği içerik taslakları (sonraki sürüm).",
     },
