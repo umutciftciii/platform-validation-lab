@@ -50,7 +50,7 @@ export const sitesPage = {
   page: {
     title: "Sites",
     description:
-      "The public sites with their domain and languages. Read-only: languages are managed in Content, modules in System administration.",
+      "The public sites with their domain and languages. Platform administrators can show or hide a language for visitors; content is managed in Content, modules in System administration.",
     forbiddenTitle: "No access to the sites",
     forbiddenBody: "Reading the sites needs a platform administrator role.",
     errorTitle: "The sites could not be loaded",
@@ -70,5 +70,24 @@ export const sitesPage = {
     public: "public",
     notPublic: "not public",
     disabled: "switched off",
+  },
+  visibility: {
+    show: "Make public",
+    hide: "Hide from visitors",
+    showLabel: "Make {locale} public on {site}",
+    hideLabel: "Hide {locale} on {site} from visitors",
+    showTitle: "Make {locale} public on {site}?",
+    hideTitle: "Hide {locale} on {site}?",
+    showText:
+      "Visitors will see the published {locale} pages and products, the language selector, hreflang links and the sitemap. Unpublished drafts stay hidden. This needs your authenticator code and is recorded in the audit log.",
+    hideText:
+      "Every {locale} address answers 404 for visitors and disappears from the language selector, hreflang links and the sitemap. Content and drafts are kept. This needs your authenticator code and is recorded in the audit log.",
+    confirmShow: "Make public",
+    confirmHide: "Hide",
+    cancel: "Cancel",
+    doneShown: "{locale} is now public on {site}.",
+    doneHidden: "{locale} is now hidden on {site}.",
+    unchanged: "Nothing changed: {locale} already had this setting.",
+    failed: "The language setting could not be changed.",
   },
 } as const;

@@ -87,6 +87,8 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   SitePathLock: { nullable: false },
   // ML-1 (DP-073, ADR-028 D2): a site's languages (read only for the API).
   SiteLocale: { nullable: false },
+  // NL-1 (DP-431): the review marks of a site's AI-drafted translations.
+  TranslationReviewMark: { nullable: false },
   // DP-288 (ADR-030 D6): platform budgets have no site, site budgets one; operations started for
   // a site carry it (platform operations none). Reached only by the AI module, under row-level
   // security (AI on + ai:* permission).
@@ -176,6 +178,8 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     contentProposalEvents: { model: "ProductContentProposalEvent", list: true },
     redirectsCreated: { model: "SiteRedirect", list: true },
     redirectsUpdated: { model: "SiteRedirect", list: true },
+    translationMarksImported: { model: "TranslationReviewMark", list: true },
+    translationMarksReviewed: { model: "TranslationReviewMark", list: true },
     leadNotificationSettings: { model: "LeadNotificationSetting", list: true },
     // DP-298: legal text versions (no site), consent withdrawals (site-bound), AI provider terms.
     legalTextsCreated: { model: "LegalTextVersion", list: true },
@@ -649,6 +653,12 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     productCategoryTexts: { model: "ProductCategoryText", list: true },
     leadDocumentRequests: { model: "LeadDocumentRequest", list: true },
     leadContactMessages: { model: "LeadContactMessage", list: true },
+    translationReviewMarks: { model: "TranslationReviewMark", list: true },
+  },
+  TranslationReviewMark: {
+    siteLocale: { model: "SiteLocale", list: false },
+    importedBy: { model: "User", list: false },
+    reviewedBy: { model: "User", list: false },
   },
   CrmCompany: {
     site: { model: "Site", list: false },

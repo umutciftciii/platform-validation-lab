@@ -20,6 +20,13 @@
 // ADM-1 (2026-12-01): flow 12 checks the completed admin — the overview's live figures per site
 // and role, the audit log and Sites screens (TR/EN, 390/606/1440) and the Staff account actions
 // through the UI (the read-only test user is suspended, reactivated and unlocked; it ends ACTIVE).
+//
+// NL-1 (2026-12-02, DP-431): `--nl public` when BV Dutch is public on staging (default `hidden`,
+// the fail-closed check of flow 1). Flow 13 then checks the Dutch site (390/606/1440: pages,
+// products, language selector, hreflang/canonical, sitemap, noindex, menu and footer links, a
+// missing translation answers 404 without English fallback), the admin (Sites switch shown,
+// "AI drafts waiting for review" on Translations, the Dutch page editor), an edit of a Dutch page
+// draft that is saved and published again unchanged, and unpublish → 404 → republish → 200.
 import { createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -39,6 +46,7 @@ const CORP_ARTICLE = arg(
   "/en/news/why-are-oil-prices-rising-again-impacts-on-the-base-oil-industry",
 );
 const WIDTHS = [390, 606, 1440];
+const NL_PUBLIC = arg("nl", "hidden") === "public";
 mkdirSync(OUT, { recursive: true });
 const STAMP = new Date().toISOString().replace(/\D/g, "").slice(0, 12);
 
@@ -244,7 +252,8 @@ async function loginUi(page, user, lang = "en") {
     ["privacy", "/en/privacy"],
   ];
   for (const w of WIDTHS) for (const [n, u] of PAGES) await pageCheck(p, "1-bv", `${BV}${u}`, n, w);
-  await pageCheck(p, "1-bv", `${BV}/nl`, "nl not public (fail closed)", 1440, 404);
+  if (NL_PUBLIC) await pageCheck(p, "1-bv", `${BV}/nl`, "nl public (NL-1)", 1440, 200);
+  else await pageCheck(p, "1-bv", `${BV}/nl`, "nl not public (fail closed)", 1440, 404);
   const sm = await p.eval(`fetch('/sitemap.xml').then(r => r.text())`).catch(() => "");
   pass(
     "1-bv",
@@ -850,11 +859,14 @@ pass("8-crm", "sales-bv signs in (UI)", await loginUi(sales, "sales-bv", "tr"));
       listingBody(L.title ?? null, c2.listing.version),
     );
     const c3 = (await pub.api("GET", `${P}?siteId=${bv}`)).json;
+    // NL-1: after an unpublish the live snapshot is gone, so its Dutch texts are no longer carried
+    // (ML-8b); with Dutch public the restore names Dutch again (DP-257 manual check: staging drafts).
     const pb2 = await pub.api("POST", `${P}/publications/${bv}/publish`, {
       version: c3.product.version,
       listingVersion: c3.listing.version,
       approvalMode: "DIRECT",
       makeVisible: true,
+      ...(NL_PUBLIC ? { locales: ["nl"], manualReview: ["nl"] } : {}),
     });
     const back = await v.go(`${BV}/en/products/${PRODUCT}`);
     const restored = await v.eval(
@@ -1117,6 +1129,210 @@ pass("8-crm", "sales-bv signs in (UI)", await loginUi(sales, "sales-bv", "tr"));
       .map((e) => e.action)
       .join(", "),
   );
+}
+
+// =============================== 13. NL-1: Dutch BV site and its admin ===============================
+if (NL_PUBLIC) {
+  const F = "13-nl";
+  // Visible text plus form values (an editor shows the title in an input).
+  const ADMIN_TEXT = `[document.body.textContent, ...[...document.querySelectorAll('input, textarea')].map(e => e.value)].join(' ')`;
+  const p = await newPage();
+  const PAGES = [
+    ["home", "/nl"],
+    ["about-us", "/nl/about-us"],
+    ["products", "/nl/products"],
+    ["product", `/nl/products/${PRODUCT}`],
+    ["news", "/nl/news"],
+    ["contact", "/nl/contact"],
+  ];
+  for (const w of WIDTHS)
+    for (const [n, u] of PAGES) await pageCheck(p, F, `${BV}${u}`, `nl ${n}`, w);
+  await p.viewport(1440);
+  // Language, alternates, canonical and the language selector on a Dutch page and its English twin.
+  const HEAD = `(() => ({ lang: document.documentElement.lang,
+    alt: [...document.querySelectorAll('link[rel=alternate][hreflang]')].map(l => l.hreflang + '=' + new URL(l.href).pathname),
+    canonical: new URL(document.querySelector('link[rel=canonical]')?.href ?? location.href).pathname,
+    robots: document.querySelector('meta[name=robots]')?.content ?? '',
+    switchTo: [...document.querySelectorAll('a[hreflang], a[lang]')].map(a => (a.getAttribute('hreflang') ?? a.lang) + '=' + a.getAttribute('href')),
+    h1: document.querySelector('h1')?.textContent.trim() ?? '' }))()`;
+  for (const [n, nl, en] of [
+    ["about-us", "/nl/about-us", "/en/about-us"],
+    ["product", `/nl/products/${PRODUCT}`, `/en/products/${PRODUCT}`],
+  ]) {
+    await p.go(`${BV}${nl}`);
+    const d = await p.eval(HEAD);
+    await p.go(`${BV}${en}`);
+    const e = await p.eval(HEAD);
+    pass(
+      F,
+      `${n}: <html lang="nl"> and a Dutch heading`,
+      d.lang === "nl" && d.h1 && d.h1 !== e.h1,
+      `nl "${d.h1}" / en "${e.h1}"`,
+    );
+    pass(
+      F,
+      `${n}: hreflang en+nl on both, canonical is the page itself`,
+      [d, e].every(
+        (x) => x.alt.some((a) => a === `en=${en}`) && x.alt.some((a) => a === `nl=${nl}`),
+      ) &&
+        d.canonical === nl &&
+        e.canonical === en,
+      `nl ${d.alt.join(" ")} canonical ${d.canonical}`,
+    );
+    pass(
+      F,
+      `${n}: language selector links EN ↔ NL`,
+      d.switchTo.some((a) => a.endsWith(`=${en}`)) && e.switchTo.some((a) => a.endsWith(`=${nl}`)),
+      `nl→ ${d.switchTo
+        .filter((a) => a.includes("/en"))
+        .slice(0, 2)
+        .join(" ")}`,
+    );
+  }
+  const hdr = await p.eval(`fetch('/nl').then(r => r.headers.get('x-robots-tag') ?? '')`);
+  const robots = await p.eval(`fetch('/robots.txt').then(r => r.text())`);
+  pass(
+    F,
+    "noindex kept (X-Robots-Tag + robots.txt)",
+    /noindex/.test(hdr) && /Disallow: \//.test(robots),
+    hdr,
+  );
+  const sm = await p.eval(`fetch('/sitemap.xml').then(r => r.text())`).catch(() => "");
+  pass(
+    F,
+    "sitemap lists the Dutch pages and products",
+    sm.includes(`/nl/products/${PRODUCT}`) && /\/nl\/about-us/.test(sm),
+    `${(sm.match(/\/nl[/<]/g) ?? []).length} Dutch URLs`,
+  );
+  await p.go(`${BV}/nl`);
+  // The language selector's links (hreflang) lead to English on purpose; every other link stays Dutch.
+  const links = await p.eval(
+    `[...new Set([...document.querySelectorAll('header a[href]:not([hreflang]), footer a[href]:not([hreflang])')].map(a => a.getAttribute('href')).filter(h => h.startsWith('/') && !h.startsWith('//')))]`,
+  );
+  const broken = [];
+  for (const h of links) {
+    const st = await p.eval(
+      `fetch(${JSON.stringify(h)}, { redirect: 'follow' }).then(r => r.status, () => 0)`,
+    );
+    if (st !== 200) broken.push(`${h}:${st}`);
+  }
+  pass(
+    F,
+    "every Dutch header/footer link answers 200 and stays Dutch",
+    links.length > 0 && broken.length === 0 && links.every((h) => !h.startsWith("/en")),
+    `${links.length} links${broken.length ? `, broken ${broken.join(" ")}` : ""}`,
+  );
+  // No English fallback: a page without a Dutch translation answers 404 (the E2E test pages).
+  const missing = await p.go(`${BV}/nl/${slug}`);
+  pass(
+    F,
+    "a page without Dutch translation is 404 (no English fallback)",
+    missing === 404,
+    `HTTP ${missing}`,
+  );
+  const privacy = await p.go(`${BV}/nl/privacy`);
+  rec(
+    F,
+    "INFO",
+    "Dutch privacy policy (legal text not published: DRAFT, review required)",
+    `HTTP ${privacy}`,
+  );
+
+  // Admin: Sites shows NL public with the switch; Translations shows the AI drafts to review.
+  const ad = await newPage();
+  pass(F, "publisher signs in (admin)", await loginUi(ad, "publisher", "en"));
+  for (const w of WIDTHS) {
+    await ad.viewport(w);
+    await ad.go(`${AD}/sites`);
+    await waitFor(
+      ad,
+      "location.pathname === '/sites' && /Hide from visitors|Make public/.test(document.body.textContent)",
+    );
+    const t = await ad.eval(ADMIN_TEXT);
+    const l = await ad.eval(LAYOUT);
+    pass(
+      F,
+      `admin Sites: nl public + "Hide from visitors" @${w}px`,
+      /nl[\s\S]{0,40}public/i.test(t) && /Hide from visitors/.test(t) && l.scroll <= l.inner,
+      `overflow ${l.scroll - l.inner}px`,
+    );
+    if (w !== 606) await ad.shot(`${F}-admin-sites-${w}`);
+    await ad.go(`${AD}/translations`);
+    await waitFor(
+      ad,
+      "location.pathname === '/translations' && /waiting for review/.test(document.body.textContent)",
+    );
+    const tt = await ad.eval(ADMIN_TEXT);
+    const tl = await ad.eval(LAYOUT);
+    pass(
+      F,
+      `admin Translations: AI drafts waiting for review @${w}px`,
+      /AI drafts waiting for review/.test(tt) &&
+        /\d+ waiting for review/.test(tt) &&
+        tl.scroll <= tl.inner,
+      (tt.match(/\d+ waiting for review/) ?? [""])[0],
+    );
+    if (w !== 606) await ad.shot(`${F}-admin-translations-${w}`);
+  }
+  const cmsCtx = (await ad.api("GET", "/api/v1/admin/cms/context")).json;
+  const bvId = cmsCtx.sites.find((s) => s.key === "BV").id;
+  const nlPages =
+    (await ad.api("GET", `/api/v1/admin/cms/sites/${bvId}/pages?locale=nl`)).json?.items ?? [];
+  const team =
+    nlPages.find((x) => x.path === "/our-team") ?? nlPages.find((x) => x.kind === "TEMPLATE");
+  pass(
+    F,
+    "Dutch pages listed in the admin",
+    nlPages.length > 0 && !!team,
+    `${nlPages.length} pages`,
+  );
+  if (team) {
+    await ad.viewport(1440);
+    await ad.go(`${AD}/content/${team.id}`);
+    await waitFor(
+      ad,
+      `location.pathname.endsWith(${JSON.stringify(team.id)}) && ([document.body.textContent, ...[...document.querySelectorAll('input, textarea')].map(e => e.value)].join(' ')).includes(${JSON.stringify(team.title)})`,
+    );
+    const et = await ad.eval(ADMIN_TEXT);
+    pass(F, "Dutch page editor opens with its Dutch title", et.includes(team.title), team.title);
+    await ad.shot(`${F}-admin-nl-editor-1440`);
+    // Edit: save the Dutch draft unchanged (a new draft version) and publish it again.
+    const full = (await ad.api("GET", `/api/v1/admin/cms/pages/${team.id}`)).json.page;
+    const save = await ad.api("POST", `/api/v1/admin/cms/pages/${team.id}/draft`, {
+      version: full.version,
+      title: full.title,
+      slug: full.slug,
+      seo: full.seo,
+      content: full.content,
+    });
+    const after = (await ad.api("GET", `/api/v1/admin/cms/pages/${team.id}`)).json.page;
+    const rp = await ad.api("POST", `/api/v1/admin/cms/pages/${team.id}/publish`, {
+      version: after.version,
+    });
+    pass(
+      F,
+      "Dutch draft saved and published again (content unchanged)",
+      save.status === 200 && rp.status === 200,
+      `save ${save.status}, publish ${rp.status}`,
+    );
+    // Unpublish → 404 → republish → 200.
+    const cur = (await ad.api("GET", `/api/v1/admin/cms/pages/${team.id}`)).json.page;
+    const un = await ad.api("POST", `/api/v1/admin/cms/pages/${team.id}/unpublish`, {
+      publicationVersion: cur.publication?.version,
+    });
+    const gone = await p.go(`${BV}/nl${team.path}`);
+    const again = (await ad.api("GET", `/api/v1/admin/cms/pages/${team.id}`)).json.page;
+    const re = await ad.api("POST", `/api/v1/admin/cms/pages/${team.id}/publish`, {
+      version: again.version,
+    });
+    const back = await p.go(`${BV}/nl${team.path}`);
+    pass(
+      F,
+      "Dutch page unpublished (404) and republished (200)",
+      un.status === 200 && gone === 404 && re.status === 200 && back === 200,
+      `unpublish ${un.status}/${gone}, republish ${re.status}/${back}`,
+    );
+  }
 }
 
 const summary = results.reduce((a, r) => ({ ...a, [r.status]: (a[r.status] ?? 0) + 1 }), {});

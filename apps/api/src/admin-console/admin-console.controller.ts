@@ -1,10 +1,12 @@
 /**
  * ADM-1: the console's read endpoints behind the admin prefix — Overview counts (DP-083), the
- * audit log (DP-070, A2) and the sites (DP-316, A3). Each service checks its own permission.
+ * audit log (DP-070, A2) and the sites (DP-316, A3; NL-1: the language visibility switch). Each
+ * service checks its own permission.
  */
-import { Controller, Get, Inject, Query } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query } from "@nestjs/common";
 import type {
   AdminOverviewResponse,
+  AdminSiteLocaleVisibilityResponse,
   AdminSitesResponse,
   AuditListResponse,
 } from "@dream/contracts";
@@ -37,5 +39,17 @@ export class AdminConsoleController {
   @Get("sites")
   sites(@Ctx() ctx: RequestContext): Promise<AdminSitesResponse> {
     return this.sitesService.list(ctx);
+  }
+
+  /** NL-1 (DP-431): show or hide a language of a site (site:manage, MFA step-up, audited). */
+  @Post("sites/:siteId/locales/:locale/visibility")
+  @HttpCode(200)
+  setLocaleVisibility(
+    @Ctx() ctx: RequestContext,
+    @Param("siteId") siteId: string,
+    @Param("locale") locale: string,
+    @Body() body: unknown,
+  ): Promise<AdminSiteLocaleVisibilityResponse> {
+    return this.sitesService.setVisibility(ctx, siteId, locale, body);
   }
 }
