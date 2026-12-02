@@ -106,7 +106,7 @@ export class PublicCmsService {
     site: PublicSite,
     raw: unknown,
   ): Promise<{ locale: string; defaultLocale: string }> {
-    const { defaultLocale, locales } = await publicSiteLocales(site.db, site.siteId);
+    const { sourceLocale: defaultLocale, locales } = await publicSiteLocales(site.db, site.siteId);
     if (raw === undefined || raw === "") return { locale: defaultLocale, defaultLocale };
     if (typeof raw !== "string" || !locales.some((l) => l.locale === raw)) {
       throw new ApiError("NOT_FOUND");
@@ -301,7 +301,7 @@ export class PublicCmsService {
     const target = publicPage(draftPage, null);
     // ML-2: the preview shows the page with the fragments of its own language (published ones,
     // else their drafts); staff preview a language that is not public as well.
-    const { defaultLocale } = await publicSiteLocales(site.db, site.siteId);
+    const { sourceLocale: defaultLocale } = await publicSiteLocales(site.db, site.siteId);
     const locale = { locale: draftLocale, defaultLocale };
     const live = (await liveRows(site.db, site.siteId)).filter(
       (r) => r.page.locale === draftLocale,

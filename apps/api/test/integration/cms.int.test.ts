@@ -20,6 +20,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PrismaPg } from "@prisma/adapter-pg";
 import {
+  AdminSiteLocaleCompletenessResponseSchema,
+  AdminSitesResponseSchema,
   BvFooterPublicSchema,
   BvNavMenuSchema,
   BvNavPublicSchema,
@@ -4170,6 +4172,26 @@ function nl1RollbackStatements(): string[] {
     .filter(Boolean);
 }
 
+function mlAdminARollbackStatements(): string[] {
+  const sql = readFileSync(
+    path.join(
+      API_DIR,
+      "prisma/migrations/20270112090000_ml_admin_a_locale_management/migration.sql",
+    ),
+    "utf8",
+  );
+  return /-- Rollback[^\n]*\n((?:--[^\n]*\n)+)/
+    .exec(sql)![1]!
+    .split("\n")
+    .map((l) =>
+      l
+        .replace(/^--\s?/, "")
+        .trim()
+        .replace(/;$/, ""),
+    )
+    .filter(Boolean);
+}
+
 function ml10RollbackStatements(): string[] {
   const sql = readFileSync(
     path.join(API_DIR, "prisma/migrations/20261215090000_ml_10_form_locale/migration.sql"),
@@ -4242,6 +4264,37 @@ function ml2RollbackStatements(): string[] {
     .filter(Boolean);
 }
 
+/** Runs `fn` in a transaction that is always rolled back (sections 21 and 30). */
+async function rolledBack(fn: (tx: PrismaClient) => Promise<void>): Promise<void> {
+  await expect(
+    owner.$transaction(
+      async (tx) => {
+        await fn(tx as unknown as PrismaClient);
+        throw new Error("rolled back by the test");
+      },
+      { timeout: 60_000 },
+    ),
+  ).rejects.toThrow("rolled back by the test");
+}
+
+/** Statements of a migration file: comments dropped, `;` inside $$ bodies kept. */
+function statements(sql: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let inBody = false;
+  for (const line of sql.split("\n")) {
+    if (!inBody && /^\s*--/.test(line)) continue;
+    cur += `${line}\n`;
+    if ((line.match(/\$\$/g) ?? []).length % 2 === 1) inBody = !inBody;
+    if (!inBody && /;\s*$/.test(line)) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+    }
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
 describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
   const MIGRATION = "20261210090000_ml_1_site_locales";
   const rowsOf = async () =>
@@ -4254,16 +4307,49 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
           enabled: true,
           public: true,
           isDefault: true,
+          publicDefault: true,
           sortOrder: true,
         },
       })
     ).map((r) => ({ ...r, site: r.siteId === BV ? "BV" : r.siteId === COM ? "COM" : r.siteId }));
   const EXPECTED = [
-    { site: "BV", locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-    { site: "BV", locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
-    { site: "COM", locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
+    {
+      site: "BV",
+      locale: "en",
+      enabled: true,
+      public: true,
+      isDefault: true,
+      publicDefault: true,
+      sortOrder: 0,
+    },
+    {
+      site: "BV",
+      locale: "nl",
+      enabled: true,
+      public: false,
+      isDefault: false,
+      publicDefault: false,
+      sortOrder: 10,
+    },
+    {
+      site: "COM",
+      locale: "en",
+      enabled: true,
+      public: true,
+      isDefault: true,
+      publicDefault: true,
+      sortOrder: 0,
+    },
     // COM-1 (contract 3.2 b): Turkish from the catalogue sync, for editing, not public.
-    { site: "COM", locale: "tr", enabled: true, public: false, isDefault: false, sortOrder: 10 },
+    {
+      site: "COM",
+      locale: "tr",
+      enabled: true,
+      public: false,
+      isDefault: false,
+      publicDefault: false,
+      sortOrder: 10,
+    },
   ];
   const shape = (rows: Awaited<ReturnType<typeof rowsOf>>) =>
     rows
@@ -4272,37 +4358,6 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
         return r;
       })
       .sort((a, b) => a.site.localeCompare(b.site) || a.sortOrder - b.sortOrder);
-
-  /** Runs `fn` in a transaction that is always rolled back. */
-  async function rolledBack(fn: (tx: PrismaClient) => Promise<void>): Promise<void> {
-    await expect(
-      owner.$transaction(
-        async (tx) => {
-          await fn(tx as unknown as PrismaClient);
-          throw new Error("rolled back by the test");
-        },
-        { timeout: 60_000 },
-      ),
-    ).rejects.toThrow("rolled back by the test");
-  }
-
-  /** Statements of a migration file: comments dropped, `;` inside $$ bodies kept. */
-  function statements(sql: string): string[] {
-    const out: string[] = [];
-    let cur = "";
-    let inBody = false;
-    for (const line of sql.split("\n")) {
-      if (!inBody && /^\s*--/.test(line)) continue;
-      cur += `${line}\n`;
-      if ((line.match(/\$\$/g) ?? []).length % 2 === 1) inBody = !inBody;
-      if (!inBody && /;\s*$/.test(line)) {
-        if (cur.trim()) out.push(cur.trim());
-        cur = "";
-      }
-    }
-    if (cur.trim()) out.push(cur.trim());
-    return out;
-  }
 
   it("seeds BV with English (default, public) and Dutch (enabled, not public); Corporate keeps English only", async () => {
     expect(shape(await rowsOf())).toEqual(EXPECTED);
@@ -4383,8 +4438,9 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
   it("lets dp_app read the languages and nothing else", async () => {
     // BV en + nl, Corporate en + tr (COM-1).
     expect(await asApp.siteLocale.count()).toBe(4);
-    // NL-1 (DP-431): dp_app may switch `public` (and `updatedAt`) only — a column grant.
-    for (const data of [{ enabled: false }, { isDefault: true }, { sortOrder: 99 }]) {
+    // NL-1 (DP-431) and ML-ADMIN-A (DP-436): dp_app may switch `public`, `enabled`, the order
+    // and the public default (column grants) — never the source language.
+    for (const data of [{ isDefault: true }, { locale: "xx" }, { siteId: COM }]) {
       await rejectsDb(
         asApp.siteLocale.update({
           where: { siteId_locale: { siteId: BV, locale: "nl" } },
@@ -4397,11 +4453,35 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
       SELECT column_name::text AS c FROM information_schema.column_privileges
       WHERE grantee = 'dp_app' AND table_name = 'SiteLocale' AND privilege_type = 'UPDATE'
       ORDER BY 1`;
-    expect(columns.map((r) => r.c)).toEqual(["public", "updatedAt"]);
-    await rejectsDb(
-      asApp.siteLocale.create({ data: { siteId: COM, locale: "nl", enabled: true } }),
-      /permission denied/i,
-    );
+    expect(columns.map((r) => r.c)).toEqual([
+      "enabled",
+      "public",
+      "publicDefault",
+      "sortOrder",
+      "updatedAt",
+    ]);
+    const inserts = await owner.$queryRaw<{ c: string }[]>`
+      SELECT column_name::text AS c FROM information_schema.column_privileges
+      WHERE grantee = 'dp_app' AND table_name = 'SiteLocale' AND privilege_type = 'INSERT'
+      ORDER BY 1`;
+    expect(inserts.map((r) => r.c)).toEqual([
+      "createdAt",
+      "enabled",
+      "isDefault",
+      "locale",
+      "public",
+      "publicDefault",
+      "siteId",
+      "sortOrder",
+      "updatedAt",
+    ]);
+    // A new language is never public and never a default when the API writes it (trigger).
+    for (const data of [{ public: true }, { isDefault: true }, { publicDefault: true }]) {
+      await rejectsDb(
+        asApp.siteLocale.create({ data: { siteId: COM, locale: "nl", enabled: true, ...data } }),
+        /SiteLocale_new_language_hidden/,
+      );
+    }
     await rejectsDb(asApp.siteLocale.deleteMany({ where: { locale: "nl" } }), /permission denied/i);
     const rights = await owner.$queryRaw<{ p: string }[]>`
       SELECT privilege_type AS p FROM information_schema.role_table_grants
@@ -4416,6 +4496,7 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
         AND r.rolname IN ('dp_app', 'dp_iam_bootstrap', 'dp_lead_retention')
       GROUP BY p.proname ORDER BY 1`;
     expect(exec.map((r) => [r.f, Number(r.n)])).toEqual([
+      ["site_locale_api_insert", 0],
       ["site_locale_check_site", 0],
       ["site_locale_consistent", 0],
       ["site_locale_default_row", 0],
@@ -4463,7 +4544,11 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
     await rolledBack(async (tx) => {
       // ML-10 (42) first (lead language foreign keys), then ML-8b (40) (its columns live on
       // ML-8a's tables), then ML-8a, then ML-2: their foreign keys to SiteLocale depend on the table.
-      // NL-1 (DP-431) first: its review marks reference SiteLocale.
+      // ML-ADMIN-A (DP-436) first: its column, index, trigger and grants on SiteLocale.
+      const mlAdminA = mlAdminARollbackStatements();
+      expect(mlAdminA).toHaveLength(8);
+      for (const stmt of mlAdminA) await tx.$executeRawUnsafe(stmt);
+      // NL-1 (DP-431) next: its review marks reference SiteLocale.
       const nl1 = nl1RollbackStatements();
       expect(nl1).toHaveLength(3);
       for (const stmt of nl1) await tx.$executeRawUnsafe(stmt);
@@ -4508,8 +4593,22 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
     const bv = CmsContextResponseSchema.parse((await bvReader.get("/context")).body);
     expect(bv.sites.map((s) => s.key)).toEqual(["BV"]);
     expect(bv.sites[0]?.locales).toEqual([
-      { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-      { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
+      {
+        locale: "en",
+        enabled: true,
+        public: true,
+        isDefault: true,
+        publicDefault: true,
+        sortOrder: 0,
+      },
+      {
+        locale: "nl",
+        enabled: true,
+        public: false,
+        isDefault: false,
+        publicDefault: false,
+        sortOrder: 10,
+      },
     ]);
     const com = CmsContextResponseSchema.parse((await comEditor.get("/context")).body);
     expect(com.sites.map((s) => [s.key, s.locales.map((l) => l.locale)])).toEqual([
@@ -4532,11 +4631,19 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
 
   it("lists only public languages on the public sites; Dutch never appears", async () => {
     const bv = PublicSiteLocalesResponseSchema.parse((await pub("/locales")).body);
-    expect(bv).toEqual({ defaultLocale: "en", locales: [{ locale: "en", isDefault: true }] });
+    expect(bv).toEqual({
+      defaultLocale: "en",
+      sourceLocale: "en",
+      locales: [{ locale: "en", isDefault: true }],
+    });
     const com = PublicSiteLocalesResponseSchema.parse(
       (await pub("/locales", TEST_KEYS.webCorporate)).body,
     );
-    expect(com).toEqual({ defaultLocale: "en", locales: [{ locale: "en", isDefault: true }] });
+    expect(com).toEqual({
+      defaultLocale: "en",
+      sourceLocale: "en",
+      locales: [{ locale: "en", isDefault: true }],
+    });
     expect(JSON.stringify((await pub("/locales")).body)).not.toContain('"nl"');
     // Without a site key there is no answer.
     const bare = await fetch(`${base}/api/v1/public/cms/locales`);
@@ -8244,5 +8351,348 @@ describe("29. NL-1: the language switch and the review marks of AI drafts (DP-43
     expect(marks.length).toBeGreaterThan(0);
     expect(marks.every((m) => m.siteId === BV && m.locale === "nl")).toBe(true);
     expectError(await root.get(`${TP}/review?siteId=${BV}&locale=xx`), 409, "CONFLICT_STATE");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// ML-ADMIN-A (DP-436): languages managed in the admin — add, enable, show, public default, order,
+// completeness; the source language stays; Corporate is independent.
+// ---------------------------------------------------------------------------------------------
+
+describe("30. ML-ADMIN-A: language management in the admin (DP-436)", () => {
+  const SITES_API = "/api/v1/admin/sites";
+  const add = (s: Staff, locale: string, extra: Record<string, unknown> = {}, site = BV) =>
+    s.post(`${SITES_API}/${site}/locales`, { locale, ...extra });
+  const enabled = (s: Staff, locale: string, value: boolean) =>
+    s.post(`${SITES_API}/${BV}/locales/${locale}/enabled`, { enabled: value });
+  const visibility = (s: Staff, locale: string, value: boolean) =>
+    s.post(`${SITES_API}/${BV}/locales/${locale}/visibility`, { public: value });
+  const setDefault = (s: Staff, locale: string, site = BV) =>
+    s.post(`${SITES_API}/${site}/default-locale`, { locale });
+  const order = (s: Staff, locales: string[]) =>
+    s.post(`${SITES_API}/${BV}/locale-order`, { locales });
+  const completeness = (s: Staff, locale: string) =>
+    s.get(`${SITES_API}/${BV}/locales/${locale}/completeness`);
+  const row = (locale: string, site = BV) =>
+    owner.siteLocale.findUnique({ where: { siteId_locale: { siteId: site, locale } } });
+  const publicLocales = async (key: string = TEST_KEYS.webBv) =>
+    PublicSiteLocalesResponseSchema.parse((await pub("/locales", key)).body);
+  const auditCount = (action: string) => owner.auditEvent.count({ where: { action } });
+  async function seo(p: string, key: string = TEST_KEYS.webBv): Promise<Res> {
+    return parse(
+      await fetch(`${base}/api/v1/public/seo${p}`, {
+        headers: { "x-dp-proxy-key": key, "x-dp-client-ip": "10.20.30.48" },
+      }),
+    );
+  }
+  const sitemap = async () => PublicSitemapResponseSchema.parse((await seo("/sitemap")).body);
+  let before: Awaited<ReturnType<typeof owner.siteLocale.findMany>>;
+
+  beforeAll(async () => {
+    before = await owner.siteLocale.findMany({ orderBy: [{ siteId: "asc" }, { locale: "asc" }] });
+  });
+
+  afterAll(async () => {
+    // Back to the languages the earlier sections left (the test language removed by the owner).
+    await owner.$transaction(async (tx) => {
+      await tx.siteLocale.updateMany({ where: { siteId: BV }, data: { publicDefault: false } });
+      for (const r of before) {
+        await tx.siteLocale.update({
+          where: { siteId_locale: { siteId: r.siteId, locale: r.locale } },
+          data: {
+            enabled: r.enabled,
+            public: r.public,
+            publicDefault: r.publicDefault,
+            sortOrder: r.sortOrder,
+          },
+        });
+      }
+    });
+    await owner.siteLocale.deleteMany({ where: { siteId: BV, locale: "de" } });
+  });
+
+  it("starts with the public default equal to the source language on every site", async () => {
+    const list = await root.get(SITES_API);
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    const sites = AdminSitesResponseSchema.parse(list.body).sites;
+    for (const s of sites) {
+      expect(s.publicDefaultLocale).toBe(s.defaultLocale);
+      expect(s.locales.filter((l) => l.publicDefault).map((l) => l.locale)).toEqual([
+        s.defaultLocale,
+      ]);
+    }
+    expect(sites.find((s) => s.id === BV)?.uiLocales).toEqual(["en", "nl"]);
+    const locales = await publicLocales();
+    expect(locales).toMatchObject({ defaultLocale: "en", sourceLocale: "en" });
+  });
+
+  it("refuses every change without site:manage and asks for a step-up when MFA is stale", async () => {
+    const denied = await auditCount("site.locale_added");
+    expectError(await add(bvEditor, "de"), 403, "FORBIDDEN");
+    expectError(await setDefault(bvPublisher, "en"), 403, "FORBIDDEN");
+    expectError(await order(bvReader, ["en", "nl"]), 403, "FORBIDDEN");
+    expectError(await enabled(nobody, "nl", false), 403, "FORBIDDEN");
+    expectError(await completeness(bvEditor, "nl"), 403, "FORBIDDEN");
+    await owner.session.updateMany({
+      where: { userId: root.userId },
+      data: { mfaVerifiedAt: new Date(Date.now() - 24 * 3_600_000) },
+    });
+    try {
+      expectError(await add(root, "de"), 403, "AUTH_STEP_UP_REQUIRED");
+      expectError(await setDefault(root, "nl"), 403, "AUTH_STEP_UP_REQUIRED");
+    } finally {
+      await owner.session.updateMany({
+        where: { userId: root.userId },
+        data: { mfaVerifiedAt: new Date() },
+      });
+    }
+    expect(await row("de")).toBeNull();
+    expect(await auditCount("site.locale_added")).toBe(denied);
+  });
+
+  it("adds German: valid BCP 47 only, enabled, hidden, no default, audited once", async () => {
+    for (const bad of ["DE", "de_DE", "xx", "qaa", "und", "iw", "de-x-test", "deutsch"]) {
+      expectError(await add(root, bad), 409, "CONFLICT_STATE", {
+        path: "locale",
+        rule: "invalid_tag",
+      });
+    }
+    expectError(await add(root, "en"), 409, "CONFLICT_STATE", { path: "locale", rule: "exists" });
+    expectError(
+      await root.post(`${SITES_API}/${BV}/locales`, { locale: "de", public: true }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    const events = await auditCount("site.locale_added");
+    const res = await add(root, "de");
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.changed).toBe(true);
+    expect(await row("de")).toMatchObject({
+      enabled: true,
+      public: false,
+      isDefault: false,
+      publicDefault: false,
+      sortOrder: 20,
+    });
+    expect(await auditCount("site.locale_added")).toBe(events + 1);
+    expect((await lastAudit("site.locale_added"))?.metadata).toMatchObject({
+      permission: "site:manage",
+      locale: "de",
+      enabled: true,
+    });
+    expectError(await add(root, "de"), 409, "CONFLICT_STATE", { path: "locale", rule: "exists" });
+    // Visitors see nothing of it; Corporate is untouched.
+    expect((await publicLocales()).locales.map((l) => l.locale)).toEqual(["en"]);
+    expect(await row("de", COM)).toBeNull();
+  });
+
+  it("inventories what German needs and refuses the source language", async () => {
+    const res = await completeness(root, "de");
+    expect(res.status, JSON.stringify(res.body).slice(0, 500)).toBe(200);
+    const c = AdminSiteLocaleCompletenessResponseSchema.parse(res.body);
+    expect(c.sourceLocale).toBe("en");
+    expect(c.totals.total).toBeGreaterThan(0);
+    expect(c.totals.missing).toBe(c.totals.total);
+    expect(c.percent).toBe(0);
+    expect(c.kinds.find((k) => k.kind === "cms")!.counts.total).toBeGreaterThan(0);
+    expect(c.notCovered).toEqual(["ui", "legal"]);
+    // Dutch has translations from the earlier sections, and the AI drafts of section 29.
+    const nl = AdminSiteLocaleCompletenessResponseSchema.parse(
+      (await completeness(root, "nl")).body,
+    );
+    expect(nl.totals.current + nl.totals.outdated).toBeGreaterThan(0);
+    expect(nl.totals.reviewPending + nl.totals.reviewed).toBeGreaterThan(0);
+    expectError(await completeness(root, "en"), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "is_source",
+    });
+    expectError(await completeness(root, "fr"), 404, "NOT_FOUND");
+  });
+
+  it("keeps German hidden while the public site has no UI for it, and closes it for editing", async () => {
+    expectError(await visibility(root, "de", true), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "ui_unavailable",
+    });
+    expectError(await setDefault(root, "de"), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "not_public",
+    });
+    const off = await enabled(root, "de", false);
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect((await row("de"))?.enabled).toBe(false);
+    expect((await lastAudit("site.locale_changed"))?.metadata).toMatchObject({
+      locale: "de",
+      enabledBefore: true,
+      enabledAfter: false,
+    });
+    expect((await enabled(root, "de", false)).body.changed).toBe(false);
+    expect((await enabled(root, "de", true)).body.changed).toBe(true);
+    // The source language and the public default are never closed or hidden.
+    expectError(await enabled(root, "en", false), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "is_default",
+    });
+  });
+
+  it("switches the visitor's default EN → NL atomically; content, addresses and Corporate stay", async () => {
+    const mapBefore = await sitemap();
+    const homeBefore = await pub("/page?path=/");
+    expect(homeBefore.status).toBe(200);
+    expectError(await setDefault(root, "nl"), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "not_public",
+    });
+    expect((await visibility(root, "nl", true)).status).toBe(200);
+    // A public language that is not enabled cannot become the default (DB rule too).
+    expectError(await setDefault(root, "xx"), 404, "NOT_FOUND");
+    const events = await auditCount("site.default_locale_changed");
+    const res = await setDefault(root, "nl");
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.changed).toBe(true);
+    expect(res.body.site.publicDefaultLocale).toBe("nl");
+    expect(res.body.site.defaultLocale).toBe("en");
+    expect(await auditCount("site.default_locale_changed")).toBe(events + 1);
+    expect((await lastAudit("site.default_locale_changed"))?.metadata).toMatchObject({
+      permission: "site:manage",
+      before: "en",
+      after: "nl",
+      sourceLocale: "en",
+    });
+    expect((await setDefault(root, "nl")).body.changed).toBe(false);
+    // Exactly one public default; the source language and Site.defaultLocale unchanged.
+    expect(await row("en")).toMatchObject({ isDefault: true, publicDefault: false, public: true });
+    expect(await row("nl")).toMatchObject({ isDefault: false, publicDefault: true, public: true });
+    expect((await owner.site.findUniqueOrThrow({ where: { id: BV } })).defaultLocale).toBe("en");
+    // Public: the root follows NL; a read without a language and every stored address stay EN.
+    expect(await publicLocales()).toMatchObject({ defaultLocale: "nl", sourceLocale: "en" });
+    const homeAfter = await pub("/page?path=/");
+    expect(homeAfter.status).toBe(200);
+    expect(JSON.stringify(homeAfter.body)).toBe(JSON.stringify(homeBefore.body));
+    const mapAfter = await sitemap();
+    const english = (m: typeof mapBefore) =>
+      m.entries.filter((e) => e.locale === "en").map((e) => e.path);
+    expect(english(mapAfter)).toEqual(english(mapBefore));
+    // Corporate keeps its own default.
+    expect(await publicLocales(TEST_KEYS.webCorporate)).toMatchObject({
+      defaultLocale: "en",
+      sourceLocale: "en",
+    });
+    // The public default can be neither hidden nor closed; the source language is never hidden.
+    expectError(await visibility(root, "nl", false), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "is_default",
+    });
+    expectError(await enabled(root, "nl", false), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "is_default",
+    });
+    expectError(await visibility(root, "en", false), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "is_source",
+    });
+
+    // And back to English.
+    const back = await setDefault(root, "en");
+    expect(back.body.changed).toBe(true);
+    expect(await publicLocales()).toMatchObject({ defaultLocale: "en", sourceLocale: "en" });
+    expect((await visibility(root, "nl", false)).body.changed).toBe(true);
+  });
+
+  it("orders the languages: every language once, audited, the same order again changes nothing", async () => {
+    expectError(await order(root, ["en", "nl"]), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "order",
+    });
+    expectError(await order(root, ["en", "nl", "nl"]), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "order",
+    });
+    const res = await order(root, ["en", "de", "nl"]);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.changed).toBe(true);
+    expect((await row("de"))?.sortOrder).toBe(10);
+    expect((await row("nl"))?.sortOrder).toBe(20);
+    expect((await lastAudit("site.locale_order_changed"))?.metadata).toMatchObject({
+      before: ["en", "nl", "de"],
+      after: ["en", "de", "nl"],
+    });
+    expect((await order(root, ["en", "de", "nl"])).body.changed).toBe(false);
+  });
+
+  it("holds the rules in the database for the API role too", async () => {
+    // Two public defaults (partial unique index) or none (deferred check) never commit.
+    await rejectsDb(
+      asApp.siteLocale.update({
+        where: { siteId_locale: { siteId: BV, locale: "nl" } },
+        data: { public: true, publicDefault: true },
+      }),
+      /SiteLocale_publicDefault_siteId_key|unique/i,
+    );
+    await rejectsDb(
+      asApp.siteLocale.update({
+        where: { siteId_locale: { siteId: BV, locale: "en" } },
+        data: { publicDefault: false },
+      }),
+      /SiteLocale_one_public_default/,
+    );
+    // A hidden language is never the public default.
+    await rejectsDb(
+      asApp.$transaction(async (tx) => {
+        await tx.siteLocale.update({
+          where: { siteId_locale: { siteId: BV, locale: "en" } },
+          data: { publicDefault: false },
+        });
+        await tx.siteLocale.update({
+          where: { siteId_locale: { siteId: BV, locale: "de" } },
+          data: { publicDefault: true },
+        });
+      }),
+      /SiteLocale_public_default_public/,
+    );
+    await rejectsDb(
+      asApp.siteLocale.update({
+        where: { siteId_locale: { siteId: BV, locale: "en" } },
+        data: { isDefault: false },
+      }),
+      /permission denied/i,
+    );
+    await rejectsDb(
+      asApp.site.update({ where: { id: BV }, data: { defaultLocale: "nl" } }),
+      /permission denied/i,
+    );
+    await rejectsDb(asApp.siteLocale.deleteMany({ where: { locale: "de" } }), /permission denied/i);
+    expect(await row("en")).toMatchObject({ isDefault: true, publicDefault: true });
+  });
+
+  it("rehearses the rollback and a re-run of the migration (rolled back)", async () => {
+    const sql = readFileSync(
+      path.join(
+        API_DIR,
+        "prisma/migrations/20270112090000_ml_admin_a_locale_management/migration.sql",
+      ),
+      "utf8",
+    );
+    const rowsBefore = await owner.siteLocale.findMany({
+      orderBy: [{ siteId: "asc" }, { locale: "asc" }],
+      select: { siteId: true, locale: true, enabled: true, public: true, isDefault: true },
+    });
+    await rolledBack(async (tx) => {
+      for (const stmt of mlAdminARollbackStatements()) await tx.$executeRawUnsafe(stmt);
+      const cols = await tx.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*)::bigint AS n FROM information_schema.columns
+        WHERE table_name = 'SiteLocale' AND column_name = 'publicDefault'`;
+      expect(Number(cols[0]?.n)).toBe(0);
+      await tx.$executeRawUnsafe("SET CONSTRAINTS ALL IMMEDIATE");
+      for (const stmt of statements(sql)) await tx.$executeRawUnsafe(stmt);
+      await tx.$executeRawUnsafe("SET CONSTRAINTS ALL IMMEDIATE");
+      const again = await tx.siteLocale.findMany({
+        orderBy: [{ siteId: "asc" }, { locale: "asc" }],
+        select: { siteId: true, locale: true, enabled: true, public: true, isDefault: true },
+      });
+      expect(again).toEqual(rowsBefore);
+      const defaults = await tx.siteLocale.findMany({ where: { publicDefault: true } });
+      expect(defaults.every((d) => d.isDefault)).toBe(true);
+    });
   });
 });

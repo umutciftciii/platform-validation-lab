@@ -122,9 +122,25 @@ describe("sites and the language switch (NL-1, DP-431)", () => {
     name: "Dream Petroleum BV",
     primaryDomain: "dreampetroleumbv.com",
     defaultLocale: "en",
+    publicDefaultLocale: "en",
+    uiLocales: ["en", "nl"],
     locales: [
-      { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-      { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
+      {
+        locale: "en",
+        enabled: true,
+        public: true,
+        isDefault: true,
+        publicDefault: true,
+        sortOrder: 0,
+      },
+      {
+        locale: "nl",
+        enabled: true,
+        public: false,
+        isDefault: false,
+        publicDefault: false,
+        sortOrder: 10,
+      },
     ],
   };
 

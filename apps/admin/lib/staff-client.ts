@@ -64,7 +64,15 @@ export const RULE_MESSAGES: Readonly<Record<string, string>> = Object.fromEntrie
 export type StaffCall<T> =
   { ok: true; data: T } | { ok: false; status: number; message: string; stepUp: boolean };
 
-export async function postJson<T>(url: string, body?: unknown): Promise<StaffCall<T>> {
+/**
+ * `ownRule`: a screen's own texts for API rules outside `RULES` (ML-ADMIN-A: the Sites screen's
+ * `sitesPage.rules.*`), asked first; undefined falls back to the shared table.
+ */
+export async function postJson<T>(
+  url: string,
+  body?: unknown,
+  ownRule?: (rule: string, t: Translate) => string | undefined,
+): Promise<StaffCall<T>> {
   const t = browserT();
   let res: Response;
   try {
@@ -83,12 +91,17 @@ export async function postJson<T>(url: string, body?: unknown): Promise<StaffCal
   if (res.ok) return { ok: true, data: json as T };
   const parsed = ErrorBodySchema.safeParse(json);
   const code = parsed.success ? parsed.data.error.code : null;
-  const rule = parsed.success
-    ? parsed.data.error.details
-        .map((d) => (typeof d === "object" && d && "rule" in d ? String(d.rule) : ""))
-        .find((r) => isRule(r))
+  const rules = parsed.success
+    ? parsed.data.error.details.map((d) =>
+        typeof d === "object" && d && "rule" in d ? String(d.rule) : "",
+      )
+    : [];
+  const own = ownRule
+    ? rules.map((r) => (r ? ownRule(r, t) : undefined)).find((m) => m !== undefined)
     : undefined;
+  const rule = rules.find((r) => isRule(r));
   const message =
+    own ??
     (rule && ruleMessage(rule, t)) ??
     (code === "FORBIDDEN"
       ? t("staff.api.forbidden")

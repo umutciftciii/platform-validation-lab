@@ -13,9 +13,23 @@ import { createTranslator } from "../lib/i18n/translate";
 const t = createTranslator("en");
 
 const locales: SiteLocale[] = [
-  { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-  { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
-  { locale: "de", enabled: false, public: false, isDefault: false, sortOrder: 20 },
+  { locale: "en", enabled: true, public: true, isDefault: true, publicDefault: true, sortOrder: 0 },
+  {
+    locale: "nl",
+    enabled: true,
+    public: false,
+    isDefault: false,
+    publicDefault: false,
+    sortOrder: 10,
+  },
+  {
+    locale: "de",
+    enabled: false,
+    public: false,
+    isDefault: false,
+    publicDefault: false,
+    sortOrder: 20,
+  },
 ];
 
 const lang = (over: Partial<SiteLanguagePublication>): SiteLanguagePublication => ({

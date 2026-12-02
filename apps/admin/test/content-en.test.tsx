@@ -294,7 +294,14 @@ describe("client panels in the states their props select (EN)", () => {
         site={bvSite({
           locales: [
             ...LOCALES,
-            { locale: "de", enabled: false, public: false, isDefault: false, sortOrder: 20 },
+            {
+              locale: "de",
+              enabled: false,
+              public: false,
+              isDefault: false,
+              publicDefault: false,
+              sortOrder: 20,
+            },
           ],
         })}
         t={EN}
@@ -309,6 +316,7 @@ describe("client panels in the states their props select (EN)", () => {
           enabled: false,
           public: false,
           isDefault: true,
+          publicDefault: true,
           sortOrder: 0,
         },
         EN,

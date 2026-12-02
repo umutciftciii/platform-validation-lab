@@ -365,7 +365,7 @@ export class PublicSeoService {
   ): Promise<PublicSeoResolveResponse> {
     if (typeof rawLocale !== "string" || rawLocale.length > 35) throw new ApiError("NOT_FOUND");
     const site = await this.sites.begin(ctx);
-    const { defaultLocale, locales } = await publicSiteLocales(site.db, site.siteId);
+    const { sourceLocale: defaultLocale, locales } = await publicSiteLocales(site.db, site.siteId);
     if (!locales.some((l) => l.locale === rawLocale)) throw new ApiError("NOT_FOUND");
     if (rawLocale === defaultLocale) return this.resolve(ctx, path, rawQuery);
     if (!SEO_RESOLVABLE_PATH.test(path)) throw new ApiError("NOT_FOUND");
@@ -419,7 +419,7 @@ export class PublicSeoService {
     const none = { settings: null, publishedAt: null };
     // ML-2: per language (default: the site's default language); a language that is not public
     // is 404, as on the public CMS reads.
-    const { defaultLocale, locales } = await publicSiteLocales(site.db, site.siteId);
+    const { sourceLocale: defaultLocale, locales } = await publicSiteLocales(site.db, site.siteId);
     const locale = rawLocale === undefined || rawLocale === "" ? defaultLocale : rawLocale;
     if (typeof locale !== "string" || !locales.some((l) => l.locale === locale)) {
       throw new ApiError("NOT_FOUND");
@@ -463,7 +463,7 @@ export class PublicSeoService {
    */
   async sitemap(ctx: RequestContext): Promise<PublicSitemapResponse> {
     const site = await this.sites.begin(ctx);
-    const { defaultLocale, locales } = await publicSiteLocales(site.db, site.siteId);
+    const { sourceLocale: defaultLocale, locales } = await publicSiteLocales(site.db, site.siteId);
     // COM-1: a site without catalogue routes lists no product and no product list.
     const withCatalogue = hasCatalogue(site);
     const [pages, products, ...translated] = await Promise.all([

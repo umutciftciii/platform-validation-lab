@@ -163,10 +163,33 @@ describe("Sites page", () => {
         name: "Dream Petroleum BV",
         primaryDomain: "dreampetroleumbv.com",
         defaultLocale: "en",
+        publicDefaultLocale: "en",
+        uiLocales: ["en", "nl"],
         locales: [
-          { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-          { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 1 },
-          { locale: "tr", enabled: false, public: false, isDefault: false, sortOrder: 2 },
+          {
+            locale: "en",
+            enabled: true,
+            public: true,
+            isDefault: true,
+            publicDefault: true,
+            sortOrder: 0,
+          },
+          {
+            locale: "nl",
+            enabled: true,
+            public: false,
+            isDefault: false,
+            publicDefault: false,
+            sortOrder: 1,
+          },
+          {
+            locale: "tr",
+            enabled: false,
+            public: false,
+            isDefault: false,
+            publicDefault: false,
+            sortOrder: 2,
+          },
         ],
       },
       {
@@ -175,6 +198,8 @@ describe("Sites page", () => {
         name: "Dream Petroleum",
         primaryDomain: "dreampetroleum.com",
         defaultLocale: "en",
+        publicDefaultLocale: "en",
+        uiLocales: ["en", "tr"],
         locales: [],
       },
     ],
@@ -187,15 +212,33 @@ describe("Sites page", () => {
     for (const text of [
       "dreampetroleumbv.com",
       'href="https://dreampetroleum.com"',
-      "default",
+      "Source language",
+      "Visitor default",
+      "visitor default",
+      ">source<",
+      "English (en)",
+      "Dutch (nl)",
       "not public",
       "switched off",
       "No languages yet",
     ])
       expect(en, text).toContain(text);
-    expect(en).not.toMatch(/<form|<button/);
+    expect(en).not.toMatch(/<form/);
+    // Read-only: only the translation status of the non-source languages (site:read).
+    const buttons = en.match(/<button[^>]*>/g) ?? [];
+    expect(buttons).toHaveLength(2);
+    expect(en).toContain('aria-label="Show the translation status of NL on Dream Petroleum BV"');
+    expect(en).not.toContain("Show the translation status of EN");
     const tr = await render(() => sitesModule.default(), "tr");
-    for (const text of ["Siteler", "varsayılan", "public değil", "kapalı", "Henüz dil yok"])
+    for (const text of [
+      "Siteler",
+      "Kaynak dil",
+      "Ziyaretçi varsayılanı",
+      "ziyaretçi varsayılanı",
+      "public değil",
+      "kapalı",
+      "Henüz dil yok",
+    ])
       expect(tr, text).toContain(text);
   });
 
@@ -210,15 +253,33 @@ describe("Sites page", () => {
     expect(await render(() => sitesModule.default())).toContain("No sites");
   });
 
-  it("NL-1: with site:manage only an enabled, non-default language gets the switch (EN, TR)", async () => {
+  it("NL-1 / ML-ADMIN-A: with site:manage the language controls follow the rules (EN, TR)", async () => {
     reads.set(SITES, { ...SITE_LIST, canManage: true });
     const en = await render(() => sitesModule.default());
-    const buttons = en.match(/<button[^>]*>/g) ?? [];
-    expect(buttons).toHaveLength(1);
+    // EN (source + visitor default): order only, never hidden, switched off or made default.
+    expect(en).toContain('aria-label="Move EN up on Dream Petroleum BV"');
+    for (const missing of [
+      "Hide EN on Dream Petroleum BV",
+      "Switch EN off on Dream Petroleum BV",
+      "Make EN the visitor default",
+      "Make NL the visitor default",
+    ])
+      expect(en, missing).not.toContain(missing);
+    // NL (enabled, hidden, UI available): public switch and switch-off; not yet a default.
     expect(en).toContain('aria-label="Make NL public on Dream Petroleum BV"');
     expect(en).toContain(">Make public<");
+    expect(en).toContain('aria-label="Switch NL off on Dream Petroleum BV"');
+    // TR (switched off, no BV interface texts): open for editing only, with the reason.
+    expect(en).toContain('aria-label="Open TR for editing on Dream Petroleum BV"');
+    expect(en).not.toContain("Make TR public");
+    // The add form per site.
+    expect(en).toContain("Add a language");
+    expect(en.match(/<form/g) ?? []).toHaveLength(2);
     const tr = await render(() => sitesModule.default(), "tr");
     expect(tr).toContain(">Public yap<");
+    expect(tr).toContain("Dil ekle");
+
+    // NL public: hide and make default; no switch-off while public.
     const shown = {
       ...SITE_LIST,
       canManage: true,
@@ -232,7 +293,58 @@ describe("Sites page", () => {
       ],
     };
     reads.set(SITES, shown);
-    expect(await render(() => sitesModule.default())).toContain(">Hide from visitors<");
+    const pub = await render(() => sitesModule.default());
+    expect(pub).toContain(">Hide from visitors<");
+    expect(pub).toContain('aria-label="Make NL the visitor default on Dream Petroleum BV"');
+    expect(pub).not.toContain("Switch NL off");
+
+    // NL the visitor default: EN stays the source (public, not hideable), NL cannot be hidden.
+    const switched = {
+      ...shown,
+      sites: [
+        {
+          ...shown.sites[0]!,
+          publicDefaultLocale: "nl",
+          locales: shown.sites[0]!.locales.map((l) => ({ ...l, publicDefault: l.locale === "nl" })),
+        },
+      ],
+    };
+    reads.set(SITES, switched);
+    const nl = await render(() => sitesModule.default());
+    expect(nl).toContain('aria-label="Make EN the visitor default on Dream Petroleum BV"');
+    expect(nl).not.toContain("Hide NL on Dream Petroleum BV");
+    expect(nl).not.toContain("Hide EN on Dream Petroleum BV");
+  });
+
+  it("ML-ADMIN-A: a language without interface texts says why it cannot be made public", async () => {
+    const withDe = {
+      ...SITE_LIST,
+      canManage: true,
+      sites: [
+        {
+          ...SITE_LIST.sites[0]!,
+          locales: [
+            ...SITE_LIST.sites[0]!.locales,
+            {
+              locale: "de",
+              enabled: true,
+              public: false,
+              isDefault: false,
+              publicDefault: false,
+              sortOrder: 30,
+            },
+          ],
+        },
+      ],
+    };
+    reads.set(SITES, withDe);
+    const en = await render(() => sitesModule.default());
+    expect(en).toContain("German (de)");
+    expect(en).not.toContain("Make DE public");
+    expect(en).toContain("No site texts in this language yet");
+    expect(await render(() => sitesModule.default(), "tr")).toContain(
+      "Bu dilde henüz site arayüz metni yok",
+    );
   });
 });
 

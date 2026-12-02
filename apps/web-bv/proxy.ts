@@ -51,7 +51,7 @@ import type { RouteLocale } from "@/lib/locale-routing";
 import { sitePrivacyNow } from "@/lib/legal-texts-api";
 import { NOT_FOUND_LOCALE_HEADER, NOT_FOUND_TARGET } from "@/lib/not-found";
 import { decideRequest, type ProxyDeps } from "@/lib/proxy-routes";
-import { publicLocales } from "@/lib/public-locales";
+import { publicDefaultLocale, publicLocales } from "@/lib/public-locales";
 import { resolvePath, sitePolicy } from "@/lib/seo";
 
 /**
@@ -67,7 +67,7 @@ function notFound(request: NextRequest, locale: RouteLocale): NextResponse {
 export const config = {
   // DP-212: every address except the framework, the API, previews, forms, documents, images and
   // static media; the proxy itself decides which ones need an API call (most need none).
-  // ML-3: "/" too (one 301 to /en).
+  // ML-3: "/" too (ML-ADMIN-A: one 302 to the visitor default's home).
   // ML-4: every address ending in a slash too (the trailing-slash 308, see decideRequest); the
   // technical prefixes are TECHNICAL_PREFIXES in lib/proxy-routes.ts (tested to match).
   matcher: [
@@ -86,6 +86,7 @@ async function deps(): Promise<ProxyDeps> {
   return {
     resolve: (path, search, locale) => resolvePath(path, undefined, search, locale),
     publicLocales,
+    publicDefault: () => publicDefaultLocale(),
     documents: (slug, locale) => getProductDocuments(slug, locale),
     catalogue: async (locale) => {
       const list = await listProducts(locale);

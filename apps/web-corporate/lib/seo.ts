@@ -29,6 +29,7 @@ import {
 
 import { apiGet } from "@/lib/api";
 import { hreflangMap, type HreflangAlternate } from "@/lib/hreflang";
+import { publicDefaultLocale } from "@/lib/public-locales";
 import {
   DEFAULT_LOCALE,
   isRouteLocale,
@@ -46,6 +47,8 @@ export interface SiteSeo {
   defaultDescription: string | null;
   /** null: the site has no default Open Graph image (no media of its own yet). */
   defaultOgImage: string | null;
+  /** ML-ADMIN-A: the visitor default, the preferred `x-default` of hreflang (absent: the source). */
+  xDefaultLocale?: string | null;
 }
 
 /** The defaults while `corporate.site-seo` is not published. */
@@ -109,7 +112,9 @@ export function pageMetadata(
   const selfCanonical = (!override || override === page.path) && !search;
   const languages =
     origin && selfCanonical && !page.noindex
-      ? hreflangMap(page.locale, page.path, page.alternates ?? [])
+      ? hreflangMap(page.locale, page.path, page.alternates ?? [], {
+          xDefault: site.xDefaultLocale,
+        })
       : null;
   const hreflang =
     languages && origin
@@ -208,6 +213,11 @@ export async function resolvePath(path: string, search = "", locale?: string): P
 
 /** The published SEO defaults of a language (code defaults while unpublished or unreadable). */
 export const siteSeo = cache(async (locale: RouteLocale = DEFAULT_LOCALE): Promise<SiteSeo> => {
+  const [base, xDefaultLocale] = await Promise.all([settingsSeo(locale), publicDefaultLocale()]);
+  return { ...base, xDefaultLocale };
+});
+
+async function settingsSeo(locale: RouteLocale): Promise<SiteSeo> {
   const q = locale === DEFAULT_LOCALE ? "" : `?locale=${encodeURIComponent(locale)}`;
   const res = await apiGet(`${PUBLIC_SEO_API}/settings${q}`);
   if (!res?.ok) return CODE_SITE_SEO;
@@ -217,7 +227,7 @@ export const siteSeo = cache(async (locale: RouteLocale = DEFAULT_LOCALE): Promi
     return CODE_SITE_SEO;
   }
   return parsed.data.settings ?? CODE_SITE_SEO;
-});
+}
 
 /** The indexable live addresses of the site; null when the API cannot answer. */
 export async function sitemapEntries(): Promise<PublicSitemapEntry[] | null> {

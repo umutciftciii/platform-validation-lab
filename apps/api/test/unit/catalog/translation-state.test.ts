@@ -41,8 +41,22 @@ function rows(over: Partial<ProductTextRows> = {}): ProductTextRows {
   return {
     defaultLocale: "en",
     siteLocales: [
-      { locale: "en", enabled: true, public: true, isDefault: true, sortOrder: 0 },
-      { locale: "nl", enabled: true, public: false, isDefault: false, sortOrder: 10 },
+      {
+        locale: "en",
+        enabled: true,
+        public: true,
+        isDefault: true,
+        publicDefault: true,
+        sortOrder: 0,
+      },
+      {
+        locale: "nl",
+        enabled: true,
+        public: false,
+        isDefault: false,
+        publicDefault: false,
+        sortOrder: 10,
+      },
     ],
     product,
     listing: { id: LISTING, version: 3, categoryId: CAT, texts: [enText] },
