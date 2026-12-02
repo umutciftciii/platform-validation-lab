@@ -49,6 +49,8 @@ import {
   ProductTranslationsResponseSchema,
   TranslationImportReportSchema,
   TranslationPackageSchema,
+  TranslationReviewMarkResponseSchema,
+  TranslationReviewResponseSchema,
   menuReferencePlan,
   menuTargetCheck,
   translationUnitKey,
@@ -4147,6 +4149,27 @@ describe("20. header and footer menus (DP-219)", () => {
  * foreign keys from LeadDocumentRequest and LeadContactMessage to SiteLocale, so ML-1's rollback
  * runs after it.
  */
+/** NL-1 (DP-431): the rollback statements of migration 20270111090000 (comment block). */
+function nl1RollbackStatements(): string[] {
+  const sql = readFileSync(
+    path.join(
+      API_DIR,
+      "prisma/migrations/20270111090000_nl_1_locale_switch_review_marks/migration.sql",
+    ),
+    "utf8",
+  );
+  return /-- Rollback[^\n]*\n((?:--[^\n]*\n)+)/
+    .exec(sql)![1]!
+    .split("\n")
+    .map((l) =>
+      l
+        .replace(/^--\s?/, "")
+        .trim()
+        .replace(/;$/, ""),
+    )
+    .filter(Boolean);
+}
+
 function ml10RollbackStatements(): string[] {
   const sql = readFileSync(
     path.join(API_DIR, "prisma/migrations/20261215090000_ml_10_form_locale/migration.sql"),
@@ -4360,13 +4383,21 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
   it("lets dp_app read the languages and nothing else", async () => {
     // BV en + nl, Corporate en + tr (COM-1).
     expect(await asApp.siteLocale.count()).toBe(4);
-    await rejectsDb(
-      asApp.siteLocale.update({
-        where: { siteId_locale: { siteId: BV, locale: "nl" } },
-        data: { public: true },
-      }),
-      /permission denied/i,
-    );
+    // NL-1 (DP-431): dp_app may switch `public` (and `updatedAt`) only — a column grant.
+    for (const data of [{ enabled: false }, { isDefault: true }, { sortOrder: 99 }]) {
+      await rejectsDb(
+        asApp.siteLocale.update({
+          where: { siteId_locale: { siteId: BV, locale: "nl" } },
+          data,
+        }),
+        /permission denied/i,
+      );
+    }
+    const columns = await owner.$queryRaw<{ c: string }[]>`
+      SELECT column_name::text AS c FROM information_schema.column_privileges
+      WHERE grantee = 'dp_app' AND table_name = 'SiteLocale' AND privilege_type = 'UPDATE'
+      ORDER BY 1`;
+    expect(columns.map((r) => r.c)).toEqual(["public", "updatedAt"]);
     await rejectsDb(
       asApp.siteLocale.create({ data: { siteId: COM, locale: "nl", enabled: true } }),
       /permission denied/i,
@@ -4432,6 +4463,10 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
     await rolledBack(async (tx) => {
       // ML-10 (42) first (lead language foreign keys), then ML-8b (40) (its columns live on
       // ML-8a's tables), then ML-8a, then ML-2: their foreign keys to SiteLocale depend on the table.
+      // NL-1 (DP-431) first: its review marks reference SiteLocale.
+      const nl1 = nl1RollbackStatements();
+      expect(nl1).toHaveLength(3);
+      for (const stmt of nl1) await tx.$executeRawUnsafe(stmt);
       const ml10 = ml10RollbackStatements();
       expect(ml10).toEqual([
         'ALTER TABLE "LeadContactMessage" DROP COLUMN "locale"',
@@ -7992,5 +8027,222 @@ describe("28. old corporate addresses and the Turkish contact address (COM-6)", 
       data: { public: false },
     });
     expectError(await resolve("/iletisim", "tr"), 404, "NOT_FOUND");
+  });
+});
+
+describe("29. NL-1: the language switch and the review marks of AI drafts (DP-431)", () => {
+  const SITES_API = "/api/v1/admin/sites";
+  const TP = "/api/v1/admin/translation-packages";
+  const visibility = (s: Staff, locale: string, value: boolean, site = BV) =>
+    s.post(`${SITES_API}/${site}/locales/${locale}/visibility`, { public: value });
+  const nlPublic = async () =>
+    (
+      await owner.siteLocale.findUniqueOrThrow({
+        where: { siteId_locale: { siteId: BV, locale: "nl" } },
+      })
+    ).public;
+  const auditCount = (action: string) => owner.auditEvent.count({ where: { action } });
+  const exportCms = async () => {
+    const res = await root.get(`${TP}/export?siteId=${BV}&locale=nl&types=cms`);
+    expect(res.status, JSON.stringify(res.body).slice(0, 500)).toBe(200);
+    return TranslationPackageSchema.parse(res.body);
+  };
+
+  afterAll(async () => {
+    // Leave Dutch as the earlier sections expect it: not public.
+    await owner.siteLocale.update({
+      where: { siteId_locale: { siteId: BV, locale: "nl" } },
+      data: { public: false },
+    });
+  });
+
+  it("lists whether the viewer may switch languages", async () => {
+    const list = await root.get(SITES_API);
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    expect(list.body.canManage).toBe(true);
+    expectError(await bvEditor.get(SITES_API), 403, "FORBIDDEN");
+  });
+
+  it("refuses without site:manage, and asks for a step-up when the MFA is not fresh", async () => {
+    const before = await nlPublic();
+    const denied = () =>
+      owner.auditEvent.count({
+        where: { outcome: "DENIED", metadata: { path: ["permission"], equals: "site:manage" } },
+      });
+    const deniedBefore = await denied();
+    expectError(await visibility(bvEditor, "nl", true), 403, "FORBIDDEN");
+    expect(await denied()).toBe(deniedBefore + 1);
+    await owner.session.updateMany({
+      where: { userId: root.userId },
+      data: { mfaVerifiedAt: new Date(Date.now() - 24 * 3_600_000) },
+    });
+    try {
+      expectError(await visibility(root, "nl", true), 403, "AUTH_STEP_UP_REQUIRED");
+      // Listing still says the viewer holds the permission (the screen asks for the code on use).
+      expect((await root.get(SITES_API)).body.canManage).toBe(true);
+    } finally {
+      await owner.session.updateMany({
+        where: { userId: root.userId },
+        data: { mfaVerifiedAt: new Date() },
+      });
+    }
+    expect(await nlPublic()).toBe(before);
+  });
+
+  it("makes Dutch public with one audit event; the same value again changes nothing", async () => {
+    await owner.siteLocale.update({
+      where: { siteId_locale: { siteId: BV, locale: "nl" } },
+      data: { public: false },
+    });
+    const events = await auditCount("site.locale_changed");
+    const res = await visibility(root, "nl", true);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.changed).toBe(true);
+    expect(res.body.site.locales.find((l: { locale: string }) => l.locale === "nl").public).toBe(
+      true,
+    );
+    expect(await nlPublic()).toBe(true);
+    const ev = await lastAudit("site.locale_changed");
+    expect(ev?.siteId).toBe(BV);
+    expect(ev?.outcome).toBe("SUCCESS");
+    expect(ev?.metadata).toMatchObject({
+      permission: "site:manage",
+      locale: "nl",
+      publicBefore: false,
+      publicAfter: true,
+    });
+    const locales = PublicSiteLocalesResponseSchema.parse((await pub("/locales")).body);
+    expect(locales.locales.map((l) => l.locale)).toEqual(["en", "nl"]);
+
+    const again = await visibility(root, "nl", true);
+    expect(again.status).toBe(200);
+    expect(again.body.changed).toBe(false);
+    expect(await auditCount("site.locale_changed")).toBe(events + 1);
+
+    const hide = await visibility(root, "nl", false);
+    expect(hide.body.changed).toBe(true);
+    expect(await nlPublic()).toBe(false);
+    const hidden = PublicSiteLocalesResponseSchema.parse((await pub("/locales")).body);
+    expect(hidden.locales.map((l) => l.locale)).toEqual(["en"]);
+  });
+
+  it("never hides the default language and answers 404 for unknown sites and languages", async () => {
+    expectError(await visibility(root, "en", false), 409, "CONFLICT_STATE", {
+      path: "locale",
+      rule: "is_default",
+    });
+    expectError(await visibility(root, "de", true), 404, "NOT_FOUND");
+    expectError(await visibility(root, "nl", true, randomUUID()), 404, "NOT_FOUND");
+    expectError(await visibility(root, "Not A Tag", true), 404, "NOT_FOUND");
+    const bad = await root.post(`${SITES_API}/${BV}/locales/nl/visibility`, { public: "yes" });
+    expectError(bad, 400, "VALIDATION_FAILED");
+    expect(
+      (
+        await owner.siteLocale.findUniqueOrThrow({
+          where: { siteId_locale: { siteId: BV, locale: "en" } },
+        })
+      ).public,
+    ).toBe(true);
+  });
+
+  it("records review marks for an ai_draft import, idempotently, and marks them reviewed", async () => {
+    const pkg = await exportCms();
+    // A group whose Dutch page exists already (earlier sections), else one with its title.
+    const page = pkg.pages.find((p) => p.targetPageId !== null) ?? pkg.pages[0]!;
+    const units = pkg.units
+      .filter((u) => u.key.startsWith(`cms:${page.groupId}:`))
+      .filter((u) => u.key.endsWith(":title") || u.key.includes(":seo."))
+      .slice(0, 2);
+    expect(units.length).toBeGreaterThan(0);
+    const draft = (tag: string) => ({
+      ...pkg,
+      units: units.map((u) => ({
+        ...u,
+        target: `${u.source} (NL ${tag})`.slice(0, u.maxLength ?? 200),
+      })),
+    });
+    const imp = await root.post(`${TP}/import`, { package: draft("a"), origin: "ai_draft" });
+    expect(imp.status, JSON.stringify(imp.body).slice(0, 1500)).toBe(200);
+    const first = TranslationImportReportSchema.parse(imp.body);
+    expect(first.reviewMarks).toBe(units.length);
+    expect((await lastAudit("translation.package_imported"))?.metadata).toMatchObject({
+      origin: "ai_draft",
+      reviewMarks: units.length,
+    });
+
+    const review = async () => {
+      const r = await root.get(`${TP}/review?siteId=${BV}&locale=nl`);
+      expect(r.status, JSON.stringify(r.body).slice(0, 500)).toBe(200);
+      return TranslationReviewResponseSchema.parse(r.body);
+    };
+    let r = await review();
+    expect(r.counts).toMatchObject({ pending: units.length, reviewed: 0, edited: 0 });
+    expect(r.items.every((i) => i.origin === "ai_draft" && !i.missing)).toBe(true);
+    expect(r.canMark.cms).toBe(true);
+
+    // The same package again: nothing written, no mark renewed.
+    const twice = await root.post(`${TP}/import`, { package: draft("a"), origin: "ai_draft" });
+    expect(TranslationImportReportSchema.parse(twice.body).reviewMarks).toBe(0);
+    // A dry run never records marks.
+    const dry = await root.post(`${TP}/dry-run`, { package: draft("b"), origin: "ai_draft" });
+    expect(dry.status).toBe(200);
+    expect(TranslationImportReportSchema.parse(dry.body).reviewMarks).toBe(0);
+
+    // A person's import (no origin) of another text: the mark stays pending and shows "edited".
+    const human = await exportCms();
+    const changed = {
+      ...human,
+      units: human.units
+        .filter((u) => units.some((x) => x.key === u.key))
+        .map((u) => ({ ...u, target: `${u.current ?? u.source} *` })),
+    };
+    const hi = await root.post(`${TP}/import`, { package: changed });
+    expect(hi.status, JSON.stringify(hi.body).slice(0, 800)).toBe(200);
+    r = await review();
+    expect(r.counts).toMatchObject({ pending: units.length, edited: units.length });
+
+    // Only the kinds' editors may mark; a reader is refused and nothing changes.
+    const keys = r.items.map((i) => i.key);
+    expectError(
+      await bvReader.post(`${TP}/review/mark-reviewed`, { siteId: BV, locale: "nl", keys }),
+      403,
+      "FORBIDDEN",
+    );
+    const marked = await root.post(`${TP}/review/mark-reviewed`, {
+      siteId: BV,
+      locale: "nl",
+      keys,
+    });
+    expect(marked.status, JSON.stringify(marked.body)).toBe(200);
+    expect(TranslationReviewMarkResponseSchema.parse(marked.body).marked).toBe(units.length);
+    expect((await lastAudit("translation.review_marked"))?.metadata).toMatchObject({
+      locale: "nl",
+      marked: units.length,
+    });
+    const none = await root.post(`${TP}/review/mark-reviewed`, { siteId: BV, locale: "nl", keys });
+    expect(TranslationReviewMarkResponseSchema.parse(none.body).marked).toBe(0);
+    r = await review();
+    expect(r.counts).toMatchObject({ pending: 0, reviewed: units.length });
+
+    // A new AI draft text renews the mark: pending again.
+    const renewedPkg = await exportCms();
+    const renew = {
+      ...renewedPkg,
+      units: renewedPkg.units
+        .filter((u) => u.key === units[0]!.key)
+        .map((u) => ({ ...u, target: `${u.source} (NL c)`.slice(0, u.maxLength ?? 200) })),
+    };
+    const again = await root.post(`${TP}/import`, { package: renew, origin: "ai_draft" });
+    expect(TranslationImportReportSchema.parse(again.body).reviewMarks).toBe(1);
+    r = await review();
+    expect(r.counts).toMatchObject({ pending: 1, reviewed: units.length - 1 });
+  });
+
+  it("keeps the marks away from the API role's deletes and from other sites", async () => {
+    await rejectsDb(asApp.translationReviewMark.deleteMany({}), /permission denied/i);
+    const marks = await owner.translationReviewMark.findMany();
+    expect(marks.length).toBeGreaterThan(0);
+    expect(marks.every((m) => m.siteId === BV && m.locale === "nl")).toBe(true);
+    expectError(await root.get(`${TP}/review?siteId=${BV}&locale=xx`), 409, "CONFLICT_STATE");
   });
 });

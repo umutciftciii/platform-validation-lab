@@ -8,6 +8,9 @@ import {
   TranslationImportReportSchema,
   TranslationImportRequestSchema,
   TranslationPackageSchema,
+  TRANSLATION_REVIEW_MAX_KEYS,
+  TranslationReviewMarkRequestSchema,
+  TranslationReviewResponseSchema,
   cmsContentTexts,
   cmsTranslationDraft,
   cmsWithContentTexts,
@@ -200,6 +203,7 @@ describe("export query and limits", () => {
         },
         pages: [{ groupId: GROUP, targetPageId: null, action: "create", rule: null }],
         units: [{ key: unit().key, status: "create", rule: null }],
+        reviewMarks: 0,
         written: {
           cmsPagesCreated: 0,
           cmsPagesUpdated: 0,
@@ -343,5 +347,61 @@ describe("CMS text slots", () => {
       "legal.0.label",
     ]);
     expect(texts.every((t) => t.max === null)).toBe(true);
+  });
+});
+
+describe("NL-1 (DP-431): AI draft origin and review marks", () => {
+  const SITE_ID = "01a2323d-4741-737d-9254-a78dc395bcf3";
+  const KEY = `listing:${SITE_ID}:title`;
+
+  it("the import request takes an optional origin, only ai_draft", () => {
+    expect(TranslationImportRequestSchema.safeParse({ package: pkg() }).success).toBe(true);
+    expect(
+      TranslationImportRequestSchema.safeParse({ package: pkg(), origin: "ai_draft" }).success,
+    ).toBe(true);
+    expect(
+      TranslationImportRequestSchema.safeParse({ package: pkg(), origin: "human" }).success,
+    ).toBe(false);
+  });
+
+  it("mark-reviewed takes 1…1000 valid unit keys", () => {
+    const ok = { siteId: SITE_ID, locale: "nl", keys: [KEY] };
+    expect(TranslationReviewMarkRequestSchema.safeParse(ok).success).toBe(true);
+    expect(TranslationReviewMarkRequestSchema.safeParse({ ...ok, keys: [] }).success).toBe(false);
+    expect(
+      TranslationReviewMarkRequestSchema.safeParse({ ...ok, keys: ["listing:nope:title"] }).success,
+    ).toBe(false);
+    expect(
+      TranslationReviewMarkRequestSchema.safeParse({
+        ...ok,
+        keys: Array.from({ length: TRANSLATION_REVIEW_MAX_KEYS + 1 }, () => KEY),
+      }).success,
+    ).toBe(false);
+  });
+
+  it("the review response lists items with their state", () => {
+    const parsed = TranslationReviewResponseSchema.safeParse({
+      siteId: SITE_ID,
+      locale: "nl",
+      counts: { pending: 1, reviewed: 0, edited: 0 },
+      byKind: { listing: { pending: 1, reviewed: 0 } },
+      canMark: { cms: true, listing: true, category: true, spec: false, image: false },
+      items: [
+        {
+          key: KEY,
+          kind: "listing",
+          entityId: SITE_ID,
+          field: "title",
+          context: "Product X",
+          origin: "ai_draft",
+          state: "pending",
+          edited: false,
+          missing: false,
+          importedAt: "2026-12-02T10:00:00.000Z",
+          reviewedAt: null,
+        },
+      ],
+    });
+    expect(parsed.success).toBe(true);
   });
 });

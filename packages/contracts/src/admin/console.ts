@@ -159,5 +159,39 @@ export type AdminSite = z.infer<typeof AdminSiteSchema>;
 /** `GET /api/v1/admin/sites` (site:read, platform): every site, read-only. */
 export const AdminSitesResponseSchema = z.strictObject({
   sites: z.array(AdminSiteSchema),
+  /**
+   * NL-1: the viewer holds `site:manage` (platform; MFA step-up when used) and may switch a
+   * language's visibility. Held, not "step-up fresh": the screen asks for the step-up on use.
+   */
+  canManage: z.boolean(),
 });
 export type AdminSitesResponse = z.infer<typeof AdminSitesResponseSchema>;
+
+// --- language visibility (NL-1, DP-431, ADR-028 D14) ---------------------------------------------
+
+/** `POST /api/v1/admin/sites/:siteId/locales/:locale/visibility` */
+export const adminSiteLocaleVisibilityApi = (siteId: string, locale: string): string =>
+  `${ADMIN_SITES_API}/${encodeURIComponent(siteId)}/locales/${encodeURIComponent(locale)}/visibility`;
+
+/**
+ * Switch whether visitors see a language of a site (`SiteLocale.public`). `site:manage`
+ * (platform) with a fresh MFA step-up (AUTH_STEP_UP_REQUIRED otherwise), audit
+ * `site.locale_changed` (old and new flag). 409 CONFLICT_STATE `locale:is_default` for the
+ * default language (it is always public), `locale:not_enabled` to make a disabled language
+ * public; 404 for an unknown site or language. Setting the current value changes nothing and
+ * writes no event (`changed: false`).
+ */
+export const AdminSiteLocaleVisibilityRequestSchema = z.strictObject({
+  public: z.boolean(),
+});
+export type AdminSiteLocaleVisibilityRequest = z.infer<
+  typeof AdminSiteLocaleVisibilityRequestSchema
+>;
+
+export const AdminSiteLocaleVisibilityResponseSchema = z.strictObject({
+  site: AdminSiteSchema,
+  changed: z.boolean(),
+});
+export type AdminSiteLocaleVisibilityResponse = z.infer<
+  typeof AdminSiteLocaleVisibilityResponseSchema
+>;

@@ -168,6 +168,7 @@ export function report(overrides: Partial<TranslationImportReport> = {}): Transl
     counts,
     pages: [{ groupId: GROUP, targetPageId: null, action: "create", rule: null }],
     units: ROWS.map((r) => ({ key: r.unit.key, status: r.status, rule: r.rule })),
+    reviewMarks: 0,
     written: {
       cmsPagesCreated: 0,
       cmsPagesUpdated: 0,

@@ -798,7 +798,8 @@ describe("drift guards", () => {
       "lib/translation-packages.ts",
       "lib/translation-packages-client.ts",
     ]);
-    expect(files.length).toBe(4);
+    // NL-1 (DP-431) adds components/translations/review-panel.tsx.
+    expect(files.length).toBe(5);
     expect(scanFiles(ROOT, files).map((l) => `${l.file}:${l.line}  ${l.text}`)).toEqual([]);
   });
 

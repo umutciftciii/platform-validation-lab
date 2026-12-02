@@ -37,7 +37,15 @@ import {
   TRANSLATION_UNIT_STATUSES,
   TranslationExportQuerySchema,
   TranslationImportRequestSchema,
+  TranslationReviewMarkRequestSchema,
+  TranslationReviewQuerySchema,
+  TRANSLATION_UNIT_KINDS,
+  parseTranslationUnitKey,
   type TranslationImportReport,
+  type TranslationReviewItem,
+  type TranslationReviewMarkResponse,
+  type TranslationReviewResponse,
+  type TranslationUnitKind,
   type TranslationPackage,
   type TranslationPackageType,
   type TranslationUnitStatus,
@@ -47,6 +55,7 @@ import { transientDbError } from "../iam/bounded-transaction.js";
 import { Clock } from "../iam/http/clock.js";
 import type { RequestContext } from "../iam/http/request-context.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
+import type { SiteScopedClient } from "../iam/site-scope.js";
 import type { CmsDb } from "../cms/cms-content.js";
 import { mapCmsDbError } from "../cms/errors.js";
 import { siteLocalesOf } from "../cms/site-locales.js";
@@ -54,7 +63,7 @@ import { keepsOldAddress } from "../seo/redirects.js";
 import { applyCatalog, exportCatalog, planCatalog, type CatalogPlan } from "./catalog-part.js";
 import { applyCms, exportCms, planCms, type CmsEnv, type CmsPlan } from "./cms-part.js";
 import { DRY_RUN_LIMITS, IMPORT_LIMITS } from "./limits.js";
-import { canonicalDigest, textHash } from "./units.js";
+import { canonicalDigest, norm, textHash, verified } from "./units.js";
 
 const RESOURCE = "translation_package";
 const READ: Record<TranslationPackageType, string> = {
@@ -184,7 +193,9 @@ export class TranslationPackagesService {
     dryRun: boolean,
   ): Promise<TranslationImportReport> {
     const a = await this.access.begin(ctx);
-    const pkg = parseBody(TranslationImportRequestSchema, body).package;
+    const request = parseBody(TranslationImportRequestSchema, body);
+    const pkg = request.package;
+    const origin = dryRun ? undefined : request.origin;
     // A unit whose texts do not match their hashes was changed outside `target`: refused whole.
     const broken: { path: string; rule: string }[] = [];
     pkg.units.forEach((u, i) => {
@@ -234,7 +245,15 @@ export class TranslationPackagesService {
       if (dryRun) {
         return await a.boundedTx(scope, DRY_RUN_LIMITS, async (tx) => {
           const p = await prepare(tx);
-          return report({ pkg, digest, dryRun, missingPermissions, ...p, written: EMPTY_WRITTEN });
+          return report({
+            pkg,
+            digest,
+            dryRun,
+            missingPermissions,
+            ...p,
+            written: EMPTY_WRITTEN,
+            reviewMarks: 0,
+          });
         });
       }
       return await a.boundedTx(scope, IMPORT_LIMITS, async (tx) => {
@@ -247,7 +266,18 @@ export class TranslationPackagesService {
           cmsPagesUpdated: cms.updated,
           ...catalog,
         };
-        const out = report({ pkg, digest, dryRun, missingPermissions: [], ...p, written });
+        const reviewMarks = origin
+          ? await recordReviewMarks(tx, a, { pkg, siteId, origin, now, plan: p })
+          : 0;
+        const out = report({
+          pkg,
+          digest,
+          dryRun,
+          missingPermissions: [],
+          ...p,
+          written,
+          reviewMarks,
+        });
         await a.audit(tx, {
           action: "translation.package_imported",
           resourceType: RESOURCE,
@@ -262,6 +292,7 @@ export class TranslationPackagesService {
             exportedAt: pkg.exportedAt,
             counts: out.counts,
             written,
+            ...(origin ? { origin, reviewMarks } : {}),
           },
         });
         return out;
@@ -272,8 +303,202 @@ export class TranslationPackagesService {
       return mapCmsDbError(e);
     }
   }
+
+  // --- NL-1 (DP-431): review marks of AI drafts -------------------------------------------------
+
+  /** The AI drafts of a site's language with their review state (kinds the caller may read). */
+  async review(
+    ctx: RequestContext,
+    query: Record<string, unknown>,
+  ): Promise<TranslationReviewResponse> {
+    const a = await this.access.begin(ctx);
+    const input = parseBody(TranslationReviewQuerySchema, query);
+    const siteId = input.siteId.toLowerCase();
+    const target = { scope: "site", siteId } as const;
+    const types = (["cms", "catalog"] as const).filter((t) => a.allows(READ[t], target));
+    if (!types.length) await a.require(READ.cms, target, { type: RESOURCE, id: null });
+    if (!a.sites.some((s) => s.id === siteId)) throw new ApiError("NOT_FOUND");
+    const env = await TranslationPackagesService.env(a, siteId, input.locale);
+    const db = a.db({ siteIds: [siteId], includePlatform: true });
+    const kinds = TRANSLATION_UNIT_KINDS.filter((k) => types.includes(typeOfKind(k)));
+    const [marks, cms, catalog] = await Promise.all([
+      db.translationReviewMark.findMany({
+        where: { siteId, locale: input.locale, kind: { in: [...kinds] } },
+        orderBy: [{ kind: "asc" }, { unitKey: "asc" }],
+      }),
+      types.includes("cms") ? exportCms(db, env) : Promise.resolve({ pages: [], units: [] }),
+      types.includes("catalog") ? exportCatalog(db, env) : Promise.resolve([]),
+    ]);
+    const live = new Map([...cms.units, ...catalog].map((u) => [u.key, u]));
+    const byKind = Object.fromEntries(
+      kinds.map((k) => [k, { pending: 0, reviewed: 0 }]),
+    ) as TranslationReviewResponse["byKind"];
+    const counts = { pending: 0, reviewed: 0, edited: 0 };
+    const items: TranslationReviewItem[] = marks.map((m) => {
+      const unit = live.get(m.unitKey);
+      const now = norm(unit?.current ?? null);
+      const edited = !!unit && (now === null ? true : textHash(now) !== m.targetHash);
+      const state = m.reviewedAt ? "reviewed" : "pending";
+      const kind = m.kind as TranslationUnitKind;
+      byKind[kind] = byKind[kind] ?? { pending: 0, reviewed: 0 };
+      byKind[kind][state] += 1;
+      counts[state] += 1;
+      if (edited && state === "pending") counts.edited += 1;
+      return {
+        key: m.unitKey,
+        kind,
+        entityId: m.entityId,
+        field: parseTranslationUnitKey(m.unitKey)?.field ?? "",
+        context: unit?.context ?? null,
+        origin: m.origin as TranslationReviewItem["origin"],
+        state,
+        edited,
+        missing: !unit,
+        importedAt: m.importedAt.toISOString(),
+        reviewedAt: m.reviewedAt?.toISOString() ?? null,
+      };
+    });
+    const canMark = Object.fromEntries(
+      TRANSLATION_UNIT_KINDS.map((k) => {
+        const e = EDIT_OF[k];
+        return [k, a.allows(e.permission, e.scope === "site" ? target : { scope: "platform" })];
+      }),
+    ) as TranslationReviewResponse["canMark"];
+    return { siteId, locale: input.locale, counts, byKind, canMark, items };
+  }
+
+  /** Mark pending AI drafts reviewed (edit permission of every key's kind; one audit event). */
+  async markReviewed(ctx: RequestContext, body: unknown): Promise<TranslationReviewMarkResponse> {
+    const a = await this.access.begin(ctx);
+    const input = parseBody(TranslationReviewMarkRequestSchema, body);
+    const siteId = input.siteId.toLowerCase();
+    const kinds = new Set<TranslationUnitKind>();
+    for (const key of input.keys) {
+      const parsed = parseTranslationUnitKey(key);
+      if (parsed) kinds.add(parsed.kind);
+    }
+    const edits = new Map<string, Edit>();
+    for (const k of kinds) edits.set(EDIT_OF[k].permission, EDIT_OF[k]);
+    for (const e of edits.values()) {
+      const target =
+        e.scope === "site"
+          ? ({ scope: "site", siteId } as const)
+          : ({ scope: "platform" } as const);
+      await a.require(e.permission, target, { type: RESOURCE, id: null });
+    }
+    if (!a.sites.some((s) => s.id === siteId)) throw new ApiError("NOT_FOUND");
+    const db = a.db({ siteIds: [siteId], includePlatform: false });
+    const now = this.clock.now();
+    return db.$transaction(async (tx) => {
+      const done = await tx.translationReviewMark.updateMany({
+        where: {
+          siteId,
+          locale: input.locale,
+          unitKey: { in: [...new Set(input.keys)] },
+          reviewedAt: null,
+        },
+        data: { reviewedAt: now, reviewedById: a.userId },
+      });
+      if (done.count > 0) {
+        await a.audit(tx, {
+          action: "translation.review_marked",
+          resourceType: RESOURCE,
+          resourceId: null,
+          siteId,
+          permission: [...edits.keys()][0] ?? "content:edit",
+          metadata: { locale: input.locale, marked: done.count, kinds: [...kinds].sort() },
+        });
+      }
+      return { marked: done.count };
+    });
+  }
 }
 
+const typeOfKind = (k: TranslationUnitKind): TranslationPackageType =>
+  k === "cms" ? "cms" : "catalog";
+
+/**
+ * NL-1: one review mark per unit an `ai_draft` import verified (written, or already equal to the
+ * draft). A mark whose imported text is unchanged stays as it is (a repeated import writes
+ * nothing); a new draft text renews it and makes it pending again.
+ */
+async function recordReviewMarks(
+  tx: CmsDb,
+  a: StaffAccess,
+  input: {
+    pkg: TranslationPackage;
+    siteId: string;
+    origin: "ai_draft";
+    now: Date;
+    plan: { cms: CmsPlan; catalog: CatalogPlan };
+  },
+): Promise<number> {
+  const { pkg, siteId, origin, now, plan } = input;
+  const wanted = new Map<
+    string,
+    { kind: TranslationUnitKind; id: string; hash: string; src: string }
+  >();
+  for (const u of pkg.units) {
+    const d = plan.cms.decisions.get(u.key) ?? plan.catalog.decisions.get(u.key);
+    const text = norm(u.target);
+    const parsed = parseTranslationUnitKey(u.key);
+    if (!verified(d) || text === null || !parsed) continue;
+    wanted.set(u.key, {
+      kind: parsed.kind,
+      id: parsed.id,
+      hash: textHash(text),
+      src: u.sourceHash,
+    });
+  }
+  if (!wanted.size) return 0;
+  const db = tx as unknown as Pick<SiteScopedClient, "translationReviewMark">;
+  const existing = new Map(
+    (
+      await db.translationReviewMark.findMany({
+        where: { siteId, locale: pkg.targetLocale, unitKey: { in: [...wanted.keys()] } },
+        select: { id: true, unitKey: true, targetHash: true },
+      })
+    ).map((m) => [m.unitKey, m]),
+  );
+  let n = 0;
+  const fresh = [];
+  for (const [key, w] of wanted) {
+    const old = existing.get(key);
+    if (!old) {
+      fresh.push({
+        siteId,
+        locale: pkg.targetLocale,
+        unitKey: key,
+        kind: w.kind,
+        entityId: w.id,
+        origin,
+        sourceHash: w.src,
+        targetHash: w.hash,
+        importedAt: now,
+        importedById: a.userId,
+      });
+    } else if (old.targetHash !== w.hash) {
+      await db.translationReviewMark.update({
+        where: { id: old.id },
+        data: {
+          origin,
+          sourceHash: w.src,
+          targetHash: w.hash,
+          importedAt: now,
+          importedById: a.userId,
+          reviewedAt: null,
+          reviewedById: null,
+        },
+      });
+      n += 1;
+    }
+  }
+  if (fresh.length) {
+    await db.translationReviewMark.createMany({ data: fresh });
+    n += fresh.length;
+  }
+  return n;
+}
 const EMPTY_WRITTEN = {
   cmsPagesCreated: 0,
   cmsPagesUpdated: 0,
@@ -292,6 +517,7 @@ function report(input: {
   cms: CmsPlan;
   catalog: CatalogPlan;
   written: TranslationImportReport["written"];
+  reviewMarks: number;
 }): TranslationImportReport {
   const counts = Object.fromEntries(TRANSLATION_UNIT_STATUSES.map((s) => [s, 0])) as Record<
     TranslationUnitStatus,
@@ -314,6 +540,7 @@ function report(input: {
     counts,
     pages: input.cms.pages.map((p) => p.page),
     units,
+    reviewMarks: input.reviewMarks,
     written: input.written,
   };
 }

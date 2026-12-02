@@ -5,7 +5,12 @@
  * every handler authorises inside the service.
  */
 import { Body, Controller, Get, Header, HttpCode, Inject, Post, Query } from "@nestjs/common";
-import type { TranslationImportReport, TranslationPackage } from "@dream/contracts";
+import type {
+  TranslationImportReport,
+  TranslationPackage,
+  TranslationReviewMarkResponse,
+  TranslationReviewResponse,
+} from "@dream/contracts";
 import { Ctx, type RequestContext } from "../iam/http/request-context.js";
 import { TranslationPackagesService } from "./translation-packages.service.js";
 
@@ -37,5 +42,25 @@ export class TranslationPackagesController {
     @Body() body: unknown,
   ): Promise<TranslationImportReport> {
     return this.packages.importPackage(ctx, body);
+  }
+
+  /** NL-1 (DP-431): the AI drafts of a language and their review state. */
+  @Get("review")
+  @Header("Cache-Control", "no-store")
+  review(
+    @Ctx() ctx: RequestContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<TranslationReviewResponse> {
+    return this.packages.review(ctx, query);
+  }
+
+  /** NL-1: mark AI drafts reviewed. */
+  @Post("review/mark-reviewed")
+  @HttpCode(200)
+  markReviewed(
+    @Ctx() ctx: RequestContext,
+    @Body() body: unknown,
+  ): Promise<TranslationReviewMarkResponse> {
+    return this.packages.markReviewed(ctx, body);
   }
 }
