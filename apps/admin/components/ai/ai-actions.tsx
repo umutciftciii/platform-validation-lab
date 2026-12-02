@@ -1216,7 +1216,8 @@ function TaskRow({
   const t = useT();
   const [open, setOpen] = useState(false);
   const model = models.find((m) => m.id === task.modelId) ?? null;
-  const available = task.task === "DIAGNOSTIC_PING";
+  // ML-ADMIN-C (DP-438): the translation task is defined; SEO and content drafts come later.
+  const available = task.task === "DIAGNOSTIC_PING" || task.task === "TRANSLATION";
   return (
     <li className="space-y-2 px-4 py-4 sm:px-5" data-task={task.task}>
       <div className="flex flex-wrap items-center gap-2">

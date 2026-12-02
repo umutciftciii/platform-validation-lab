@@ -803,9 +803,11 @@ describe("drift guards", () => {
       "components/translations",
       "lib/translation-packages.ts",
       "lib/translation-packages-client.ts",
+      "lib/ai-translation-client.ts",
     ]);
-    // NL-1 (DP-431) adds components/translations/review-panel.tsx.
-    expect(files.length).toBe(5);
+    // NL-1 (DP-431) adds components/translations/review-panel.tsx; ML-ADMIN-C (DP-438) the AI
+    // translation panel and its client.
+    expect(files.length).toBe(7);
     expect(scanFiles(ROOT, files).map((l) => `${l.file}:${l.line}  ${l.text}`)).toEqual([]);
   });
 

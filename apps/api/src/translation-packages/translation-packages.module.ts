@@ -9,5 +9,7 @@ import { TranslationPackagesService } from "./translation-packages.service.js";
   imports: [IamModule],
   controllers: [TranslationPackagesController],
   providers: [TranslationPackagesService],
+  // ML-ADMIN-C (DP-438): the AI translation bridge exports and imports through the same service.
+  exports: [TranslationPackagesService],
 })
 export class TranslationPackagesModule {}

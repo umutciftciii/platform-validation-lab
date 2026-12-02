@@ -421,16 +421,89 @@ describe("DP-291: no personal data to a provider", () => {
 });
 
 describe("DP-291: tasks", () => {
-  it("offers the diagnostic ping only; every answer is checked", () => {
+  it("offers the diagnostic ping and (ML-ADMIN-C) the translation; every answer is checked", () => {
     expect(
       Object.values(AI_TASKS)
         .filter((t) => t.available)
         .map((t) => t.task),
-    ).toEqual(["DIAGNOSTIC_PING"]);
+    ).toEqual(["DIAGNOSTIC_PING", "TRANSLATION"]);
     const ping = AI_TASKS.DIAGNOSTIC_PING;
     expect(ping.checkOutput("  pong \n")).toBe("pong");
     expect(ping.checkOutput("   ")).toBeNull();
     expect(ping.checkOutput("x".repeat(201))).toBeNull();
     expect(AI_TASKS.TRANSLATION.checkOutput("anything")).toBeNull();
+    expect(AI_TASKS.SEO_META.checkOutput("anything")).toBeNull();
+    expect(AI_TASKS.SEO_META.available).toBe(false);
+  });
+});
+
+describe("ML-ADMIN-C (DP-438): the translation task and its fake answer", () => {
+  const input = JSON.stringify({
+    format: "dream-ai-translation",
+    version: 2,
+    sourceLocale: "en",
+    targetLocale: "de",
+    units: [
+      {
+        id: "u000000000001",
+        text: "Products",
+        maxLength: null,
+        context: "nav",
+      },
+      {
+        id: "u000000000002",
+        text: "Home",
+        maxLength: 6,
+        context: "nav",
+      },
+      {
+        id: "u000000000003",
+        text: "x [fake:drop]",
+        maxLength: null,
+        context: "c",
+      },
+      {
+        id: "u000000000004",
+        text: "4.5 [fake:wrong]",
+        maxLength: null,
+        context: "c",
+      },
+    ],
+  });
+
+  it("checks the model's answer: JSON units only", () => {
+    const t = AI_TASKS.TRANSLATION;
+    expect(t.available).toBe(true);
+    expect(t.dataPolicy.kind).toBe("none");
+    expect(t.maxInputChars).toBe(20_000);
+    expect(t.system).toContain("ICCSYN");
+    expect(t.checkOutput('{"units":[{"id":"u0123456789ab","text":"Produkte"}]}')).toBe(
+      '{"units":[{"id":"u0123456789ab","text":"Produkte"}]}',
+    );
+    expect(t.checkOutput("Produkte")).toBeNull();
+  });
+
+  it("the fake adapter answers a translation input with marked texts", async () => {
+    const fake = new FakeAdapter("OPENAI");
+    const r = await fake.generate(
+      "sk-test",
+      {
+        model: "gpt-fake",
+        system: AI_TASKS.TRANSLATION.system,
+        input,
+        maxOutputTokens: 4000,
+      } as never,
+      { signal: new AbortController().signal } as never,
+    );
+    const out = JSON.parse(r.text) as { units: { id: string; text: string }[] };
+    expect(out.units.map((u) => u.text)).toEqual(["[de] Products", "Home", "x"]);
+    expect(r.finish).toBe("complete");
+    expect(r.usage.outputTokens).toBeGreaterThan(2);
+    const ping = await fake.generate(
+      "sk-test",
+      { model: "gpt-fake", system: "s", input: "ping", maxOutputTokens: 10 } as never,
+      { signal: new AbortController().signal } as never,
+    );
+    expect(ping.text).toBe("pong");
   });
 });

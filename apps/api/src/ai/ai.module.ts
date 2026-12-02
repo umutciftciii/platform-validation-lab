@@ -22,7 +22,8 @@ import { AiDataTermsService } from "./data-terms.service.js";
 @Module({
   imports: [IamModule],
   controllers: [AiController],
-  exports: [AiLedgerService, AiOperationsService],
+  // ML-ADMIN-C (DP-438): the AI translation bridge starts operations and shares the AI switch.
+  exports: [AiLedgerService, AiOperationsService, AiGateGuard],
   providers: [
     {
       provide: AI_CONFIG,

@@ -1,8 +1,9 @@
 /**
  * DP-291 (ADR-030 D8): the tasks the shared AI operation service can run. A task fixes its system
  * message, how long its input may be and how its answer is checked; the caller gives only the
- * input. AI-1 has one task, the connectivity check `DIAGNOSTIC_PING`; translation, SEO and content
- * tasks (AI-2, DP-255) are registered but not available until their own PR defines them.
+ * input. AI-1 has the connectivity check `DIAGNOSTIC_PING`; ML-ADMIN-C (DP-438) adds `TRANSLATION`
+ * (the ML-13 package units of a site and language, as JSON; @dream/contracts ai-translation.ts).
+ * SEO and content tasks (AI-2, DP-255) are registered but not available until their own PR.
  *
  * Every answer is a DRAFT: the service hands it back to the person who asked; nothing here (or
  * anywhere in src/ai) can write or publish content (ESLint boundary). A person applies a draft
@@ -12,6 +13,7 @@
  * (`none`); a later CRM task may declare `personal_data` with its purposes and exact fields and
  * then runs only through the personal-data gate (engine/personal-data-gate.ts).
  */
+import { AI_TRANSLATION_KEEP_TERMS, parseAiTranslationOutput } from "@dream/contracts";
 import type { AiTask } from "../ledger-sql.js";
 import {
   NO_PERSONAL_DATA,
@@ -55,7 +57,33 @@ export const AI_TASKS: Readonly<Record<AiTask, AiTaskDefinition>> = {
     },
     dataPolicy: NO_PERSONAL_DATA,
   },
-  TRANSLATION: unavailable("TRANSLATION"),
+  TRANSLATION: {
+    task: "TRANSLATION",
+    available: true,
+    system: [
+      "You translate website texts of a B2B base oil and lubricants company.",
+      "The input is a JSON object: sourceLocale, targetLocale (BCP 47 language tags) and units, each",
+      "with an id, the source text, its maxLength (characters, or null) and its context (where the",
+      "text is shown). Translate every unit's text from sourceLocale into targetLocale.",
+      "Rules:",
+      '- Answer with JSON only, no prose and no code fence: {"units":[{"id":"...","text":"..."}]},',
+      "  one entry per input unit, with the unit's id unchanged.",
+      "- Keep every {placeholder} exactly, every number and unit of measure, product codes and",
+      "  grades (for example SN150, 150N, Group II), standards (ASTM D445, ISO, SAE, API), links,",
+      `  e-mail addresses and these names untranslated: ${AI_TRANSLATION_KEEP_TERMS.join(", ")}.`,
+      "- Keep line breaks, Markdown and HTML markup as they are.",
+      "- Stay within maxLength. Do not add, remove or strengthen claims (technical, quality,",
+      "  environmental, commercial); translate them as written. Do not add notes.",
+      "- Use the register of a professional company website in the target language.",
+    ].join("\n"),
+    // The admin sends batches of at most 8,000 characters of text (ai-translation.ts).
+    maxInputChars: 20_000,
+    checkOutput: (text) => {
+      const out = parseAiTranslationOutput(text);
+      return out ? JSON.stringify(out) : null;
+    },
+    dataPolicy: NO_PERSONAL_DATA,
+  },
   SEO_META: unavailable("SEO_META"),
   CONTENT_DRAFT: unavailable("CONTENT_DRAFT"),
 };

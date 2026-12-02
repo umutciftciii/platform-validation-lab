@@ -2,13 +2,16 @@
 // package part "ui" (exact values, placeholders) and the site/shared precedence of legal texts.
 import { createHash } from "node:crypto";
 import {
+  LEGAL_DOCUMENTS,
   TRANSLATION_PACKAGE_FORMAT,
   TRANSLATION_PACKAGE_VERSION,
+  TranslationUnitSchema,
   type TranslationPackage,
 } from "@dream/contracts";
 import { describe, expect, it } from "vitest";
 
 import { publishedTextsFrom, type PublishedRow } from "../../../src/legal/published-texts.js";
+import { legalUnitMaxLength } from "../../../src/translation-packages/legal-part.js";
 import { planUi } from "../../../src/translation-packages/ui-part.js";
 import {
   knownUiKeys,
@@ -198,6 +201,15 @@ describe("interface texts (B1/B6)", () => {
 });
 
 describe("legal texts per site (B7)", () => {
+  it("every legal document's unit limit fits a package unit and never exceeds the document's", () => {
+    for (const key of Object.keys(LEGAL_DOCUMENTS) as (keyof typeof LEGAL_DOCUMENTS)[]) {
+      const max = legalUnitMaxLength(key);
+      expect(TranslationUnitSchema.shape.maxLength.safeParse(max).success, key).toBe(true);
+      expect(max).toBeLessThanOrEqual(LEGAL_DOCUMENTS[key].maxChars);
+    }
+    expect(legalUnitMaxLength("PRIVACY_POLICY")).toBe(20_000);
+  });
+
   let m = 0;
   const legal = (
     p: Partial<PublishedRow> & Pick<PublishedRow, "key" | "locale" | "publishedAt">,

@@ -15,6 +15,7 @@ import {
   FORM_LEGAL_DOCUMENTS,
   LEGAL_DOCUMENTS,
   parseTranslationUnitKey,
+  TRANSLATION_OTHER_FIELDS,
   type LegalDocumentKey,
   type TranslationPackage,
   type TranslationUnit,
@@ -76,6 +77,16 @@ async function sources(db: Db, env: LegalEnv) {
   return out;
 }
 
+/**
+ * The length limit of a legal unit in a package: the document's own limit, but never above what a
+ * package unit carries (TRANSLATION_OTHER_FIELDS.legal.text, 20,000). The privacy policy allows
+ * 60,000 characters; exporting that limit made every legal package (and the AI plan) fail its
+ * own schema (found in the ML-ADMIN-C staging acceptance).
+ */
+export function legalUnitMaxLength(key: LegalDocumentKey): number {
+  return Math.min(LEGAL_DOCUMENTS[key].maxChars, TRANSLATION_OTHER_FIELDS.legal.text);
+}
+
 export async function exportLegal(db: Db, env: LegalEnv): Promise<TranslationUnit[]> {
   const units: TranslationUnit[] = [];
   for (const { src, own } of await sources(db, env)) {
@@ -86,7 +97,7 @@ export async function exportLegal(db: Db, env: LegalEnv): Promise<TranslationUni
       key: `legal:${src.id}:text`,
       kind: "legal",
       context: `Legal text ${src.key} ${src.version ?? ""} (${scope}) — imported as a draft only`,
-      maxLength: LEGAL_DOCUMENTS[src.key].maxChars,
+      maxLength: legalUnitMaxLength(src.key),
       multiline: true,
       source: src.text,
       sourceHash: textHash(src.text),

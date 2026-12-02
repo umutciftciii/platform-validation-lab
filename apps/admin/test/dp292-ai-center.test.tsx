@@ -419,14 +419,16 @@ describe("DP-292: the AI Center page", () => {
     expect(text(html)).toContain("Connection check");
     expect(text(html)).toContain("input 2000, output 64 tokens");
     expect(text(html)).toContain("$0.05");
-    expect(text(html)).toContain("Later release");
+    // ML-ADMIN-C (DP-438): translation drafts are available (editable), not a later release.
+    expect(text(html)).toContain("Translation drafts");
+    expect(text(html)).not.toContain("Later release");
     expect(buttons(html).filter((b) => b === "Edit")).toHaveLength(2);
     seed(READ);
     expect(buttons(await render("tasks"))).toEqual([]);
     seed(MANAGE);
     const tr = text(await render("tasks", "tr"));
     expect(tr).toContain("Bağlantı denetimi");
-    expect(tr).toContain("Sonraki sürüm");
+    expect(tr).toContain("Çeviri taslakları");
     expect(tr).toContain("Düzenle");
     const trProviders = text(await render("providers", "tr"));
     expect(trProviders).toContain("API anahtarını değiştir");

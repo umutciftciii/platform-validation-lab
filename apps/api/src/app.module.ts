@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { APP_FILTER } from "@nestjs/core";
 import { AdminConsoleModule } from "./admin-console/admin-console.module.js";
 import { AiModule } from "./ai/ai.module.js";
+import { AiTranslationModule } from "./ai-translation/ai-translation.module.js";
 import { CatalogModule } from "./catalog/catalog.module.js";
 import { CmsModule } from "./cms/cms.module.js";
 import { CrmModule } from "./crm/crm.module.js";
@@ -28,6 +29,7 @@ import { TranslationPackagesModule } from "./translation-packages/translation-pa
     SeoModule,
     TranslationPackagesModule,
     AiModule,
+    AiTranslationModule,
     LegalModule,
     AdminConsoleModule,
   ],
