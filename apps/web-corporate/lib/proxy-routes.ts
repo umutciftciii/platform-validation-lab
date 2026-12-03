@@ -14,6 +14,8 @@
  *    `/<l>/news` (live while its heading page is published) and an article `/<l>/news/<slug>`
  *    the same way; an article taken off the site renders its "no longer available" page.
  *  - `privacy`: `/<l>/privacy` where the policy is published in that language.
+ *  - `cookies` (COOKIE-1): `/<l>/cookies` where the site's cookie policy may be shown in that
+ *    language (published; a draft wording locally and on staging only).
  *  - `unprefixed`: one of the forms above without a prefix (`/about-us`, `/privacy`): one 301 to
  *    the same address in the default language (query kept).
  *  - `legacy` (DP-212): any other address the old site may have used (`/ru/…`, `/index.html`,
@@ -54,12 +56,14 @@ export type ProxyRoute =
   | { kind: "root" }
   | { kind: "home"; locale: RouteLocale }
   | { kind: "privacy"; locale: RouteLocale }
+  | { kind: "cookies"; locale: RouteLocale }
   | { kind: "content"; locale: RouteLocale; rest: string }
   | { kind: "unprefixed"; rest: string }
   | { kind: "legacy"; locale: RouteLocale }
   | { kind: "not-found"; locale: RouteLocale };
 
-type OwnForm = { kind: "home" } | { kind: "privacy" } | { kind: "content" } | null;
+type OwnForm =
+  { kind: "home" } | { kind: "privacy" } | { kind: "cookies" } | { kind: "content" } | null;
 
 function ownForm(rest: string): OwnForm {
   if (rest === "/") return { kind: "home" };
@@ -71,6 +75,7 @@ function ownForm(rest: string): OwnForm {
   if (parts.length !== 1) return null;
   const [slug = ""] = parts;
   if (slug === "privacy") return { kind: "privacy" };
+  if (slug === "cookies") return { kind: "cookies" };
   if (SEGMENT.test(slug) && !LANGUAGE_LIKE.test(slug)) return { kind: "content" };
   return null;
 }
@@ -92,6 +97,7 @@ export function classifyPath(pathname: string): ProxyRoute {
     }
     if (form.kind === "home") return { kind: "home", locale };
     if (form.kind === "privacy") return { kind: "privacy", locale };
+    if (form.kind === "cookies") return { kind: "cookies", locale };
     return { kind: "content", locale, rest };
   }
   const form = ownForm(pathname);
@@ -120,6 +126,8 @@ export interface ProxyDeps {
   privacyPublished: boolean;
   /** DP-298: the languages whose legal texts are published. */
   privacyLocales: readonly RouteLocale[];
+  /** COOKIE-1: whether the cookie policy page may be shown in this language (environment gate). */
+  cookiePolicyPublished(locale: RouteLocale): Promise<boolean>;
   /** Called when a redirect cycle or an over-long chain was refused (logged by the caller). */
   onLoop?(trail: readonly string[]): void;
 }
@@ -192,6 +200,10 @@ export async function step(
     }
     case "privacy":
       return deps.privacyPublished && deps.privacyLocales.includes(locale)
+        ? { action: "next" }
+        : { action: "not-found", locale };
+    case "cookies":
+      return (await deps.cookiePolicyPublished(locale))
         ? { action: "next" }
         : { action: "not-found", locale };
     case "legacy": {

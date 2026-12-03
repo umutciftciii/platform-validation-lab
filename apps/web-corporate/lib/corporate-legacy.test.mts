@@ -45,6 +45,7 @@ function site(rows: Map<string, string>, live: Set<string>, locales: string[]) {
     publicDefault: async () => "en",
     privacyPublished: true,
     privacyLocales: ["en"],
+    cookiePolicyPublished: async () => true,
     onLoop: (t) => loops.push([...t]),
   };
   return { deps, loops };

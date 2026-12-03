@@ -39,6 +39,7 @@ import {
   PRIVACY_FILL_LABELS_EN,
   fillLegalText,
   fillPolicySections,
+  legalDocumentSiteOnly,
   placeholderProblem,
   placeholdersIn,
   policyEvidenceText,
@@ -534,6 +535,10 @@ export class LegalTextsService {
     const input = parseBody(LegalTextDraftCreateRequestSchema, body);
     const ev = evidenceOf(input.key, input.text);
     const scope = LegalTextsService.scopeOf(access, input.siteId);
+    // COOKIE-1 (ADR-035): a cookie policy belongs to one site; a shared one would mix the sites'
+    // cookies (each site has its own inventory).
+    if (legalDocumentSiteOnly(input.key) && scope === null)
+      throw invalid("siteId", "site_required");
     const row = await this.mutate(access, async (tx, raw) => {
       if (
         await tx.legalTextVersion.count({

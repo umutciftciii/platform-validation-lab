@@ -109,6 +109,8 @@ export function simulatedDeps(site: SiteState, loops: string[][] = []): ProxyDep
     // DP-298: the policy's languages are the API's; the audit assumes the English one only (the
     // seed), as the site had before Dutch is published.
     privacyLocales: [DEFAULT_LOCALE],
+    // COOKIE-1: the cookie policy page is an app page like the privacy policy.
+    cookiePolicyPublished: async (locale) => locale === DEFAULT_LOCALE,
     onLoop: (trail) => loops.push([...trail]),
   };
 }

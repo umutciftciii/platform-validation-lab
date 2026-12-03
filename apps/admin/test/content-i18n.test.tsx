@@ -494,8 +494,9 @@ describe("the contract texts of the CMS", () => {
     // the corporate contact page. COM-5: +4, the two notes of the live site's pages and posts and
     // the article's original date (label and hint). COM-7: +8, the background image of a hero
     // section, the pictures' hint, the home page's activity areas (label, item, hint, tab label)
-    // and the latest news heading (label and hint).
-    expect(texts.length).toBe(178);
+    // and the latest news heading (label and hint). COOKIE-1: +2, the notes of the two sites'
+    // cookie settings (its editor's texts are the admin's own, not contract texts).
+    expect(texts.length).toBe(180);
     expect(texts.filter((s) => !hasCmsText(s))).toEqual([]);
     expect(texts.filter((s) => cmsText(s, en) !== s)).toEqual([]);
   });

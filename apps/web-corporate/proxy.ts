@@ -15,6 +15,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import type { RouteLocale } from "@/lib/locale-routing";
 import { NOT_FOUND_LOCALE_HEADER, NOT_FOUND_TARGET } from "@/lib/not-found";
+import { cookiePolicyAvailable } from "@/lib/cookie-settings";
 import { sitePrivacy } from "@/lib/privacy";
 import { decideRequest, type ProxyDeps } from "@/lib/proxy-routes";
 import { publicDefaultLocale, publicLocales } from "@/lib/public-locales";
@@ -45,6 +46,7 @@ async function deps(): Promise<ProxyDeps> {
     // language's page exists where its own texts are published (`privacyLocales`).
     privacyPublished: privacy.gate.publish,
     privacyLocales: privacy.locales,
+    cookiePolicyPublished: cookiePolicyAvailable,
     onLoop: (trail) =>
       console.error(`proxy: redirect cycle or chain refused (404): ${trail.join(" -> ")}`),
   };

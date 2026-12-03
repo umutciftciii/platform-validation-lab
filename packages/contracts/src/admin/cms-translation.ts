@@ -35,6 +35,8 @@ import {
 import { cmsDesignTemplate } from "./cms-bv.js";
 import { BV_FOOTER_KEY, BV_NAV_KEY, cmsIsMenu } from "./cms-menu.js";
 import { menuNlProposal } from "./cms-menu-nl.js";
+import { cmsIsCookieSettings, cookieSettingsTextPath } from "../cookie-consent.js";
+import { COOKIE_SETTINGS_PROPOSALS } from "../cookie-consent.seed.js";
 
 const VersionSchema = z.number().int().min(1);
 
@@ -207,6 +209,22 @@ function mapMenu(value: Json, path: string, fn: TextMap): Json {
  * menus their labels and notes except the shared contact details, other designed pages and
  * fragments the plain texts of their template fields.
  */
+function mapCookieSettings(value: Json, path: string, fn: TextMap): Json {
+  if (Array.isArray(value)) {
+    return value.map((v, i) => mapCookieSettings(v, join(path, `${i}`), fn));
+  }
+  if (!value || typeof value !== "object") {
+    return typeof value === "string" && cookieSettingsTextPath(path)
+      ? fn({ path, max: null, multiline: /\.(text|description|purpose)$/.test(path) }, value)
+      : value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = mapCookieSettings(v, join(path, k), fn);
+  }
+  return out;
+}
+
 function mapCmsTexts(
   page: { kind: string; templateKey: string },
   content: Record<string, unknown>,
@@ -220,6 +238,10 @@ function mapCmsTexts(
     return { ...base, sections: mapSections(content["sections"], fn) };
   }
   if (cmsIsMenu(page.templateKey)) return mapMenu(content, "", fn) as Record<string, unknown>;
+  // COOKIE-1: banner, labels, category and inventory texts; names, categories and providers stay.
+  if (cmsIsCookieSettings(page.templateKey)) {
+    return mapCookieSettings(content, "", fn) as Record<string, unknown>;
+  }
   const template = cmsDesignTemplate(page.templateKey);
   if (template?.fields)
     return mapFields(template.fields, content, "", fn) as Record<string, unknown>;
@@ -258,6 +280,8 @@ export function cmsWithContentTexts(
 
 /** Languages and templates with a reviewed-pending proposal for "Create translation" (ML-7). */
 export function cmsTranslationHasProposal(templateKey: string, locale: string): boolean {
+  // COOKIE-1: the cookie fragments (Dutch on BV, Turkish on Corporate).
+  if (COOKIE_SETTINGS_PROPOSALS[templateKey]?.[locale]) return true;
   // The Dutch proposal is written for the BV menus only (COM-1: the corporate menus have none).
   return locale === "nl" && (templateKey === BV_NAV_KEY || templateKey === BV_FOOTER_KEY);
 }
@@ -285,6 +309,8 @@ export function cmsTranslationProposal(
   page: { kind: string; templateKey: string; path: string | null },
   locale: string,
 ): { title: string | null; slug: string | null } | null {
+  const cookie = COOKIE_SETTINGS_PROPOSALS[page.templateKey]?.[locale];
+  if (cookie) return { title: cookie.title, slug: null };
   if (cmsTranslationHasProposal(page.templateKey, locale)) return { title: null, slug: null };
   if (siteKey !== "CORPORATE" || locale !== "tr") return null;
   return CORPORATE_TR_PROPOSAL_INDEX[cmsCorporateTrPlace(page)] ?? null;
@@ -304,6 +330,20 @@ export function cmsTranslationDraft(
    */
   proposal?: { locale: string },
 ): Record<string, unknown> {
+  // COOKIE-1: the Dutch (BV) or Turkish (Corporate) proposal, by the place of each text.
+  const cookieProposal = proposal
+    ? COOKIE_SETTINGS_PROPOSALS[page.templateKey]?.[proposal.locale]
+    : undefined;
+  if (cmsIsCookieSettings(page.templateKey) && cookieProposal) {
+    const texts = new Map(
+      cmsContentTexts(page, cookieProposal.content as unknown as Record<string, unknown>).flatMap(
+        (t) => (t.value ? [[t.path, t.value] as const] : []),
+      ),
+    );
+    return mapCmsTexts(page, content, (slot, value) =>
+      value === null ? null : (texts.get(slot.path) ?? ""),
+    );
+  }
   if (
     cmsIsMenu(page.templateKey) &&
     proposal &&

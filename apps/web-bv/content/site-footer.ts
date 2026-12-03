@@ -17,10 +17,12 @@ export type FooterColumn = { title: string; links: FooterLink[] };
 
 /** ML-6: the logo and the landmark labels in the page's language (lib/i18n `footer`). */
 export function siteFooterUi(locale: string) {
-  return { logo: BRAND_LOGO, homeHref: HOME_HREF, ...dictionary(locale).footer };
+  return { logo: BRAND_LOGO, homeHref: HOME_HREF, locale, ...dictionary(locale).footer };
 }
 
 export type SiteFooterContent = {
+  /** COOKIE-1: the page's language (the cookie settings and policy of that language). */
+  locale: string;
   headline: string;
   /** href null only while the button's page is not live: shown as text (DP-219). */
   /** ML-7: null when the button has no destination in the footer's language (no button). */

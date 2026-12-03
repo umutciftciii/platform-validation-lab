@@ -15,6 +15,91 @@ export const editor = {
       title: "Summary and cover",
       description: "Shown on the news list and at the top of the article.",
     },
+    cookies: {
+      noPreview:
+        "No preview: the sites read only the published cookie settings. Check the texts here, then publish; the site shows them within a minute.",
+      category: {
+        necessary: "Necessary",
+        preferences: "Preferences",
+        analytics: "Analytics",
+        marketing: "Marketing",
+      },
+      consent: {
+        title: "Consent",
+        description:
+          "Visitors are asked for their choice once; they are asked again when the revision below or the optional categories in use change.",
+        revision: "Consent revision",
+        revisionHint:
+          "Raise it after a significant change of the cookie policy's scope: every visitor is asked again when it is published.",
+        inUse: "Categories in use (from the inventory)",
+        bannerShown:
+          "The site shows the cookie bar on the first visit: there is something optional to ask about.",
+        bannerHidden:
+          "Only necessary cookies: the site shows no cookie bar. “Cookie settings” in the footer still lists them.",
+        stored: "Stored with each choice as revision {revision}.",
+      },
+      banner: {
+        title: "Cookie bar",
+        description:
+          "Shown at the bottom of the screen on the first visit, with three equal choices: accept all, reject optional, customize.",
+        heading: "Heading",
+        text: "Text",
+      },
+      labels: {
+        title: "Buttons and labels",
+        description:
+          "The words of the bar, the settings panel and the cookie table, in this language.",
+        acceptAll: "Accept all",
+        rejectOptional: "Reject optional",
+        customize: "Customize",
+        save: "Save choices",
+        alwaysOn: "Always on (necessary)",
+        settings: "Cookie settings (panel heading and footer link)",
+        policyLink: "Cookie policy (link and page heading)",
+        saved: "Confirmation after saving (read out by screen readers)",
+        inventoryTitle: "Heading of the cookie table",
+        cookieName: "Column: cookie",
+        provider: "Column: provider",
+        duration: "Column: duration",
+        purpose: "Column: purpose",
+        noOptional: "Note when only necessary cookies are used",
+      },
+      categories: {
+        title: "Categories",
+        description:
+          "Optional categories are off until the visitor turns them on. A category is offered only while the inventory has a cookie in it.",
+        alwaysOn: "Always on",
+        offered: "Offered",
+        notOffered: "Not offered (no cookie)",
+        name: "Name",
+        text: "Description",
+        add: "Add category: {category}",
+        remove: "Remove category {category} (only while no cookie uses it)",
+      },
+      inventory: {
+        title: "Cookie inventory",
+        description:
+          "{count} entries. Every cookie the site sets belongs here, under its category; the site removes the first-party cookies of a category the visitor refuses.",
+        empty: "No cookie listed yet.",
+        add: "Add cookie",
+        up: "Move up",
+        down: "Move down",
+        remove: "Remove cookie",
+        name: "Name",
+        nameHint:
+          "Letters, digits, _ . - only. With “starts with”: the common start of a family (_ga_).",
+        match: "Match",
+        exact: "Exact name",
+        prefix: "Starts with",
+        category: "Category",
+        provider: "Provider",
+        party: "Set by",
+        first: "This site (first party)",
+        third: "Another domain (third party)",
+        duration: "Duration",
+        purpose: "Purpose",
+      },
+    },
     menu: {
       title: "Menu",
       invalid:

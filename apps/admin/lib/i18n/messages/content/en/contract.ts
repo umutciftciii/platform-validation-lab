@@ -189,6 +189,8 @@ export const contract = {
     bvSiteNav: "Menu items, submenus and contact button of every page (menu editor, DP-219).",
     bvSiteFooter:
       "Headline, contact details, link columns, social and legal links (menu editor, DP-219).",
+    bvSiteCookies:
+      "Cookie banner texts, categories and the cookie inventory of the BV site (COOKIE-1). The cookie policy is a legal text.",
     bvSiteSeo:
       "Site name, default title, description and Open Graph image (DP-209). Managed under SEO.",
     bvAboutUs:
@@ -212,6 +214,8 @@ export const contract = {
       "Menu items and submenus of every corporate page (menu editor, COM-1). Links to pages that do not exist yet stay as text.",
     corporateSiteFooter:
       "Company text, contact details, link columns, social and legal links of every corporate page (COM-1).",
+    corporateSiteCookies:
+      "Cookie banner texts, categories and the cookie inventory of the corporate site (COOKIE-1). The cookie policy is a legal text.",
     corporateSiteSeo:
       "Site name, default title and description of the corporate site (COM-1). Managed under SEO.",
     corporateContact:

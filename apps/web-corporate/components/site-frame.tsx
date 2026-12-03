@@ -4,16 +4,17 @@
  * `corporate.site-footer` (nothing from code). A link without a live target is shown as text with
  * the menu's pending note; the Privacy Policy link only where the policy is published (DP-095).
  * A preview (DP-321) carries a bar that says so.
- * COM-6: the cookie choice (components/cookie-consent.tsx) where GA4 is configured for the
- * environment; never in a preview (a draft is not measured). "Cookie settings" in the footer
- * reopens it.
+ * COOKIE-1 (ADR-035): the cookie consent of the site (@dream/ui CookieConsent) from the published
+ * `corporate.site-cookies` fragment of the page's language; GA4 (COM-6, configured per environment)
+ * runs only after `analytics` was granted, never in a preview (a draft is not measured). "Cookie
+ * settings" in the footer reopens the choice; the cookie policy is linked where it may be shown.
  */
 import type { ReactNode } from "react";
 
-import { CookieConsent, CookieSettingsButton } from "@/components/cookie-consent";
+import { CookieConsent, CookieSettingsButton } from "@dream/ui";
 import { SiteHeader, type HeaderLabels } from "@/components/site-header";
 import type { NavLink, SiteFooter, SiteNav } from "@/lib/cms";
-import { measurementIdOf } from "@/lib/consent";
+import { cookiePolicyHref, cookieSettings, ga4Id } from "@/lib/cookie-settings";
 import { dictionary } from "@/lib/i18n";
 import { localePath, type LanguageOption, type RouteLocale } from "@/lib/locale-routing";
 
@@ -42,12 +43,15 @@ function Footer({
   privacyHref,
   locale,
   cookieSettings,
+  cookiePolicy,
 }: {
   footer: SiteFooter;
   privacyHref: string | null;
   locale: RouteLocale;
-  /** COM-6: the "Cookie settings" button where the cookie choice is shown. */
-  cookieSettings: boolean;
+  /** COOKIE-1: the "Cookie settings" button's label where the site's settings are published. */
+  cookieSettings: string | null;
+  /** COOKIE-1: the cookie policy link (label, address) where it may be shown. */
+  cookiePolicy: { label: string; href: string } | null;
 }) {
   const t = dictionary(locale);
   const note = footer.pendingNote;
@@ -126,7 +130,7 @@ function Footer({
         <div aria-hidden className="footer-rule" />
         <div className="footer-bottom">
           <span>{footer.copyright}</span>
-          {legal.length || cookieSettings ? (
+          {legal.length || cookieSettings || cookiePolicy ? (
             <nav aria-label={t.footer.legal}>
               <ul className="footer-legal">
                 {legal.map((l) => (
@@ -134,9 +138,14 @@ function Footer({
                     <FooterLink link={l} note={note} newTab={t.newTab} />
                   </li>
                 ))}
+                {cookiePolicy ? (
+                  <li>
+                    <a href={cookiePolicy.href}>{cookiePolicy.label}</a>
+                  </li>
+                ) : null}
                 {cookieSettings ? (
                   <li>
-                    <CookieSettingsButton label={t.cookies.settings} />
+                    <CookieSettingsButton label={cookieSettings} className="cookie-settings-link" />
                   </li>
                 ) : null}
               </ul>
@@ -162,7 +171,7 @@ function headerLabels(locale: RouteLocale): HeaderLabels {
   };
 }
 
-export function SiteFrame({
+export async function SiteFrame({
   locale,
   nav,
   footer,
@@ -185,8 +194,11 @@ export function SiteFrame({
   children: ReactNode;
 }) {
   const t = dictionary(locale);
-  // COM-6: per environment, never in code; without an id there is no optional cookie to ask for.
-  const measurementId = preview ? null : measurementIdOf();
+  // COOKIE-1: the site's published cookie settings of this language (null: nothing optional runs).
+  const [cookies, policyHref] = await Promise.all([
+    cookieSettings(locale),
+    cookiePolicyHref(locale),
+  ]);
   return (
     <>
       <a className="skip-link" href="#content">
@@ -215,12 +227,17 @@ export function SiteFrame({
           footer={footer}
           privacyHref={privacyHref}
           locale={locale}
-          cookieSettings={measurementId !== null}
+          cookieSettings={cookies ? cookies.labels.settings : null}
+          cookiePolicy={
+            cookies && policyHref ? { label: cookies.labels.policyLink, href: policyHref } : null
+          }
         />
       ) : null}
-      {measurementId ? (
-        <CookieConsent measurementId={measurementId} labels={t.cookies} privacyHref={privacyHref} />
-      ) : null}
+      <CookieConsent
+        settings={cookies}
+        policyHref={policyHref}
+        ga4MeasurementId={preview ? null : ga4Id()}
+      />
     </>
   );
 }

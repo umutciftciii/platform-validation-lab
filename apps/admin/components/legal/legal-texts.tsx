@@ -19,6 +19,7 @@ import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import {
   ALLOWED_PLACEHOLDERS,
   LEGAL_DOCUMENTS,
+  legalDocumentSiteOnly,
   type LegalDocumentKey,
   type LegalTextsOverview,
   type LegalTextVersionDetail,
@@ -586,7 +587,12 @@ export function LegalTextLocaleRow({
   const date = useLegalDate();
   const [dialog, setDialog] = useState<RowDialog>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const actions = legalTextActions({ current, draft }, can);
+  // COOKIE-1: a site-only text (the cookie policy) has no shared version to write.
+  const sharedOfSiteOnly = siteId === null && legalDocumentSiteOnly(docKey);
+  const actions = legalTextActions(
+    { current, draft },
+    sharedOfSiteOnly ? { ...can, edit: false } : can,
+  );
   const doc = documentTitle(docKey, t);
   const language = languageLabel(locale, t);
   const names = { document: doc, language };
@@ -614,6 +620,11 @@ export function LegalTextLocaleRow({
           <p className="text-xs font-medium uppercase tracking-wide text-ink-3">
             {t("legal.texts.current.title")}
           </p>
+          {sharedOfSiteOnly ? (
+            <p key="siteOnly" className="text-xs text-ink-3">
+              {t("legal.texts.workflow.scope.siteOnly")}
+            </p>
+          ) : null}
           {current ? (
             <div key="current" className="space-y-2">
               <p className="flex flex-wrap items-center gap-2">

@@ -35,12 +35,15 @@ export function PublicationPanel({
   dirty,
   canPublish,
   previewable,
+  previewNote = null,
 }: {
   page: CmsPage;
   version: number;
   dirty: boolean;
   canPublish: boolean;
   previewable: boolean;
+  /** Shown instead of the preview button when this content has no preview (COOKIE-1). */
+  previewNote?: string | null;
 }) {
   const t = useT();
   const locale = useAdminLocale();
@@ -132,7 +135,9 @@ export function PublicationPanel({
             <span>{t("content.editor.publication.preview")}</span>
           </button>
         ) : (
-          <p className="text-ink-3">{t("content.editor.publication.previewUnavailable")}</p>
+          <p className="text-ink-3">
+            {previewNote ?? t("content.editor.publication.previewUnavailable")}
+          </p>
         )}
         {previewUrl ? (
           <p className="text-xs text-ink-3">

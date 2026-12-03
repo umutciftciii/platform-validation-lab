@@ -31,6 +31,7 @@ function fakeDeps(table: Table = {}, opts: Partial<ProxyDeps> = {}) {
     publicDefault: async () => "en",
     privacyPublished: true,
     privacyLocales: ["en"],
+    cookiePolicyPublished: async (locale) => locale === "en",
     onLoop: (t) => loops.push([...t]),
     ...opts,
   };
@@ -50,6 +51,8 @@ describe("classifyPath", () => {
     assert.deepEqual(classifyPath("/en"), { kind: "home", locale: "en" });
     assert.deepEqual(classifyPath("/tr"), { kind: "home", locale: "tr" });
     assert.deepEqual(classifyPath("/tr/privacy"), { kind: "privacy", locale: "tr" });
+    assert.deepEqual(classifyPath("/tr/cookies"), { kind: "cookies", locale: "tr" });
+    assert.deepEqual(classifyPath("/cookies"), { kind: "unprefixed", rest: "/cookies" });
     assert.deepEqual(classifyPath("/en/about-us"), {
       kind: "content",
       locale: "en",
@@ -292,6 +295,13 @@ describe("decide", () => {
       action: "not-found",
       locale: "en",
     });
+  });
+
+  it("COOKIE-1: opens the cookie policy only where it may be shown in that language", async () => {
+    const { deps, calls } = fakeDeps({}, { publicLocales: async () => ["en", "tr"] });
+    assert.deepEqual(await decide("/en/cookies", "", deps), { action: "next" });
+    assert.deepEqual(await decide("/tr/cookies", "", deps), { action: "not-found", locale: "tr" });
+    assert.deepEqual(calls, []);
   });
 });
 

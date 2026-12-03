@@ -42,12 +42,15 @@ export const legal = {
         "Yapay zekâ destekli işleme rızası (yalnızca hukuki inceleme rıza gerektirirse)",
       INTERNATIONAL_TRANSFER_NOTICE: "Yurt dışına aktarım bilgilendirmesi",
       INTERNATIONAL_TRANSFER_CONSENT: "Yurt dışına aktarım rızası (yalnızca istisna olarak)",
+      COOKIE_POLICY: "Çerez Politikası",
     },
     places: {
       PRIVACY_POLICY: "/privacy sayfasında kullanılır (BV ve kurumsal site)",
       DOCUMENT_REQUEST_NOTICE: "Belge talep formunda kullanılır (zorunlu onay)",
       CONTACT_NOTICE: "İletişim formunda kullanılır (gösterilir, onay kutusu yok)",
       MARKETING_CONSENT: "Belge talep formunda kullanılır (isteğe bağlı, işaretsiz)",
+      COOKIE_POLICY:
+        "/cookies sayfasında kullanılır (her sitenin kendi metni; yalnızca site sürümü)",
     },
     usedByOther: "Kullanıldığı yer:",
     futureUse: "İleride kullanım için hazırlandı — hiçbir yerde gösterilmiyor",
@@ -154,6 +157,8 @@ export const legal = {
           "Burada yalnızca {site} sitesinin kendi sürümleri değişir. Sitenin kendi sürümü yoksa ortak metin gösterilir (“ortak” olarak işaretli).",
         inherited: "Ortak",
         inheritedHint: "Bu sitenin kendi sürümü yok: ortak sürüm gösteriliyor.",
+        siteOnly:
+          "Bu metin yalnızca site bazında vardır (her sitenin kendi metni): yazmak için yukarıdaki kapsamdan bir site seçin.",
         own: "Bu sitenin kendi sürümü",
       },
       production: "Production yalnızca hukuki onayı kaydedilmiş metinleri yayımlar.",
@@ -229,6 +234,7 @@ export const legal = {
       legal_review_required:
         "Production yalnızca hukuki onayı kaydedilmiş metinleri yayımlar. Önce taslağı onaya gönderin.",
       is_current: "Bu sürüm zaten geçerli sürüm.",
+      site_required: "Bu metin yalnızca site bazında vardır. Yukarıdaki kapsamdan bir site seçin.",
       not_published: "Yalnızca yayımlanmış bir sürüm geri yüklenebilir.",
       has_history:
         "Bu taslak onaya gönderildi: onay geçmişi korunduğu için silinemez. Bunun yerine metni değiştirin.",

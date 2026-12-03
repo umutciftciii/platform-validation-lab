@@ -58,6 +58,8 @@ export const CMS_STANDARD_TEMPLATE = "standard";
  */
 export const CMS_RESERVED_SLUGS: readonly string[] = [
   "api",
+  // COOKIE-1: the cookie policy page of both sites.
+  "cookies",
   "demo",
   "lead-form",
   "news",
@@ -879,6 +881,17 @@ export const CMS_SITE_REGISTRY: readonly CmsRegistryEntry[] = [
     importable: true,
   },
   {
+    key: "bv.site-cookies",
+    site: "BV",
+    kind: "FRAGMENT",
+    title: "Cookie settings",
+    path: null,
+    managedBy: "cms_pending",
+    stage: "content",
+    note: "Cookie banner texts, categories and the cookie inventory of the BV site (COOKIE-1). The cookie policy is a legal text.",
+    importable: true,
+  },
+  {
     key: "bv.about-us",
     site: "BV",
     kind: "TEMPLATE",
@@ -1061,6 +1074,17 @@ export const CMS_SITE_REGISTRY: readonly CmsRegistryEntry[] = [
     managedBy: "cms_pending",
     stage: "S4",
     note: "Site name, default title and description of the corporate site (COM-1). Managed under SEO.",
+    importable: true,
+  },
+  {
+    key: "corporate.site-cookies",
+    site: "CORPORATE",
+    kind: "FRAGMENT",
+    title: "Cookie settings",
+    path: null,
+    managedBy: "cms_pending",
+    stage: "content",
+    note: "Cookie banner texts, categories and the cookie inventory of the corporate site (COOKIE-1). The cookie policy is a legal text.",
     importable: true,
   },
   {

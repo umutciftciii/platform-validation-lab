@@ -82,6 +82,8 @@ describe("classifyPath", () => {
       ["/en/news", "list"],
       ["/nl/products", "list"],
       ["/en/privacy", "privacy"],
+      ["/en/cookies", "cookies"],
+      ["/nl/cookies", "cookies"],
       // the site's own forms without a prefix: one 301 to /en
       ["/about-us", "unprefixed"],
       ["/news", "unprefixed"],
@@ -89,6 +91,7 @@ describe("classifyPath", () => {
       ["/products", "unprefixed"],
       ["/products/iccsyn-10-ctl-technology", "unprefixed"],
       ["/privacy", "unprefixed"],
+      ["/cookies", "unprefixed"],
       // root files and internals
       ["/favicon.ico", "next"],
       ["/robots.txt", "next"],
@@ -160,6 +163,7 @@ function fakeDeps(
     privacyLocales = ["en"] as readonly RouteLocale[],
     docs = { ok: true, data: [{ id: DOC, requestable: true }] } as DocumentsRead,
     catalogue = {} as Partial<Record<string, "products" | "empty" | "unknown">>,
+    cookiePolicy = ["en"] as readonly string[],
   } = {},
 ): ProxyDeps & { calls: Call[]; loops: string[][]; docCalls: string[] } {
   const docCalls: string[] = [];
@@ -181,6 +185,7 @@ function fakeDeps(
     catalogue: async (locale) => catalogue[locale] ?? "empty",
     privacyPublished,
     privacyLocales,
+    cookiePolicyPublished: async (locale) => cookiePolicy.includes(locale),
     onLoop: (t) => loops.push([...t]),
     docCalls,
   };
@@ -402,6 +407,16 @@ describe("decide", () => {
     assert.deepEqual(await decide("/nl/privacy", "", gated), { action: "not-found", locale: "nl" });
   });
 
+  it("COOKIE-1: /<l>/cookies opens only where the cookie policy may be shown in that language", async () => {
+    const deps = fakeDeps({}, { publicLocales: ["en", "nl"], cookiePolicy: ["en"] });
+    assert.deepEqual(await decide("/en/cookies", "", deps), { action: "next" });
+    assert.deepEqual(await decide("/nl/cookies", "", deps), { action: "not-found", locale: "nl" });
+    const none = fakeDeps({}, { cookiePolicy: [] });
+    assert.deepEqual(await decide("/en/cookies", "", none), { action: "not-found", locale: "en" });
+    // Never asked to the SEO resolve API (an app page, not a CMS address).
+    assert.deepEqual(deps.calls, []);
+  });
+
   it("ML-8c: the Dutch catalogue shows exactly what is published in Dutch", async () => {
     const deps = fakeDeps(
       { "nl /products/white-oil-15": { status: "found" } },
@@ -593,6 +608,7 @@ describe("ML-4: trailing slash (decideRequest)", () => {
     catalogue: async () => "empty",
     privacyPublished: true,
     privacyLocales: ["en"],
+    cookiePolicyPublished: async () => false,
   };
 
   it("answers the redirect of the slash-less address at once (one hop)", async () => {

@@ -4,6 +4,8 @@ const nextConfig: NextConfig = {
   // COM-1 (ML-4 rule): the trailing-slash 308 is answered by proxy.ts (`decideRequest`), so an old
   // address with a slash that redirects needs one hop, not 308 + 301.
   skipTrailingSlashRedirect: true,
+  // COOKIE-1: the shared cookie consent (a source package, as in the admin).
+  transpilePackages: ["@dream/ui"],
   experimental: {
     // The root layouts are per language (`app/[locale]`); an address no route matches gets
     // `app/global-not-found.tsx` (as web-bv, ML-3).

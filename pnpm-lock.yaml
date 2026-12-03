@@ -146,6 +146,9 @@ importers:
       '@dream/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@dream/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       motion:
         specifier: 14.9.1
         version: 14.9.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -302,6 +305,10 @@ importers:
         version: 5.0.5(@types/node@24.19.2)(vite@8.3.7(@types/node@24.19.2)(jiti@2.7.0))
 
   packages/ui:
+    dependencies:
+      '@dream/contracts':
+        specifier: workspace:*
+        version: link:../contracts
     devDependencies:
       '@dream/config':
         specifier: workspace:*

@@ -13,6 +13,8 @@
  *    resolve API with the STORED address (`/about-us` for English, `/over-ons` + `locale=nl`).
  *  - `list`: `/<l>/news`, `/<l>/products` (app pages).
  *  - `privacy`: `/<l>/privacy`.
+ *  - `cookies` (COOKIE-1): `/<l>/cookies` where the site's cookie policy may be shown in that
+ *    language (published; a draft wording locally and on staging only).
  *  - `document-request` (DP-220): `/<l>/products/<slug>/documents/<uuid>`.
  *  - `unprefixed`: one of the forms above without a prefix (`/about-us`, `/products/x`,
  *    `/privacy`): one 301 to the same address under `/en` (query kept). Never a database row.
@@ -86,6 +88,7 @@ export type ProxyRoute =
   | { kind: "home"; locale: RouteLocale }
   | { kind: "list"; locale: RouteLocale; section: "news" | "products" }
   | { kind: "privacy"; locale: RouteLocale }
+  | { kind: "cookies"; locale: RouteLocale }
   | { kind: "content"; locale: RouteLocale; rest: string }
   | { kind: "document-request"; locale: RouteLocale; slug: string; id: string }
   | { kind: "unprefixed"; rest: string }
@@ -97,6 +100,7 @@ type OwnForm =
   | { kind: "home" }
   | { kind: "list"; section: "news" | "products" }
   | { kind: "privacy" }
+  | { kind: "cookies" }
   | { kind: "content" }
   | { kind: "document-request"; slug: string; id: string }
   | { kind: "malformed" }
@@ -108,6 +112,7 @@ function ownForm(rest: string): OwnForm {
   if (parts.length === 1) {
     const [slug = ""] = parts;
     if (slug === "privacy") return { kind: "privacy" };
+    if (slug === "cookies") return { kind: "cookies" };
     if (slug === "news" || slug === "products") return { kind: "list", section: slug };
     if (SEGMENT.test(slug) && !LANGUAGE_LIKE.test(slug)) return { kind: "content" };
   } else if (parts.length === 2) {
@@ -153,6 +158,8 @@ export function classifyPath(pathname: string): ProxyRoute {
         return { kind: "list", locale, section: form.section };
       case "privacy":
         return { kind: "privacy", locale };
+      case "cookies":
+        return { kind: "cookies", locale };
       case "content":
         return { kind: "content", locale, rest };
       case "document-request":
@@ -220,6 +227,8 @@ export interface ProxyDeps {
   privacyPublished: boolean;
   /** ML-10, DP-298: the policy's languages (`privacyLocalesOf` of the API's snapshot). */
   privacyLocales: readonly RouteLocale[];
+  /** COOKIE-1: whether the cookie policy page may be shown in this language (environment gate). */
+  cookiePolicyPublished(locale: RouteLocale): Promise<boolean>;
   /** Called when a redirect cycle or an over-long chain was refused (logged by the caller). */
   onLoop?(trail: readonly string[]): void;
 }
@@ -313,6 +322,10 @@ export async function step(
     }
     case "privacy":
       return deps.privacyPublished && deps.privacyLocales.includes(locale)
+        ? { action: "next" }
+        : { action: "not-found", locale };
+    case "cookies":
+      return (await deps.cookiePolicyPublished(locale))
         ? { action: "next" }
         : { action: "not-found", locale };
     case "document-request": {

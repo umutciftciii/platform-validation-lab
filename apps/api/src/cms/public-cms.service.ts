@@ -33,6 +33,10 @@ import {
   type CmsPublicPage,
   type PublicSiteLocalesResponse,
   type PublicUiTextsResponse,
+  CMS_COOKIE_SETTINGS_KEYS,
+  CookieSettingsContentSchema,
+  publicCookieSettings,
+  type PublicCookieSettingsResponse,
 } from "@dream/contracts";
 import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
 import { ApiError } from "../iam/http/api-error.js";
@@ -141,6 +145,58 @@ export class PublicCmsService {
       out[key] = row ? this.served(site, row) : null;
     }
     return out;
+  }
+
+  /**
+   * COOKIE-1 (ADR-035): the site's cookie settings in a public language — the PUBLISHED cookie
+   * fragment of that language (no fallback to another language: its texts and inventory are the
+   * site's own), validated again, with the site's current published cookie policy of that
+   * language (a site version of `COOKIE_POLICY`; never another site's, never a shared one).
+   * `settings` null while the fragment is not published: the site then asks nothing and loads
+   * nothing optional (fail closed). A language that is not public is 404.
+   */
+  async cookieSettings(
+    ctx: RequestContext,
+    rawLocale?: unknown,
+  ): Promise<PublicCookieSettingsResponse> {
+    const site = await this.sites.begin(ctx);
+    const { locale } = await PublicCmsService.localeOf(site, rawLocale);
+    const templateKey = CMS_COOKIE_SETTINGS_KEYS[site.siteKey];
+    const page = await site.db.cmsPage.findFirst({
+      where: { siteId: site.siteId, locale, kind: "FRAGMENT", templateKey },
+      select: { id: true },
+    });
+    if (!page) return { settings: null };
+    const pub = await site.db.cmsPagePublication.findUnique({
+      where: { pageId: page.id },
+      select: { status: true, revisionId: true },
+    });
+    if (pub?.status !== "PUBLISHED") return { settings: null };
+    const revision = await site.db.cmsPageRevision.findUnique({
+      where: { id: pub.revisionId },
+      select: { content: true },
+    });
+    const content = CookieSettingsContentSchema.safeParse(revision?.content);
+    if (!content.success) {
+      this.log.error(`the published ${templateKey} revision does not match its schema; not served`);
+      return { settings: null };
+    }
+    // The newest published cookie policy of this site and language (site-scoped client: another
+    // site's versions are not visible; a cookie policy is never shared, CHECK).
+    const policy = await site.db.legalTextVersion.findFirst({
+      where: { siteId: site.siteId, key: "COOKIE_POLICY", locale, status: "PUBLISHED" },
+      orderBy: [{ publishedAt: "desc" }, { version: "desc" }],
+      select: { version: true, legalReview: true, text: true },
+    });
+    return {
+      settings: publicCookieSettings(
+        locale,
+        content.data,
+        policy?.version
+          ? { version: policy.version, legalReview: policy.legalReview, text: policy.text }
+          : null,
+      ),
+    };
   }
 
   /** ML-1 (DP-073): the public languages of the key's site; others never appear. */

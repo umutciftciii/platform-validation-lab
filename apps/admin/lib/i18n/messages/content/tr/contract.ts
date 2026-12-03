@@ -190,6 +190,8 @@ export const contract: Messages["content"]["contract"] = {
       "Her sayfanın menü öğeleri, alt menüleri ve iletişim düğmesi (menü düzenleyici, DP-219).",
     bvSiteFooter:
       "Başlık, iletişim bilgileri, bağlantı sütunları, sosyal medya ve yasal bağlantılar (menü düzenleyici, DP-219).",
+    bvSiteCookies:
+      "BV sitesinin çerez bildirimi metinleri, kategorileri ve çerez envanteri (COOKIE-1). Çerez politikası bir hukuki metindir.",
     bvSiteSeo:
       "Site adı, varsayılan başlık, açıklama ve Open Graph görseli (DP-209). SEO altında yönetilir.",
     bvAboutUs:
@@ -215,6 +217,8 @@ export const contract: Messages["content"]["contract"] = {
       "Her kurumsal sayfanın menü öğeleri ve alt menüleri (menü düzenleyici, COM-1). Henüz var olmayan sayfaların bağlantıları metin olarak kalır.",
     corporateSiteFooter:
       "Her kurumsal sayfanın şirket metni, iletişim bilgileri, bağlantı sütunları, sosyal ve yasal bağlantıları (COM-1).",
+    corporateSiteCookies:
+      "Kurumsal sitenin çerez bildirimi metinleri, kategorileri ve çerez envanteri (COOKIE-1). Çerez politikası bir hukuki metindir.",
     corporateSiteSeo:
       "Kurumsal sitenin site adı, varsayılan başlığı ve açıklaması (COM-1). SEO altında yönetilir.",
     corporateContact:

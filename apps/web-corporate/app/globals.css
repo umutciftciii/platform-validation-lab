@@ -1858,11 +1858,13 @@
   }
 }
 
-/* COM-6: the cookie choice. Sticky at the bottom of the screen until the visitor decides, then
-   gone; at the end of the page it sits below the footer, so it never hides content for good. */
+/* COOKIE-1 (ADR-035): the cookie consent (@dream/ui CookieConsent), in the corporate palette.
+   Sticky at the bottom of the screen until the visitor decides, then gone; at the end of the page
+   it sits below the footer, so it never hides content for good. Not a modal: the page stays usable.
+   The three choices look and weigh the same (no "nudge" towards accepting). */
 
 @layer components {
-  .cookie-bar {
+  .dp-cookie {
     position: sticky;
     bottom: 0;
     z-index: 40;
@@ -1871,87 +1873,146 @@
     box-shadow: 0 -12px 32px -16px rgb(36 36 36 / 0.25);
     color: var(--color-ink);
   }
-  .cookie-inner {
+  .dp-cookie-inner {
     display: grid;
     gap: 0.75rem 2rem;
-    padding-block: 0.875rem 1rem;
+    width: 100%;
+    max-width: var(--container-site);
+    margin-inline: auto;
+    padding: 0.875rem clamp(1.25rem, 4vw, 2.5rem) 1rem;
     max-height: 60vh;
     overflow-y: auto;
   }
-  .cookie-title {
+  .dp-cookie--panel .dp-cookie-inner {
+    max-height: 80vh;
+  }
+  .dp-cookie-title {
     margin: 0 0 0.25rem;
     font-family: var(--font-display);
     font-size: 1rem;
     font-weight: 700;
     color: var(--color-navy);
   }
-  .cookie-title:focus {
+  .dp-cookie-title:focus {
     outline: none;
   }
-  .cookie-text p {
+  .dp-cookie-text p,
+  .dp-cookie-note {
     margin: 0;
     font-size: 0.875rem;
     line-height: 1.5;
     color: var(--color-ink-2);
   }
-  .cookie-link {
+  .dp-cookie-link {
     color: var(--color-blue);
     font-weight: 600;
   }
-  .cookie-actions {
+  .dp-cookie-actions {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
     gap: 0.5rem;
     align-self: center;
   }
-  .cookie-btn {
+  .dp-cookie-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-height: 2.75rem;
     padding: 0.5rem 1.125rem;
-    font-size: 0.875rem;
-  }
-  .cookie-btn-outline {
     border: 1px solid var(--color-navy);
-    color: var(--color-navy);
-    background: #fff;
+    border-radius: 999px;
+    background: var(--color-navy);
+    color: #fff;
+    font-family: var(--font-display);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 160ms ease;
   }
-  .cookie-btn-outline:hover {
-    background: var(--color-blue-soft);
+  .dp-cookie-btn:hover {
+    background: #111111;
   }
-  .cookie-preferences {
+  .dp-cookie-panel {
     display: grid;
     gap: 0.625rem;
   }
-  .cookie-option {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
+  .dp-cookie-categories {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .dp-cookie-category {
     padding: 0.625rem 0.875rem;
     border: 1px solid var(--color-line);
     border-radius: 0.75rem;
   }
-  .cookie-option-title {
+  .dp-cookie-category-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .dp-cookie-category-title {
     margin: 0;
     font-weight: 700;
     font-size: 0.875rem;
     color: var(--color-navy);
   }
-  .cookie-option-text {
+  .dp-cookie-category-text {
     margin: 0.125rem 0 0;
     font-size: 0.8125rem;
     color: var(--color-ink-3);
   }
-  .cookie-always {
+  .dp-cookie-always {
     flex: none;
     font-size: 0.8125rem;
     font-weight: 600;
     color: var(--color-ink-3);
   }
-  .cookie-switch {
+  .dp-cookie-switch {
     flex: none;
     width: 1.375rem;
     height: 1.375rem;
     accent-color: var(--color-navy);
+  }
+  .dp-cookie-details {
+    margin-top: 0.375rem;
+    font-size: 0.8125rem;
+  }
+  .dp-cookie-details summary {
+    cursor: pointer;
+    color: var(--color-blue);
+    font-weight: 600;
+  }
+  .dp-cookie-table-wrap {
+    overflow-x: auto;
+  }
+  .dp-cookie-table {
+    width: 100%;
+    margin-top: 0.5rem;
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+  }
+  .dp-cookie-table th,
+  .dp-cookie-table td {
+    padding: 0.375rem 0.5rem;
+    border-bottom: 1px solid var(--color-line);
+    text-align: left;
+    vertical-align: top;
+  }
+  .dp-cookie-table th {
+    color: var(--color-navy);
+  }
+  .dp-cookie-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
   .cookie-settings-link {
     padding: 0;
@@ -1963,50 +2024,58 @@
     text-underline-offset: 0.2em;
     cursor: pointer;
   }
-  .cookie-bar button:focus-visible,
-  .cookie-bar a:focus-visible,
-  .cookie-bar input:focus-visible,
+  .dp-cookie button:focus-visible,
+  .dp-cookie a:focus-visible,
+  .dp-cookie input:focus-visible,
+  .dp-cookie summary:focus-visible,
   .cookie-settings-link:focus-visible {
     outline: 3px solid var(--color-amber);
     outline-offset: 2px;
   }
   /* A phone: one short paragraph and compact buttons, so the page stays readable above it. */
   @media (max-width: 40rem) {
-    .cookie-inner {
+    .dp-cookie-inner {
       gap: 0.625rem;
       padding-block: 0.75rem;
     }
-    .cookie-title {
+    .dp-cookie-title {
       font-size: 0.9375rem;
     }
-    .cookie-text p {
+    .dp-cookie-text p {
       font-size: 0.8125rem;
       line-height: 1.45;
     }
-    .cookie-actions {
-      grid-template-columns: 1fr 1fr;
+    .dp-cookie-actions {
+      grid-template-columns: 1fr;
     }
-    .cookie-btn {
+    .dp-cookie-btn {
       min-height: 2.5rem;
       padding: 0.375rem 0.75rem;
       font-size: 0.8125rem;
     }
   }
   @media (min-width: 64rem) {
-    .cookie-inner {
+    .dp-cookie-inner {
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: center;
     }
-    .cookie-inner:has(.cookie-preferences) {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    .dp-cookie--panel .dp-cookie-inner {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+      align-items: start;
     }
-    .cookie-actions {
+    .dp-cookie-actions {
       grid-template-columns: repeat(3, auto);
     }
-    .cookie-preferences .cookie-actions {
-      grid-template-columns: repeat(2, auto);
-      justify-content: start;
-    }
+  }
+}
+
+/* COOKIE-1: the cookie policy page's inventory. */
+@layer components {
+  .cookie-policy .dp-cookie-table {
+    font-size: 0.9375rem;
+  }
+  .cookie-policy .dp-cookie-table code {
+    font-size: 0.875rem;
   }
 }
 

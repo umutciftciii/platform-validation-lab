@@ -33,6 +33,7 @@ const PLACES = [
   "DOCUMENT_REQUEST_NOTICE",
   "CONTACT_NOTICE",
   "MARKETING_CONSENT",
+  "COOKIE_POLICY",
 ] as const;
 type PlaceKey = (typeof PLACES)[number];
 const isPlace = (key: LegalDocumentKey): key is PlaceKey =>

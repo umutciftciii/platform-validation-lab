@@ -48,3 +48,5 @@ export * from "./seo.js";
 export * from "./site-locales.js";
 export * from "./ui-texts.js";
 export * from "./ui-texts.seed.js";
+export * from "./cookie-consent.js";
+export * from "./cookie-consent.seed.js";
