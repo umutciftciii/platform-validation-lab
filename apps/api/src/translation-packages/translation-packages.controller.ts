@@ -8,6 +8,7 @@ import { Body, Controller, Get, Header, HttpCode, Inject, Post, Query } from "@n
 import type {
   TranslationImportReport,
   TranslationPackage,
+  TranslationReviewEditResponse,
   TranslationReviewMarkResponse,
   TranslationReviewResponse,
 } from "@dream/contracts";
@@ -62,5 +63,15 @@ export class TranslationPackagesController {
     @Body() body: unknown,
   ): Promise<TranslationReviewMarkResponse> {
     return this.packages.markReviewed(ctx, body);
+  }
+
+  /** ML-ADMIN-D (DP-439): correct one AI draft (the import of that one unit). */
+  @Post("review/edit")
+  @HttpCode(200)
+  editReviewed(
+    @Ctx() ctx: RequestContext,
+    @Body() body: unknown,
+  ): Promise<TranslationReviewEditResponse> {
+    return this.packages.editReviewed(ctx, body);
   }
 }

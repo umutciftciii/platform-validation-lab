@@ -790,8 +790,10 @@ describe("drift guards", () => {
     ]) {
       for (const m of source.matchAll(re)) found.add(m[1] as string);
     }
-    // Rules of whole-request refusals (400/409 details, not unit rules): messages in api.*.
-    for (const r of ["is_source", "not_enabled", "mismatch", "changed"]) found.delete(r);
+    // Rules of whole-request refusals (400/409 details, not unit rules): messages in api.*;
+    // ML-ADMIN-D's review edit (`stale`, `not_reviewable`) has its own messages in the panel.
+    for (const r of ["is_source", "not_enabled", "mismatch", "changed", "stale", "not_reviewable"])
+      found.delete(r);
     expect(found.size).toBeGreaterThan(10);
     const missing = [...found].filter((r) => !lib.isUnitRule(r));
     expect(missing).toEqual([]);

@@ -30,12 +30,21 @@ const item = (
   missing: false,
   importedAt: "2026-12-02T10:00:00.000Z",
   reviewedAt: null,
+  source: `Source ${kind} ${n}`,
+  current: `Bron ${kind} ${n}`,
+  currentHash: "a".repeat(64),
+  maxLength: 200,
+  multiline: false,
+  sourceChanged: false,
+  importedBy: { id: SITE, name: "Importer" },
+  reviewedBy: null,
   ...over,
 });
 const REVIEW: TranslationReviewResponse = {
   siteId: SITE,
   locale: "nl",
-  counts: { pending: 2, reviewed: 1, edited: 1 },
+  sourceLocale: "en",
+  counts: { pending: 2, reviewed: 1, edited: 1, sourceChanged: 1, missing: 1 },
   byKind: { cms: { pending: 1, reviewed: 1 }, spec: { pending: 1, reviewed: 0 } },
   canMark: {
     cms: true,
@@ -46,10 +55,26 @@ const REVIEW: TranslationReviewResponse = {
     ui: false,
     legal: false,
   },
+  canPublish: { cms: true, listing: false },
   items: [
-    item("cms", 1, { edited: true }),
-    item("cms", 2, { state: "reviewed", reviewedAt: "2026-12-02T11:00:00.000Z" }),
-    item("spec", 3, { missing: true }),
+    item("cms", 1, { edited: true, sourceChanged: true }),
+    item("cms", 2, {
+      state: "reviewed",
+      reviewedAt: "2026-12-02T11:00:00.000Z",
+      reviewedBy: { id: SITE, name: "Reviewer" },
+    }),
+    item("spec", 3, { missing: true, source: null, current: null }),
+  ],
+  entities: [
+    {
+      type: "cms_page",
+      id: `${SITE.slice(0, -1)}1`,
+      pageId: SITE,
+      label: "Home NL",
+      publication: "changes",
+      draftVersion: 3,
+      publicationVersion: 1,
+    },
   ],
 };
 const render = (locale: AdminLocale) =>
@@ -77,8 +102,49 @@ describe("NL-1 review panel", () => {
     ])
       expect(html, text).toContain(text);
     // spec: no edit permission → no button; the reviewed CMS text is not listed as waiting.
-    expect(html.match(/<button[^>]*>/g)).toHaveLength(1);
+    // Buttons: "Mark 1 reviewed" (CMS), the waiting CMS text's "Correct" and "Mark reviewed",
+    // the page's "Publish changes" and "Unpublish".
+    expect(html.match(/<button[^>]*>/g)).toHaveLength(5);
     expect(html).not.toContain("Context cms 2");
+  });
+
+  it("ML-ADMIN-D: source and translation side by side, badges, progress and publication", () => {
+    const html = render("en");
+    for (const text of [
+      "Source (EN)",
+      "Translation (NL)",
+      "Source cms 1",
+      "Bron cms 1",
+      ">source changed<",
+      "1 source changed since",
+      "33% reviewed (1 of 3)",
+      "AI draft imported by Importer",
+      "Home NL",
+      "Unpublished changes",
+      "Publish changes",
+      "1 text not reviewed",
+      "Review and correct",
+    ])
+      expect(html, text).toContain(text);
+    // Only the waiting text the user may mark has a checkbox (plus "select this page").
+    expect(html.match(/type="checkbox"/g)).toHaveLength(2);
+    expect(html).toContain('lang="nl"');
+  });
+
+  it("ML-ADMIN-D: no publish buttons without content:publish; reviewed rows name the reviewer", () => {
+    const html = renderToStaticMarkup(
+      <LocaleProvider locale="tr">
+        <ReviewPanel
+          siteName="Dream Petroleum BV"
+          review={{ ...REVIEW, canPublish: { cms: false, listing: false } }}
+        />
+      </LocaleProvider>,
+    );
+    expect(html).not.toContain("Değişiklikleri yayımla");
+    expect(html).not.toContain("Yayından kaldır");
+    expect(html).toContain("Yayımlanmamış değişiklik var");
+    expect(html).toContain("İncele ve düzelt");
+    expect(html).toContain("kaynak değişti");
   });
 
   it("speaks Turkish", () => {

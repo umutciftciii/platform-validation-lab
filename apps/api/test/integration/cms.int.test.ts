@@ -51,6 +51,7 @@ import {
   ProductTranslationsResponseSchema,
   TranslationImportReportSchema,
   TranslationPackageSchema,
+  TranslationReviewEditResponseSchema,
   TranslationReviewMarkResponseSchema,
   TranslationReviewResponseSchema,
   PublicUiTextsResponseSchema,
@@ -8377,6 +8378,123 @@ describe("29. NL-1: the language switch and the review marks of AI drafts (DP-43
     expect(TranslationImportReportSchema.parse(again.body).reviewMarks).toBe(1);
     r = await review();
     expect(r.counts).toMatchObject({ pending: 1, reviewed: units.length - 1 });
+  });
+
+  it("ML-ADMIN-D: shows source and text side by side, edits, marks with what was seen, publishes", async () => {
+    const review = async () => {
+      const r = await root.get(`${TP}/review?siteId=${BV}&locale=nl`);
+      expect(r.status, JSON.stringify(r.body).slice(0, 500)).toBe(200);
+      return TranslationReviewResponseSchema.parse(r.body);
+    };
+    let r = await review();
+    // The super administrator edits but does not publish (content:publish is the publisher's).
+    expect(r.canPublish.cms).toBe(false);
+    const item = r.items.find((i) => i.state === "pending" && !i.missing)!;
+    expect(item).toBeDefined();
+    expect(item.source).not.toBeNull();
+    expect(item.current).not.toBeNull();
+    expect(item.sourceChanged).toBe(false);
+    expect(item.importedBy?.id).toBeTruthy();
+    // Every CMS draft names its page group, with the page's publication state in Dutch.
+    const entity = r.entities.find((e) => e.type === "cms_page" && e.id === item.entityId);
+    expect(entity).toBeDefined();
+    expect(r.counts).toMatchObject({ sourceChanged: 0, missing: 0 });
+
+    // Edit: a reader is refused; a stale start is refused; nothing is written then.
+    const edit = (s: Staff, over: Record<string, unknown> = {}) =>
+      s.post(`${TP}/review/edit`, {
+        siteId: BV,
+        locale: "nl",
+        key: item.key,
+        text: `${item.source} (NL edited)`.slice(0, item.maxLength ?? 200),
+        currentHash: item.currentHash,
+        ...over,
+      });
+    expectError(await edit(bvReader), 403, "FORBIDDEN");
+    expectError(await edit(root, { currentHash: "0".repeat(64) }), 409, "CONFLICT_STATE", {
+      path: "currentHash",
+      rule: "stale",
+    });
+    expectError(await edit(root, { text: "x".repeat(5000) }), 400, "VALIDATION_FAILED");
+    expectError(await edit(root, { key: `legal:${randomUUID()}:text` }), 400, "VALIDATION_FAILED");
+    const ok = await edit(root);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(TranslationReviewEditResponseSchema.parse(ok.body)).toEqual({
+      status: "update",
+      rule: null,
+      marked: false,
+    });
+    r = await review();
+    const afterEdit = r.items.find((i) => i.key === item.key)!;
+    expect(afterEdit).toMatchObject({ state: "pending", edited: true });
+    expect(afterEdit.current).toBe(`${item.source} (NL edited)`.slice(0, item.maxLength ?? 200));
+
+    // Save and mark in one step: the mark records the text the reviewer saw (no longer "edited").
+    const both = await edit(root, {
+      text: `${item.source} (NL final)`.slice(0, item.maxLength ?? 200),
+      currentHash: afterEdit.currentHash,
+      markReviewed: true,
+    });
+    expect(TranslationReviewEditResponseSchema.parse(both.body)).toMatchObject({ marked: true });
+    r = await review();
+    expect(r.items.find((i) => i.key === item.key)).toMatchObject({
+      state: "reviewed",
+      edited: false,
+      sourceChanged: false,
+      reviewedBy: { id: root.userId },
+    });
+    expect((await lastAudit("translation.review_marked"))?.metadata).toMatchObject({
+      marked: 1,
+      skipped: 0,
+    });
+
+    // A source that changed since the draft: shown per text; marking records today's source.
+    await owner.translationReviewMark.updateMany({
+      where: { siteId: BV, locale: "nl", unitKey: item.key },
+      data: { sourceHash: "0".repeat(64), reviewedAt: null, reviewedById: null },
+    });
+    r = await review();
+    expect(r.items.find((i) => i.key === item.key)).toMatchObject({
+      sourceChanged: true,
+      state: "pending",
+    });
+    expect(r.counts.sourceChanged).toBe(1);
+    const m = await root.post(`${TP}/review/mark-reviewed`, {
+      siteId: BV,
+      locale: "nl",
+      keys: [item.key],
+    });
+    expect(TranslationReviewMarkResponseSchema.parse(m.body).marked).toBe(1);
+    r = await review();
+    expect(r.items.find((i) => i.key === item.key)?.sourceChanged).toBe(false);
+
+    // Reviewing never publishes; the page's publication state follows the CMS publication.
+    const page = r.entities.find((e) => e.type === "cms_page" && e.id === item.entityId);
+    expect(page?.type).toBe("cms_page");
+    if (page?.type === "cms_page" && page.pageId) {
+      expect(page.publication).not.toBe("published");
+      const asPublisher = TranslationReviewResponseSchema.parse(
+        (await bvPublisher.get(`${TP}/review?siteId=${BV}&locale=nl`)).body,
+      );
+      expect(asPublisher.canPublish.cms).toBe(true);
+      const pub = await bvPublisher.post(`/pages/${page.pageId}/publish`, {
+        version: page.draftVersion,
+      });
+      // The test page's draft may not be publishable (section content of earlier sections):
+      // then nothing changed; otherwise the review shows it live.
+      expect([200, 409], JSON.stringify(pub.body).slice(0, 500)).toContain(pub.status);
+      r = await review();
+      expect(
+        r.entities.find((e) => e.type === "cms_page" && e.id === item.entityId)?.publication,
+      ).toBe(pub.status === 200 ? "published" : page.publication);
+    }
+
+    // A reader sees the list but may neither mark nor publish.
+    const asReader = await bvReader.get(`${TP}/review?siteId=${BV}&locale=nl`);
+    expect(asReader.status).toBe(200);
+    const rr = TranslationReviewResponseSchema.parse(asReader.body);
+    expect(rr.canPublish).toEqual({ cms: false, listing: false });
+    expect(rr.canMark.cms).toBe(false);
   });
 
   it("keeps the marks away from the API role's deletes and from other sites", async () => {

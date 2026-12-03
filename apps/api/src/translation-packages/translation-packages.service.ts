@@ -41,12 +41,19 @@ import {
   TRANSLATION_UNIT_STATUSES,
   TranslationExportQuerySchema,
   TranslationImportRequestSchema,
+  TranslationReviewEditRequestSchema,
   TranslationReviewMarkRequestSchema,
   TranslationReviewQuerySchema,
   TRANSLATION_UNIT_KINDS,
+  parseStoredSnapshot,
   parseTranslationUnitKey,
+  snapshotLocaleTexts,
   translationUnitType,
+  type SnapshotLocaleTexts,
   type TranslationImportReport,
+  type TranslationReviewEditResponse,
+  type TranslationReviewEntity,
+  type TranslationUnit,
   type TranslationReviewItem,
   type TranslationReviewMarkResponse,
   type TranslationReviewResponse,
@@ -337,7 +344,12 @@ export class TranslationPackagesService {
 
   // --- NL-1 (DP-431): review marks of AI drafts -------------------------------------------------
 
-  /** The AI drafts of a site's language with their review state (kinds the caller may read). */
+  /**
+   * The AI drafts of a site's language with their review state (kinds the caller may read).
+   * ML-ADMIN-D (D2/D5/D6): each with its source and stored text side by side, whether its source
+   * changed since, who imported and reviewed it; plus the publication state of the CMS pages and
+   * listings the drafts belong to.
+   */
   async review(
     ctx: RequestContext,
     query: Record<string, unknown>,
@@ -356,30 +368,34 @@ export class TranslationPackagesService {
     const kinds = TRANSLATION_UNIT_KINDS.filter((k) =>
       (types as readonly TranslationPackageType[]).includes(translationUnitType(k)),
     );
-    const [marks, cms, catalog, ui] = await Promise.all([
+    const [marks, live] = await Promise.all([
       db.translationReviewMark.findMany({
         where: { siteId, locale: input.locale, kind: { in: [...kinds] } },
         orderBy: [{ kind: "asc" }, { unitKey: "asc" }],
       }),
-      types.includes("cms") ? exportCms(db, env) : Promise.resolve({ pages: [], units: [] }),
-      types.includes("catalog") ? exportCatalog(db, env) : Promise.resolve([]),
-      types.includes("ui") ? exportUi(db, uiEnv(env)) : Promise.resolve([]),
+      liveUnits(db, env, types),
     ]);
-    const live = new Map([...cms.units, ...catalog, ...ui].map((u) => [u.key, u]));
+    const names = await a.staffNames([
+      ...new Set(marks.flatMap((m) => [m.importedById, m.reviewedById ?? m.importedById])),
+    ]);
+    const actor = (id: string | null) => (id ? { id, name: names.get(id) ?? "Staff user" } : null);
     const byKind = Object.fromEntries(
       kinds.map((k) => [k, { pending: 0, reviewed: 0 }]),
     ) as TranslationReviewResponse["byKind"];
-    const counts = { pending: 0, reviewed: 0, edited: 0 };
+    const counts = { pending: 0, reviewed: 0, edited: 0, sourceChanged: 0, missing: 0 };
     const items: TranslationReviewItem[] = marks.map((m) => {
       const unit = live.get(m.unitKey);
       const now = norm(unit?.current ?? null);
       const edited = !!unit && (now === null ? true : textHash(now) !== m.targetHash);
+      const sourceChanged = !!unit && unit.sourceHash !== m.sourceHash;
       const state = m.reviewedAt ? "reviewed" : "pending";
       const kind = m.kind as TranslationUnitKind;
       byKind[kind] = byKind[kind] ?? { pending: 0, reviewed: 0 };
       byKind[kind][state] += 1;
       counts[state] += 1;
       if (edited && state === "pending") counts.edited += 1;
+      if (sourceChanged) counts.sourceChanged += 1;
+      if (!unit) counts.missing += 1;
       return {
         key: m.unitKey,
         kind,
@@ -392,6 +408,14 @@ export class TranslationPackagesService {
         missing: !unit,
         importedAt: m.importedAt.toISOString(),
         reviewedAt: m.reviewedAt?.toISOString() ?? null,
+        source: unit?.source ?? null,
+        current: unit?.current ?? null,
+        currentHash: unit?.currentHash ?? null,
+        maxLength: unit?.maxLength ?? null,
+        multiline: unit?.multiline ?? false,
+        sourceChanged,
+        importedBy: actor(m.importedById),
+        reviewedBy: actor(m.reviewedById),
       };
     });
     const canMark = Object.fromEntries(
@@ -400,53 +424,332 @@ export class TranslationPackagesService {
         return [k, a.allows(e.permission, targetOf(e, siteId))];
       }),
     ) as TranslationReviewResponse["canMark"];
-    return { siteId, locale: input.locale, counts, byKind, canMark, items };
+    const canPublish = {
+      cms: a.allows("content:publish", target),
+      listing: a.allows("product:publish", target),
+    };
+    const entities = await reviewEntities(db, siteId, input.locale, items);
+    return {
+      siteId,
+      locale: input.locale,
+      sourceLocale: env.defaultLocale,
+      counts,
+      byKind,
+      canMark,
+      canPublish,
+      items,
+      entities,
+    };
   }
 
-  /** Mark pending AI drafts reviewed (edit permission of every key's kind; one audit event). */
-  async markReviewed(ctx: RequestContext, body: unknown): Promise<TranslationReviewMarkResponse> {
-    const a = await this.access.begin(ctx);
-    const input = parseBody(TranslationReviewMarkRequestSchema, body);
-    const siteId = input.siteId.toLowerCase();
+  /** The edit permission of every kind of `keys` (403 before anything is read). */
+  private static async requireEdit(
+    a: StaffAccess,
+    siteId: string,
+    keys: readonly string[],
+  ): Promise<{ kinds: Set<TranslationUnitKind>; edits: Map<string, Edit> }> {
     const kinds = new Set<TranslationUnitKind>();
-    for (const key of input.keys) {
+    for (const key of keys) {
       const parsed = parseTranslationUnitKey(key);
       if (parsed) kinds.add(parsed.kind);
     }
     const edits = new Map<string, Edit>();
     for (const k of kinds) edits.set(EDIT_OF[k].permission, EDIT_OF[k]);
     for (const e of edits.values()) {
-      const target =
-        e.scope === "site"
-          ? ({ scope: "site", siteId } as const)
-          : ({ scope: "platform" } as const);
-      await a.require(e.permission, target, { type: RESOURCE, id: null });
+      // ML-ADMIN-D: as the import — a sensitive permission (site:manage) wants a fresh step-up.
+      if (a.refusal(e.permission, targetOf(e, siteId)) === "mfa_required") {
+        await a.denied(e.permission, { type: RESOURCE, id: null }, "mfa_required");
+        throw new ApiError("AUTH_STEP_UP_REQUIRED");
+      }
+      await a.require(e.permission, targetOf(e, siteId), { type: RESOURCE, id: null });
     }
     if (!a.sites.some((s) => s.id === siteId)) throw new ApiError("NOT_FOUND");
-    const db = a.db({ siteIds: [siteId], includePlatform: false });
-    const now = this.clock.now();
-    return db.$transaction(async (tx) => {
-      const done = await tx.translationReviewMark.updateMany({
-        where: {
+    return { kinds, edits };
+  }
+
+  /**
+   * Mark pending AI drafts reviewed (edit permission of every key's kind; one audit event).
+   * ML-ADMIN-D (D3): the mark records the source and the text the reviewer saw; a key whose text
+   * no longer exists (missing) is not marked.
+   */
+  async markReviewed(ctx: RequestContext, body: unknown): Promise<TranslationReviewMarkResponse> {
+    const a = await this.access.begin(ctx);
+    const input = parseBody(TranslationReviewMarkRequestSchema, body);
+    const siteId = input.siteId.toLowerCase();
+    const { kinds, edits } = await TranslationPackagesService.requireEdit(a, siteId, input.keys);
+    const env = await TranslationPackagesService.env(a, siteId, input.locale);
+    const db = a.db({ siteIds: [siteId], includePlatform: true });
+    const types = [...new Set([...kinds].map(translationUnitType))];
+    const live = await liveUnits(db, env, types);
+    const marked = await markWithLive(a, {
+      siteId,
+      locale: input.locale,
+      keys: input.keys,
+      live,
+      kinds,
+      permission: [...edits.keys()][0] ?? "content:edit",
+      now: this.clock.now(),
+    });
+    return { marked };
+  }
+
+  /**
+   * ML-ADMIN-D (D4): correct one AI draft — the import of that one unit (built from today's
+   * export of its part), so every rule of a package import applies; then, if asked, mark it.
+   */
+  async editReviewed(ctx: RequestContext, body: unknown): Promise<TranslationReviewEditResponse> {
+    const a = await this.access.begin(ctx);
+    const input = parseBody(TranslationReviewEditRequestSchema, body);
+    const siteId = input.siteId.toLowerCase();
+    const parsed = parseTranslationUnitKey(input.key);
+    if (!parsed || parsed.kind === "legal") {
+      throw new ApiError("VALIDATION_FAILED", [{ path: "key", rule: "not_reviewable" }]);
+    }
+    const type = translationUnitType(parsed.kind);
+    await TranslationPackagesService.requireRead(a, siteId, [type]);
+    await TranslationPackagesService.requireEdit(a, siteId, [input.key]);
+    const site = a.sites.find((s) => s.id === siteId);
+    if (!site) throw new ApiError("NOT_FOUND");
+    const env = await TranslationPackagesService.env(a, siteId, input.locale);
+    const db = a.db({ siteIds: [siteId], includePlatform: true });
+    const mark = await db.translationReviewMark.findFirst({
+      where: { siteId, locale: input.locale, unitKey: input.key },
+      select: { id: true },
+    });
+    if (!mark) throw new ApiError("NOT_FOUND");
+    const part =
+      type === "cms"
+        ? await exportCms(db, env)
+        : {
+            pages: [],
+            units:
+              type === "catalog" ? await exportCatalog(db, env) : await exportUi(db, uiEnv(env)),
+          };
+    const unit = part.units.find((u) => u.key === input.key);
+    if (!unit) throw new ApiError("NOT_FOUND");
+    if (unit.currentHash !== input.currentHash) {
+      throw new ApiError("CONFLICT_STATE", [{ path: "currentHash", rule: "stale" }]);
+    }
+    const pkg: TranslationPackage = {
+      format: TRANSLATION_PACKAGE_FORMAT,
+      version: TRANSLATION_PACKAGE_VERSION,
+      site: { id: siteId, key: site.key as TranslationPackage["site"]["key"] },
+      sourceLocale: env.defaultLocale,
+      targetLocale: env.targetLocale,
+      exportedAt: this.clock.now().toISOString(),
+      types: [type],
+      pages: part.pages.filter((p) => p.groupId === parsed.id),
+      units: [{ ...unit, target: input.text }],
+    };
+    const report = await this.run(ctx, { package: pkg }, false);
+    const result = report.units.find((u) => u.key === input.key);
+    const status = result?.status ?? "not_found";
+    const rule = result?.rule ?? null;
+    if (status !== "create" && status !== "update" && status !== "unchanged") {
+      if (status === "conflict") {
+        throw new ApiError("CONFLICT_STATE", [{ path: "text", rule: rule ?? "conflict" }]);
+      }
+      throw new ApiError("VALIDATION_FAILED", [{ path: "text", rule: rule ?? status }]);
+    }
+    let marked = false;
+    if (input.markReviewed) {
+      const after = await liveUnits(db, env, [type]);
+      marked =
+        (await markWithLive(a, {
           siteId,
           locale: input.locale,
-          unitKey: { in: [...new Set(input.keys)] },
-          reviewedAt: null,
-        },
-        data: { reviewedAt: now, reviewedById: a.userId },
-      });
-      if (done.count > 0) {
-        await a.audit(tx, {
-          action: "translation.review_marked",
-          resourceType: RESOURCE,
-          resourceId: null,
-          siteId,
-          permission: [...edits.keys()][0] ?? "content:edit",
-          metadata: { locale: input.locale, marked: done.count, kinds: [...kinds].sort() },
-        });
-      }
-      return { marked: done.count };
+          keys: [input.key],
+          live: after,
+          kinds: new Set([parsed.kind]),
+          permission: EDIT_OF[parsed.kind].permission,
+          now: this.clock.now(),
+        })) > 0;
+    }
+    return { status, rule, marked };
+  }
+}
+
+/** Today's units of the parts `types` names, by key (what the review compares the marks with). */
+async function liveUnits(
+  db: CmsDb,
+  env: CmsEnv,
+  types: readonly TranslationPackageType[],
+): Promise<Map<string, TranslationUnit>> {
+  const [cms, catalog, ui] = await Promise.all([
+    types.includes("cms") ? exportCms(db, env) : Promise.resolve({ pages: [], units: [] }),
+    types.includes("catalog") ? exportCatalog(db, env) : Promise.resolve([]),
+    types.includes("ui") ? exportUi(db, uiEnv(env)) : Promise.resolve([]),
+  ]);
+  return new Map([...cms.units, ...catalog, ...ui].map((u) => [u.key, u]));
+}
+
+/**
+ * ML-ADMIN-D (D3): marks the pending `keys` that still exist reviewed, recording the source and
+ * the text the reviewer saw; one audit event (counts and kinds, never a text).
+ */
+async function markWithLive(
+  a: StaffAccess,
+  input: {
+    siteId: string;
+    locale: string;
+    keys: readonly string[];
+    live: Map<string, TranslationUnit>;
+    kinds: Set<TranslationUnitKind>;
+    permission: string;
+    now: Date;
+  },
+): Promise<number> {
+  const { siteId, locale, live, now } = input;
+  const db = a.db({ siteIds: [siteId], includePlatform: false });
+  return db.$transaction(async (tx) => {
+    const pending = await tx.translationReviewMark.findMany({
+      where: { siteId, locale, unitKey: { in: [...new Set(input.keys)] }, reviewedAt: null },
+      select: { id: true, unitKey: true },
     });
+    let marked = 0;
+    let skipped = 0;
+    for (const m of pending) {
+      const unit = live.get(m.unitKey);
+      const text = unit ? norm(unit.current) : null;
+      if (!unit || text === null) {
+        skipped += 1;
+        continue;
+      }
+      // An interface text is compared exactly (as the import stores it).
+      const shown = unit.kind === "ui" ? (unit.current as string) : text;
+      const done = await tx.translationReviewMark.updateMany({
+        where: { id: m.id, reviewedAt: null },
+        data: {
+          reviewedAt: now,
+          reviewedById: a.userId,
+          sourceHash: unit.sourceHash,
+          targetHash: textHash(shown),
+        },
+      });
+      marked += done.count;
+    }
+    if (marked > 0) {
+      await a.audit(tx, {
+        action: "translation.review_marked",
+        resourceType: RESOURCE,
+        resourceId: null,
+        siteId,
+        permission: input.permission,
+        metadata: { locale, marked, skipped, kinds: [...input.kinds].sort() },
+      });
+    }
+    return marked;
+  });
+}
+
+/**
+ * ML-ADMIN-D (D6): the publication state, in `locale`, of the CMS pages and listings the drafts
+ * belong to. A CMS page: live when its publication is PUBLISHED, with changes when its draft
+ * version is newer than the published revision's. A listing: live when its PUBLISHED snapshot has
+ * texts in `locale`, with changes when a listing text of the review differs from them.
+ */
+async function reviewEntities(
+  db: CmsDb,
+  siteId: string,
+  locale: string,
+  items: readonly TranslationReviewItem[],
+): Promise<TranslationReviewEntity[]> {
+  const groupIds = [...new Set(items.filter((i) => i.kind === "cms").map((i) => i.entityId))];
+  const listingIds = [...new Set(items.filter((i) => i.kind === "listing").map((i) => i.entityId))];
+  const label = (entityId: string) =>
+    (items.find((i) => i.entityId === entityId && i.context)?.context ?? entityId).slice(0, 200);
+  const out: TranslationReviewEntity[] = [];
+  if (groupIds.length) {
+    const pages = await db.cmsPage.findMany({
+      where: { siteId, locale, translationGroupId: { in: groupIds } },
+      select: { id: true, title: true, version: true, translationGroupId: true },
+    });
+    // Publications and their revisions are read on their own (site scope: no nested to-one).
+    const pubs = pages.length
+      ? await db.cmsPagePublication.findMany({
+          where: { siteId, pageId: { in: pages.map((p) => p.id) } },
+          select: { pageId: true, status: true, version: true, revisionId: true },
+        })
+      : [];
+    const revisions = pubs.length
+      ? await db.cmsPageRevision.findMany({
+          where: { siteId, id: { in: pubs.map((p) => p.revisionId) } },
+          select: { id: true, pageVersion: true },
+        })
+      : [];
+    for (const g of groupIds) {
+      const p = pages.find((x) => x.translationGroupId === g);
+      const pubRow = p ? pubs.find((x) => x.pageId === p.id) : undefined;
+      const live =
+        pubRow?.status === "PUBLISHED"
+          ? revisions.find((r) => r.id === pubRow.revisionId)
+          : undefined;
+      out.push({
+        type: "cms_page",
+        id: g,
+        pageId: p?.id ?? null,
+        label: (p?.title ?? label(g)).slice(0, 200),
+        publication: !live
+          ? "not_published"
+          : live.pageVersion === p?.version
+            ? "published"
+            : "changes",
+        draftVersion: p?.version ?? null,
+        publicationVersion: pubRow?.version ?? null,
+      });
+    }
+  }
+  if (listingIds.length) {
+    const [listings, pubs] = await Promise.all([
+      db.productSiteListing.findMany({
+        where: { siteId, id: { in: listingIds } },
+        select: { id: true, productId: true },
+      }),
+      db.productPublication.findMany({
+        where: { siteId, listingId: { in: listingIds }, status: "PUBLISHED" },
+        select: { listingId: true, snapshot: true },
+      }),
+    ]);
+    for (const l of listings) {
+      const pub = pubs.find((p) => p.listingId === l.id);
+      const snap = pub ? parseStoredSnapshot(pub.snapshot) : null;
+      const texts = snap ? snapshotLocaleTexts(snap, locale) : null;
+      const own = items.filter((i) => i.kind === "listing" && i.entityId === l.id);
+      out.push({
+        type: "listing",
+        id: l.id,
+        productId: l.productId,
+        label: label(l.id),
+        publication: !texts
+          ? "not_published"
+          : own.every((i) => i.missing || norm(i.current) === norm(liveListingText(texts, i.field)))
+            ? "published"
+            : "changes",
+      });
+    }
+  }
+  return out;
+}
+
+/** The text of a listing field (package field name) in a snapshot's language. */
+function liveListingText(t: SnapshotLocaleTexts, field: string): string | null {
+  switch (field) {
+    case "title":
+      return t.name;
+    case "summary":
+      return t.summary;
+    case "description":
+      return t.description;
+    case "seo.title":
+      return t.seo.title;
+    case "seo.description":
+      return t.seo.description;
+    case "seo.ogTitle":
+      return t.seo.ogTitle;
+    case "seo.ogDescription":
+      return t.seo.ogDescription;
+    default:
+      return null;
   }
 }
 
