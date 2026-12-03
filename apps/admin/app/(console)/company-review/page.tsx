@@ -24,7 +24,7 @@ import {
 } from "../../../components/ui";
 import { flattenTree } from "../../../lib/catalog-view";
 import { getTranslator } from "../../../lib/i18n/server";
-import { statusLabel } from "../../../lib/proposals-view";
+import { canOpenCompanyReview, statusLabel } from "../../../lib/proposals-view";
 import {
   filterProposals,
   readReviewFilters,
@@ -76,7 +76,11 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
   const t = await getTranslator();
   const query = await searchParams;
   const context = await serverRead(`${CATALOG}/proposals/context`, ProposalContextResponseSchema);
-  const sites = context.ok ? context.data.sites.filter((s) => s.canRead) : [];
+  // RBAC-1a fix: without product_proposal:review or product:edit on any site the list is never read.
+  const sites =
+    context.ok && canOpenCompanyReview(context.data)
+      ? context.data.sites.filter((s) => s.canRead)
+      : [];
   if (sites.length === 0) {
     return (
       <div className="space-y-8">

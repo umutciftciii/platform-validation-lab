@@ -6,6 +6,7 @@ import {
   ProductDocumentListResponseSchema,
   ProductImageListResponseSchema,
   ProductSpecsResponseSchema,
+  ProposalContextResponseSchema,
   ProposalResponseSchema,
   type ReviewItemKind,
 } from "@dream/contracts";
@@ -34,9 +35,10 @@ import {
   ReviewTabs,
 } from "../../../../components/catalog/review-tabs";
 import { Icon } from "../../../../components/icons";
-import { ErrorState, Panel } from "../../../../components/ui";
+import { EmptyState, ErrorState, Panel } from "../../../../components/ui";
 import { getAdminLocale, getTranslator } from "../../../../lib/i18n/server";
 import {
+  canOpenCompanyReview,
   COMPANY_REVIEW_PATH,
   decisionBlockedText,
   statusHint,
@@ -80,6 +82,18 @@ export default async function CompanyReviewProductPage({
     href: `${COMPANY_REVIEW_PATH}${site ? `?site=${encodeURIComponent(site)}` : ""}`,
     label: t("companyReview.allProposals"),
   };
+  // RBAC-1a fix: the screen's rule (review or edit on a site) before any proposal is read.
+  const context = await serverRead(`${CATALOG}/proposals/context`, ProposalContextResponseSchema);
+  if (!canOpenCompanyReview(context.ok ? context.data : null)) {
+    return (
+      <div className="space-y-8">
+        <PageHeader icon="inbox" title={t("companyReview.title")} />
+        <EmptyState icon="shield" title={t("companyReview.list.noAccessTitle")}>
+          {t("companyReview.list.noAccessText")}
+        </EmptyState>
+      </div>
+    );
+  }
   const res = await serverRead(`${CATALOG}/proposals/${id}`, ProposalResponseSchema);
   if (!res.ok && res.status === 404) notFound();
   if (!res.ok) {

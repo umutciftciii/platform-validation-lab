@@ -954,7 +954,8 @@ export function ResearchNotes({
   t,
 }: {
   proposal: Proposal;
-  reviewHref: string;
+  /** Null when the user may not open the company review (RBAC-1a fix): no link then. */
+  reviewHref: string | null;
   t: Translate;
 }) {
   const { items, sources } = proposal.reviewData;
@@ -976,13 +977,15 @@ export function ResearchNotes({
             sources: t("companyReview.count.sources", { count: sources.length }),
           })}
         </p>
-        <a
-          href={reviewHref}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-petrol-strong underline underline-offset-2"
-        >
-          {t("companyReview.notes.open")}
-          <Icon name="chevron" size={14} />
-        </a>
+        {reviewHref ? (
+          <a
+            href={reviewHref}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-petrol-strong underline underline-offset-2"
+          >
+            {t("companyReview.notes.open")}
+            <Icon name="chevron" size={14} />
+          </a>
+        ) : null}
       </div>
       {held > 0 ? (
         <p

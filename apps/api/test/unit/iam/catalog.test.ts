@@ -321,6 +321,17 @@ describe("RBAC-1a admin screens", () => {
       "companyReview",
     ]);
     expect(opens("sales_crm_user")).toEqual(["leads", "crm"]);
+    // RBAC-1a (PR #240): the company review needs product_proposal:review or product:edit;
+    // product:read alone (read_only, content_editor, product_publisher) does not open it.
+    expect(opens("product_editor")).toContain("companyReview");
+    expect(opens("site_admin")).toContain("companyReview");
+    for (const role of [
+      "read_only",
+      "content_editor",
+      "product_publisher",
+      "platform_product_manager",
+    ])
+      expect(opens(role), role).not.toContain("companyReview");
     expect(opens("ai_viewer")).toEqual([]);
   });
 });

@@ -6,11 +6,15 @@
 // the decision form needs a reason to request changes, and a user who cannot decide is told why;
 // a review-only user is limited to the company review.
 import { renderToStaticMarkup } from "./support/en-baseline-render";
+// RBAC-1a fix: its own renders are not part of the recorded EN baseline (no recording changes).
+import { renderToStaticMarkup as plainRender } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { changeRequestProblem } from "../components/catalog/proposal-decision";
-import { reviewOnlyAllows } from "../lib/proposals-view";
+import { canOpenCompanyReview, reviewOnlyAllows } from "../lib/proposals-view";
 
 const reads = new Map<string, unknown>();
+/** RBAC-1a fix: every admin API path the pages read, in order. */
+const calls: string[] = [];
 
 // ML-12a: the pages read the console language from the cookie (none here: English).
 vi.mock("next/headers", () => ({
@@ -19,6 +23,7 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("../lib/server-api", () => ({
   serverRead: async (path: string, schema: { parse(v: unknown): unknown }) => {
+    calls.push(path);
     if (!reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
     return { ok: true, data: schema.parse(reads.get(path)) };
   },
@@ -762,5 +767,149 @@ describe("decision rules and review-only paths", () => {
     "/company-reviews",
   ])("sends a review-only user away from %s", (p) => {
     expect(reviewOnlyAllows(p)).toBe(false);
+  });
+});
+
+/**
+ * RBAC-1a fix (staging acceptance, 2 FAIL; owner decision on PR #240): /company-review needs
+ * product_proposal:review or product:edit on at least one site — the rule of
+ * ADMIN_SCREENS.companyReview that also drives the menu. A user who only reads products
+ * (read_only, content_editor, product_publisher, platform_product_manager) gets the console's
+ * "no access" state from the server, on the list and on a product's review, and the proposals are
+ * never read for them. A product editor opens it to revise the text (DP-191), never to decide.
+ */
+describe("RBAC-1a fix: who may open the company review", () => {
+  const CORP = "0190f2a1-0000-7000-8000-0000000000c1";
+  const site = (id: string, key: "BV" | "CORPORATE", canReview: boolean, canRevise = false) => ({
+    id,
+    key,
+    name: key === "BV" ? "Dream Petroleum BV" : "Dream Petroleum",
+    canRead: true,
+    canReview,
+    canRevise,
+  });
+  const ROLES = {
+    // product:read on every site, neither product_proposal:review nor product:edit.
+    read_only: [site(BV, "BV", false), site(CORP, "CORPORATE", false)],
+    content_editor: [site(BV, "BV", false), site(CORP, "CORPORATE", false)],
+    product_publisher: [site(BV, "BV", false)], // product:read + product:publish
+    platform_product_manager: [site(BV, "BV", false), site(CORP, "CORPORATE", false)],
+    // product:edit on BV (canRevise), no product_proposal:review.
+    product_editor: [site(BV, "BV", false, true)],
+    // site_admin of BV only (product_proposal:review on BV).
+    "siteadmin-bv": [site(BV, "BV", true, true)],
+    // platform roles: review on both sites.
+    super_admin: [site(BV, "BV", true, true), site(CORP, "CORPORATE", true, true)],
+  } as const;
+  const as = (role: keyof typeof ROLES) =>
+    reads.set(`${C}/proposals/context`, { sites: ROLES[role], reviewOnly: false });
+  // Not compared with the EN baseline: every recorded render above stays as it was.
+  const listPage = async (query: Record<string, string> = {}) =>
+    plainRender(await ListPage({ searchParams: Promise.resolve(query) } as never));
+  const detailPage = async (id: string, query: Record<string, string> = {}) =>
+    plainRender(
+      await DetailPage({
+        params: Promise.resolve({ id }),
+        searchParams: Promise.resolve(query),
+      } as never),
+    );
+  const proposalReads = () =>
+    calls.filter((p) => p.startsWith(`${C}/proposals`) && p !== `${C}/proposals/context`);
+
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  const DENIED = [
+    "read_only",
+    "content_editor",
+    "product_publisher",
+    "platform_product_manager",
+  ] as const;
+
+  it.each(DENIED)("%s: the list shows no access and never reads the proposals", async (role) => {
+    as(role);
+    const html = await listPage();
+    expect(html).toContain("No access to the company review");
+    expect(html).not.toContain("G2-HVI-6");
+    expect(html).not.toContain("data-proposal-list");
+    expect(proposalReads()).toEqual([]);
+  });
+
+  it.each(DENIED)(
+    "%s: a product's review by direct URL shows no access and never reads the proposal",
+    async (role) => {
+      as(role);
+      for (const tab of [undefined, ...TABS]) {
+        const html = await detailPage(P1, tab ? { site: "bv", tab } : {});
+        expect(html).toContain("No access to the company review");
+        expect(html).not.toContain("Group II Base Oil HVI 6");
+        expect(html).not.toContain('role="tablist"');
+      }
+      expect(proposalReads()).toEqual([]);
+      expect(calls.some((p) => p.startsWith(`${C}/products/`))).toBe(false);
+    },
+  );
+
+  it.each(["siteadmin-bv", "super_admin"] as const)(
+    "%s: opens the list and a product's review",
+    async (role) => {
+      as(role);
+      const list = await listPage();
+      expect(list).not.toContain("No access to the company review");
+      expect(list).toContain("G2-HVI-6");
+      expect(list).toContain(`href="/company-review/${P1}?site=bv"`);
+      const detail = await detailPage(P1);
+      expect(detail).not.toContain("No access to the company review");
+      expect(detail).toContain("Group II Base Oil HVI 6");
+      expect(detail).toContain('role="tablist"');
+    },
+  );
+
+  it("product_editor: opens the list and revises a proposal's text, but never decides", async () => {
+    as("product_editor");
+    const list = await listPage();
+    expect(list).not.toContain("No access to the company review");
+    expect(list).toContain("G2-HVI-6");
+    // What the API answers a product editor (canRevise from product:edit, no decision).
+    reads.set(`${C}/proposals/${P1}`, {
+      ...(reads.get(`${C}/proposals/${P1}`) as object),
+      canRevise: true,
+      canDecide: false,
+      decisionBlocked: "no_permission",
+    });
+    const detail = await detailPage(P1);
+    expect(detail).not.toContain("No access to the company review");
+    expect(detail).toContain("data-proposal-editor");
+    expect(detail).toContain('name="summary"');
+    expect(detail).toContain('data-decision-blocked="no_permission"');
+    expect(detail).not.toContain(">Approve<");
+    expect(detail).not.toContain(">Request changes<");
+  });
+
+  it("a failed access read denies (deny by default)", async () => {
+    reads.delete(`${C}/proposals/context`);
+    expect(await listPage()).toContain("No access to the company review");
+    expect(await detailPage(P1)).toContain("No access to the company review");
+    expect(proposalReads()).toEqual([]);
+  });
+
+  it("follows the screen rule: review or edit on at least one site", () => {
+    const ctx = (sites: readonly ReturnType<typeof site>[]) => ({
+      sites: [...sites],
+      reviewOnly: false,
+    });
+    expect(canOpenCompanyReview(null)).toBe(false);
+    expect(canOpenCompanyReview(ctx([]))).toBe(false);
+    expect(canOpenCompanyReview(ctx(ROLES.read_only))).toBe(false);
+    expect(canOpenCompanyReview(ctx(ROLES.content_editor))).toBe(false);
+    expect(canOpenCompanyReview(ctx(ROLES.product_publisher))).toBe(false);
+    expect(canOpenCompanyReview(ctx(ROLES.platform_product_manager))).toBe(false);
+    expect(canOpenCompanyReview(ctx(ROLES.product_editor))).toBe(true);
+    expect(canOpenCompanyReview(ctx(ROLES["siteadmin-bv"]))).toBe(true);
+    expect(canOpenCompanyReview(ctx(ROLES.super_admin))).toBe(true);
+    expect(canOpenCompanyReview(ctx([site(BV, "BV", false), site(CORP, "CORPORATE", true)]))).toBe(
+      true,
+    );
   });
 });

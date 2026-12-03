@@ -38,7 +38,10 @@ export const ADMIN_SCREENS: Readonly<Record<AdminScreenId, AdminScreenRule>> = {
   translations: { anyOf: ["content:read", "product:read", "legal_text:edit"] },
   // DP-209: pages with content:read, products with product:read.
   seo: { anyOf: ["content:read", "product:read"] },
-  companyReview: { anyOf: ["product_proposal:review"] },
+  // RBAC-1a (owner decision, PR #240): reviewers decide; product editors (product:edit) revise the
+  // proposed text there (DP-191). product:read alone does not open it; the API keeps deciding who
+  // may approve or request changes (product_proposal:review only).
+  companyReview: { anyOf: ["product_proposal:review", "product:edit"] },
   leads: { anyOf: ["lead:read"] },
   crm: { anyOf: ["crm:read"] },
   sites: { anyOf: ["site:read"] },

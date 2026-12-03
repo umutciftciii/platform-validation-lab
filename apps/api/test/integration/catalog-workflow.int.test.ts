@@ -1890,7 +1890,20 @@ describe("10. DP-171 content proposals", () => {
       canRead: false,
       canReview: false,
     });
-    expect((await ctx(bvEditor)).reviewOnly).toBe(false);
+    const editor = await ctx(bvEditor);
+    expect(editor.reviewOnly).toBe(false);
+    // RBAC-1a (PR #240): a product editor revises (opens the company review), never reviews.
+    expect(editor.sites.find((x) => x.id === BV)).toMatchObject({
+      canRead: true,
+      canReview: false,
+      canRevise: true,
+    });
+    const reader = await ctx(bvReader);
+    expect(reader.sites.find((x) => x.id === BV)).toMatchObject({
+      canRead: true,
+      canReview: false,
+      canRevise: false,
+    });
     expect((await ctx(bvReader)).reviewOnly).toBe(false);
     expect((await ctx(root)).reviewOnly).toBe(false);
     const none = await ctx(nobody);
@@ -1969,6 +1982,17 @@ describe("10. DP-171 content proposals", () => {
       409,
       "CONFLICT_STATE",
     );
+    // RBAC-1a (PR #240): product:edit opens the company review to revise, never to decide.
+    for (const who of [bvEditor, bvReader])
+      for (const action of ["approve", "request-changes"] as const)
+        expectError(
+          await who.post(`/proposals/${proposalId}/${action}`, {
+            version: 3,
+            comment: "Not mine to decide.",
+          }),
+          403,
+          "FORBIDDEN",
+        );
     const ok = await companyBv.post(`/proposals/${proposalId}/approve`, { version: 3 });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     const approved = ProposalResponseSchema.parse(ok.body);
