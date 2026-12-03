@@ -179,3 +179,33 @@ describe("format", () => {
     expect(initials("umut")).toBe("U");
   });
 });
+
+describe("RBAC-1a: the menu follows the screens of the session", () => {
+  const hrefs = (features: Parameters<typeof navGroupsFor>[2]) =>
+    navGroupsFor(false, false, features).flatMap((g) => g.items.map((i) => i.href));
+
+  it("hides the screens the user may not open; always-open items stay", () => {
+    const shown = hrefs({ screens: ["content", "products", "translations", "seo"] });
+    expect(shown).toEqual(["/", "/content", "/products", "/translations", "/seo", "/settings"]);
+    for (const hidden of ["/leads", "/crm", "/staff", "/audit", "/sites", "/company-review"])
+      expect(shown).not.toContain(hidden);
+  });
+
+  it("a sales user sees leads and CRM, not the content screens", () => {
+    expect(hrefs({ screens: ["leads", "crm"] })).toEqual(["/", "/leads", "/crm", "/settings"]);
+  });
+
+  it("an older API without screens hides nothing (as before)", () => {
+    expect(hrefs({})).toEqual(hrefs({ screens: undefined }));
+    expect(hrefs({})).toContain("/leads");
+  });
+
+  it("the system owner keeps the owner console; the screen rule still applies to listed screens", () => {
+    const owner = navGroupsFor(true, false, { screens: ["content"] }).flatMap((g) =>
+      g.items.map((i) => i.href),
+    );
+    expect(owner).toContain("/content");
+    expect(owner).not.toContain("/leads");
+    expect(owner.some((h) => h.startsWith("/owner"))).toBe(true);
+  });
+});

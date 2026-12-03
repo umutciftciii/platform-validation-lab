@@ -5741,3 +5741,41 @@ describe("DP-307: provider terms checked again at dispatch", () => {
     expect(await mismatches()).toBe(0);
   });
 });
+
+// RBAC-1a (DP-433): the session names the admin screens the user may open; the menu hides the
+// others. Presentation only — a hidden screen's routes still answer 403 on their own.
+describe("RBAC-1a: admin screens in the staff session", () => {
+  const screensOf = async (who: Staff) => {
+    const token = (who as unknown as { token: string }).token;
+    const res = await parse(
+      await fetch(`${base}/api/v1/auth/staff/session`, {
+        headers: {
+          "x-dp-proxy-key": TEST_KEYS.admin,
+          "x-dp-client-ip": "10.20.30.41",
+          cookie: `__Host-dp_admin_session=${token}`,
+        },
+      }),
+    );
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return (res.body as { features?: { screens?: string[] } }).features?.screens;
+  };
+
+  it("a super admin opens every listed screen; a content editor only content, products, translations and SEO", async () => {
+    expect(await screensOf(admin2)).toEqual([
+      "content",
+      "products",
+      "translations",
+      "seo",
+      "companyReview",
+      "leads",
+      "crm",
+      "sites",
+      "staff",
+      "audit",
+    ]);
+    // content_editor reads products too (product:read, matrix).
+    expect(await screensOf(editor)).toEqual(["content", "products", "translations", "seo"]);
+    // The hidden screens stay closed on the API side as before.
+    expectError(await editor.call("GET", "/staff"), 403, "FORBIDDEN");
+  });
+});

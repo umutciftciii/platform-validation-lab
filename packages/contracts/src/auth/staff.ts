@@ -4,6 +4,7 @@
  * Single-use tokens travel in JSON bodies only, never in a URL path or query (NT-K4).
  */
 import { z } from "zod";
+import { AdminScreenIdSchema } from "../admin/screens.js";
 import {
   CredentialTokenSchema,
   PasswordSchema,
@@ -71,6 +72,11 @@ export const StaffSessionResponseSchema = z.strictObject({
        * connects there; false hides its panel and pages. The API answers 404 while off.
        */
       calendarSync: z.boolean().optional(),
+      /**
+       * RBAC-1a (DP-433): the admin screens of ADMIN_SCREENS the user may open (holds one of their
+       * permissions). The menu hides the others. Missing (older API) = no filtering.
+       */
+      screens: z.array(AdminScreenIdSchema).max(32).optional(),
     })
     .optional(),
 });
