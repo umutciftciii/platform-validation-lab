@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@dream/contracts": "workspace:*",
+    "@dream/ui": "workspace:*",
     "motion": "14.9.1",
     "next": "16.4.5",
     "react": "19.3.0",

@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   // slash) and collapses it with the redirect of the slash-less address into one hop.
   skipTrailingSlashRedirect: true,
   partialPrefetching: true,
+  // COOKIE-1: the shared cookie consent (a source package, as in the admin).
+  transpilePackages: ["@dream/ui"],
   experimental: {
     // DP-084: no persistent Turbopack dev cache, see apps/admin/next.config.ts (next dev 16.4
     // reload loop, vercel/next.js#100267). Dev only.

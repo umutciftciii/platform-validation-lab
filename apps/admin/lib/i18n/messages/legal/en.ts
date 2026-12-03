@@ -43,12 +43,14 @@ export const legal = {
         "AI-assisted processing consent (only if the legal review requires consent)",
       INTERNATIONAL_TRANSFER_NOTICE: "International transfer notice",
       INTERNATIONAL_TRANSFER_CONSENT: "International transfer consent (exception only)",
+      COOKIE_POLICY: "Cookie Policy",
     },
     places: {
       PRIVACY_POLICY: "Used on /privacy (BV and corporate site)",
       DOCUMENT_REQUEST_NOTICE: "Used on the document request form (required acknowledgement)",
       CONTACT_NOTICE: "Used on the contact form (shown, no checkbox)",
       MARKETING_CONSENT: "Used on the document request form (optional, unticked)",
+      COOKIE_POLICY: "Used on /cookies (each site its own text; site versions only)",
     },
     usedByOther: "Used by:",
     futureUse: "Prepared for future use — shown nowhere",
@@ -156,6 +158,8 @@ export const legal = {
           "Only {site}'s own versions are changed here. Where the site has none, it shows the shared text (marked “shared”).",
         inherited: "Shared",
         inheritedHint: "No own version for this site: the shared version is shown.",
+        siteOnly:
+          "This text exists only per site (each site its own): choose a site in the scope above to write it.",
         own: "This site's own version",
       },
       production: "Production publishes only texts with a recorded legal approval.",
@@ -230,6 +234,7 @@ export const legal = {
       legal_review_required:
         "Production publishes only texts with a recorded legal approval. Send the draft for approval first.",
       is_current: "This version is already the current one.",
+      site_required: "This text exists only per site. Choose a site in the scope above.",
       not_published: "Only a published version can be restored.",
       has_history:
         "This draft was sent for approval: its approval history is kept, so it cannot be deleted. Change it instead.",

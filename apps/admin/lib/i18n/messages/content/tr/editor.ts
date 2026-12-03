@@ -16,6 +16,90 @@ export const editor: Messages["content"]["editor"] = {
       title: "Özet ve kapak",
       description: "Haber listesinde ve makalenin en üstünde gösterilir.",
     },
+    cookies: {
+      noPreview:
+        "Önizleme yok: siteler yalnızca yayımlanmış çerez ayarlarını okur. Metinleri burada kontrol edip yayımlayın; site bir dakika içinde gösterir.",
+      category: {
+        necessary: "Zorunlu",
+        preferences: "Tercihler",
+        analytics: "Analitik",
+        marketing: "Pazarlama",
+      },
+      consent: {
+        title: "Onay",
+        description:
+          "Ziyaretçiye tercihi bir kez sorulur; aşağıdaki sürüm ya da kullanılan isteğe bağlı kategoriler değişince yeniden sorulur.",
+        revision: "Onay sürümü",
+        revisionHint:
+          "Çerez politikasının kapsamı önemli ölçüde değiştiğinde artırın: yayımlanınca her ziyaretçiye yeniden sorulur.",
+        inUse: "Kullanılan kategoriler (envanterden)",
+        bannerShown:
+          "Site ilk ziyarette çerez çubuğunu gösterir: sorulacak isteğe bağlı bir şey var.",
+        bannerHidden:
+          "Yalnızca zorunlu çerezler: site çerez çubuğu göstermez. Alt bilgideki “Çerez ayarları” yine de listeler.",
+        stored: "Her tercihle birlikte {revision} sürümü olarak saklanır.",
+      },
+      banner: {
+        title: "Çerez çubuğu",
+        description:
+          "İlk ziyarette ekranın altında, eşit üç seçenekle gösterilir: tümünü kabul et, isteğe bağlıları reddet, özelleştir.",
+        heading: "Başlık",
+        text: "Metin",
+      },
+      labels: {
+        title: "Düğmeler ve etiketler",
+        description: "Çubuğun, ayarlar panelinin ve çerez tablosunun bu dildeki sözcükleri.",
+        acceptAll: "Tümünü kabul et",
+        rejectOptional: "İsteğe bağlıları reddet",
+        customize: "Özelleştir",
+        save: "Tercihleri kaydet",
+        alwaysOn: "Her zaman açık (zorunlu)",
+        settings: "Çerez ayarları (panel başlığı ve alt bilgi bağlantısı)",
+        policyLink: "Çerez politikası (bağlantı ve sayfa başlığı)",
+        saved: "Kaydettikten sonraki onay (ekran okuyucular okur)",
+        inventoryTitle: "Çerez tablosunun başlığı",
+        cookieName: "Sütun: çerez",
+        provider: "Sütun: sağlayıcı",
+        duration: "Sütun: süre",
+        purpose: "Sütun: amaç",
+        noOptional: "Yalnızca zorunlu çerez kullanıldığında gösterilen not",
+      },
+      categories: {
+        title: "Kategoriler",
+        description:
+          "İsteğe bağlı kategoriler ziyaretçi açana kadar kapalıdır. Bir kategori yalnızca envanterde çerezi olduğu sürece sunulur.",
+        alwaysOn: "Her zaman açık",
+        offered: "Sunuluyor",
+        notOffered: "Sunulmuyor (çerez yok)",
+        name: "Ad",
+        text: "Açıklama",
+        add: "Kategori ekle: {category}",
+        remove: "{category} kategorisini kaldır (yalnızca hiçbir çerez kullanmıyorsa)",
+      },
+      inventory: {
+        title: "Çerez envanteri",
+        description:
+          "{count} kayıt. Sitenin yerleştirdiği her çerez kendi kategorisiyle burada yer alır; ziyaretçi bir kategoriyi reddedince site o kategorinin birinci taraf çerezlerini siler.",
+        empty: "Henüz çerez eklenmedi.",
+        add: "Çerez ekle",
+        up: "Yukarı taşı",
+        down: "Aşağı taşı",
+        remove: "Çerezi kaldır",
+        name: "Ad",
+        nameHint:
+          "Yalnızca harf, rakam ve _ . - kullanılabilir. “Şununla başlar” seçiliyse bir ailenin ortak başlangıcı (_ga_).",
+        match: "Eşleşme",
+        exact: "Tam ad",
+        prefix: "Şununla başlar",
+        category: "Kategori",
+        provider: "Sağlayıcı",
+        party: "Yerleştiren",
+        first: "Bu site (birinci taraf)",
+        third: "Başka bir alan adı (üçüncü taraf)",
+        duration: "Süre",
+        purpose: "Amaç",
+      },
+    },
     menu: {
       title: "Menü",
       invalid:

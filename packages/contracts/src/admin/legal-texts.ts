@@ -48,6 +48,7 @@ export const LEGAL_DOCUMENT_KEYS = [
   "AI_PROCESSING_CONSENT",
   "INTERNATIONAL_TRANSFER_NOTICE",
   "INTERNATIONAL_TRANSFER_CONSENT",
+  "COOKIE_POLICY",
 ] as const;
 export const LegalDocumentKeySchema = z.enum(LEGAL_DOCUMENT_KEYS);
 export type LegalDocumentKey = (typeof LEGAL_DOCUMENT_KEYS)[number];
@@ -137,7 +138,25 @@ export const LEGAL_DOCUMENTS: Readonly<Record<LegalDocumentKey, LegalDocumentDef
     purposes: ["international_transfer"],
     maxChars: 1_000,
   },
+  // COOKIE-1 (ADR-035): each site's own cookie policy (plain text, paragraphs separated by a blank
+  // line); written as a site version (siteId), never shared, so the two sites' texts never mix.
+  COOKIE_POLICY: {
+    key: "COOKIE_POLICY",
+    kind: "POLICY",
+    title: "Cookie Policy",
+    usedBy: "/cookies (each site its own)",
+    purposes: ["analytics"],
+    maxChars: 20_000,
+  },
 };
+
+/**
+ * COOKIE-1 (ADR-035): texts that exist only as a site's own version (no shared version): the API
+ * refuses a shared draft (`site_required`, also a database CHECK) and the admin offers none.
+ */
+export const SITE_ONLY_LEGAL_DOCUMENTS: readonly LegalDocumentKey[] = ["COOKIE_POLICY"];
+export const legalDocumentSiteOnly = (key: LegalDocumentKey): boolean =>
+  SITE_ONLY_LEGAL_DOCUMENTS.includes(key);
 
 /** The four texts the public forms and the privacy page need, per language (LegalTextSet). */
 export const FORM_LEGAL_DOCUMENTS = [

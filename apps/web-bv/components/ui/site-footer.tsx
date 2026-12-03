@@ -1,8 +1,10 @@
 import Image from "next/image";
+import { CookieConsent, CookieSettingsButton } from "@dream/ui";
 
 import { type FooterLink, type SiteFooterContent } from "@/content/site-footer";
+import { cookiePolicyHref, cookieSettings } from "@/lib/cookie-settings";
 import { sitePrivacyNow } from "@/lib/legal-texts-api";
-import { splitLocale, type RouteLocale } from "@/lib/locale-routing";
+import { isRouteLocale, splitLocale, type RouteLocale } from "@/lib/locale-routing";
 import { PRIVACY_PATH, privacyPolicyHref } from "@/lib/privacy";
 
 /**
@@ -26,6 +28,10 @@ function legalLink(
  * Page footer. A server component with no client script: every link works with
  * JavaScript off, and the entrance is CSS only (see `.site-footer` in globals.css). CMS S2: the
  * content comes from the published `bv.site-footer` fragment (lib/cms-home.ts).
+ *
+ * COOKIE-1 (ADR-035): the cookie consent (@dream/ui CookieConsent, the page's only client part
+ * here) from the published `bv.site-cookies` fragment of the page's language; "Cookie settings"
+ * and the cookie policy in the legal line, where they exist.
  */
 export default async function SiteFooter({
   content,
@@ -33,10 +39,16 @@ export default async function SiteFooter({
   content: SiteFooterContent;
 }) {
   const { contact } = content;
-  const privacy = await sitePrivacyNow();
+  const locale = isRouteLocale(content.locale) ? content.locale : null;
+  const [privacy, cookies, cookiePolicy] = await Promise.all([
+    sitePrivacyNow(),
+    locale ? cookieSettings(locale) : null,
+    locale ? cookiePolicyHref(locale) : null,
+  ]);
   const policy = privacy.gate.publish ? { locales: privacy.locales } : null;
 
   return (
+    <>
     <footer className="site-footer">
       <div className="site-footer-inner">
         <div className="site-footer-call">
@@ -152,10 +164,28 @@ export default async function SiteFooter({
                 />
               </li>
             ))}
+            {cookies && cookiePolicy ? (
+              <li>
+                <a href={cookiePolicy} className="site-footer-link">
+                  {cookies.labels.policyLink}
+                </a>
+              </li>
+            ) : null}
+            {cookies ? (
+              <li>
+                <CookieSettingsButton
+                  label={cookies.labels.settings}
+                  className="site-footer-link site-footer-cookie-settings"
+                />
+              </li>
+            ) : null}
           </ul>
         </div>
       </div>
     </footer>
+    {/* After the footer, not inside it: the bar sticks to the bottom of the screen (COOKIE-1). */}
+    <CookieConsent settings={cookies} policyHref={cookiePolicy} />
+    </>
   );
 }
 

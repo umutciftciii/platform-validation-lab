@@ -8,8 +8,11 @@ import {
   cmsDesignTemplate,
   cmsIsArticle,
   cmsIsNewsIndex,
+  cmsIsCookieSettings,
   cmsIsMenu,
   cmsIsSiteSeo,
+  CookieSettingsContentSchema,
+  type CookieSettingsContent,
   cmsMenuSchema,
   type CmsArticleDraftRequest,
   type CmsField,
@@ -30,6 +33,7 @@ import { useT } from "../i18n/locale-provider";
 import { Field, FIELD, FormMessage, TEXTAREA } from "../catalog/parts";
 import { Fields, IconButton, move, toContent, toValues, type ItemValue } from "./field-form";
 import { HistoryPanel } from "./history-panel";
+import { CookieSettingsEditor } from "./cookie-settings-editor";
 import { MenuEditor, type MenuValue } from "./menu-editor";
 import { PublicationPanel } from "./publication-panel";
 import { useNotice } from "../catalog/notices";
@@ -75,6 +79,7 @@ function fromPage(page: CmsPage): SectionValue[] {
  *    body as sections of the text-like types.
  *  - DP-219: the BV header and footer menus get their own editor (MenuEditor) instead of the
  *    generic field form; draft, preview, publication and history stay the same.
+ *  - COOKIE-1: the sites' cookie settings get their own editor (CookieSettingsEditor) the same way.
  * Saving replaces the whole draft and names the version it was based on. Publication, preview
  * and unpublishing are in the side panel (PublicationPanel); the publication history and the
  * restore of a revision below it (HistoryPanel).
@@ -128,6 +133,12 @@ export function PageEditor({
     const parsed = cmsMenuSchema(menuKey).safeParse(page.content);
     return parsed.success ? (parsed.data as MenuValue) : null;
   });
+  const cookieSettings = cmsIsCookieSettings(page.templateKey);
+  const [cookies, setCookies] = useState<CookieSettingsContent | null>(() => {
+    if (!cookieSettings) return null;
+    const parsed = CookieSettingsContentSchema.safeParse(page.content);
+    return parsed.success ? parsed.data : null;
+  });
   const [articleValues, setArticleValues] = useState<ItemValue>(() =>
     article ? toValues(CMS_ARTICLE_FIELDS, page.content) : {},
   );
@@ -158,6 +169,7 @@ export function PageEditor({
   const updateDesign = change(setDesign);
   const updateArticle = change(setArticleValues);
   const updateMenu = change(setMenu);
+  const updateCookies = change(setCookies);
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -177,7 +189,9 @@ export function PageEditor({
           content:
             menuKey && menu
               ? (menu as unknown as Record<string, unknown>)
-              : toContent(template.fields, design, siteKey),
+              : cookieSettings && cookies
+                ? (cookies as unknown as Record<string, unknown>)
+                : toContent(template.fields, design, siteKey),
         }
       : article
         ? {
@@ -333,6 +347,24 @@ export function PageEditor({
               <FormMessage kind="error">{t("content.editor.page.menu.invalid")}</FormMessage>
             </Panel>
           )
+        ) : cookieSettings ? (
+          cookies ? (
+            <CookieSettingsEditor
+              key="cookies"
+              value={cookies}
+              readOnly={readOnly}
+              invalid={invalid}
+              onChange={updateCookies}
+            />
+          ) : (
+            <Panel
+              key="cookies-invalid"
+              id="cookies-invalid"
+              title={t("content.editor.page.cookies.consent.title")}
+            >
+              <FormMessage kind="error">{t("content.editor.page.menu.invalid")}</FormMessage>
+            </Panel>
+          )
         ) : template ? (
           <DesignFields
             fields={template.fields}
@@ -467,7 +499,8 @@ export function PageEditor({
           version={version}
           dirty={dirty}
           canPublish={canPublish}
-          previewable
+          previewable={!cookieSettings}
+          previewNote={cookieSettings ? t("content.editor.page.cookies.noPreview") : null}
         />
 
         <HistoryPanel

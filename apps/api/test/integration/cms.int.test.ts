@@ -55,6 +55,7 @@ import {
   TranslationReviewMarkResponseSchema,
   TranslationReviewResponseSchema,
   PublicUiTextsResponseSchema,
+  PublicCookieSettingsResponseSchema,
   UiTextsResponseSchema,
   UiTextUpdateResponseSchema,
   menuReferencePlan,
@@ -9193,5 +9194,189 @@ describe("31. ML-ADMIN-B: interface texts per site and language (DP-437)", () =>
       expect(Number(legal[0]?.n)).toBe(legalBefore);
     });
     expect(await owner.legalTextVersion.count()).toBe(legalBefore);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// COOKIE-1 (ADR-035): each site's cookie settings are a CMS fragment of that site (the existing
+// draft / publish / site-scope flow), served to that site's key only; the cookie policy is a legal
+// text that exists only as a site's own version (API rule and CHECK), never shared or mixed.
+// ---------------------------------------------------------------------------------------------
+describe("32. COOKIE-1: cookie settings and the cookie policy per site", () => {
+  let comPublisher: Staff;
+  const ids: Record<string, string> = {};
+  const cookies = (key: string = TEST_KEYS.webBv, locale = "en") =>
+    pub(`/cookie-settings?locale=${locale}`, key);
+  const settingsOf = (res: Res) => {
+    expect(res.status, JSON.stringify(res.body).slice(0, 600)).toBe(200);
+    return PublicCookieSettingsResponseSchema.parse(res.body).settings;
+  };
+  const legal = (who: Staff, body: unknown) => who.post("/api/v1/admin/legal-texts/drafts", body);
+
+  beforeAll(async () => {
+    comPublisher = await staff(
+      "cookie1-com-publisher",
+      [{ role: "content_publisher", site: COM }],
+      root.userId,
+    );
+  });
+
+  it("imports each site's own fragment, never the other site's", async () => {
+    expectError(
+      await bvEditor.post(`/sites/${BV}/import`, { key: "corporate.site-cookies", dryRun: true }),
+      400,
+      "VALIDATION_FAILED",
+      { path: "key", rule: "unknown_template" },
+    );
+    expectError(
+      await comEditor.post(`/sites/${COM}/import`, { key: "bv.site-cookies", dryRun: true }),
+      400,
+      "VALIDATION_FAILED",
+      { path: "key", rule: "unknown_template" },
+    );
+    for (const [who, site, key] of [
+      [bvEditor, BV, "bv.site-cookies"],
+      [comEditor, COM, "corporate.site-cookies"],
+    ] as const) {
+      const res = await who.post(`/sites/${site}/import`, { key, dryRun: false });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      ids[key] = CmsImportResponseSchema.parse(res.body).pageId!;
+      const p = CmsPageResponseSchema.parse((await who.get(`/pages/${ids[key]}`)).body).page;
+      expect(p).toMatchObject({
+        kind: "FRAGMENT",
+        templateKey: key,
+        path: null,
+        publication: null,
+      });
+    }
+    // The other site's editor does not even see the page.
+    expectError(await comEditor.get(`/pages/${ids["bv.site-cookies"]}`), 404, "NOT_FOUND");
+  });
+
+  it("serves nothing before publication (no banner, nothing optional) and 404 for a closed language", async () => {
+    expect(settingsOf(await cookies())).toBeNull();
+    expect(settingsOf(await cookies(TEST_KEYS.webCorporate))).toBeNull();
+    expectError(await cookies(TEST_KEYS.webBv, "xx"), 404, "NOT_FOUND");
+    expectError(await cookies(TEST_KEYS.admin), 404, "NOT_FOUND");
+  });
+
+  it("validates a draft against the contract (the choice cookie stays necessary)", async () => {
+    const id = ids["corporate.site-cookies"]!;
+    const p = CmsPageResponseSchema.parse((await comEditor.get(`/pages/${id}`)).body).page;
+    const content = p.content as { cookies: { name: string; category: string }[] };
+    const bad = {
+      ...content,
+      cookies: content.cookies.map((c) =>
+        c.name === "dp_consent" ? { ...c, category: "analytics" } : c,
+      ),
+    };
+    const res = await comEditor.post(`/pages/${id}/draft`, {
+      version: p.version,
+      title: p.title,
+      seo: p.seo,
+      content: bad,
+    });
+    expectError(res, 400, "VALIDATION_FAILED", {
+      path: "content.cookies.0.category",
+      rule: "custom",
+    });
+    // Publishing needs content:publish of that site: the editor and the other site cannot.
+    expectError(
+      await comEditor.post(`/pages/${id}/publish`, { version: p.version }),
+      404,
+      "NOT_FOUND",
+    );
+    expectError(
+      await bvPublisher.post(`/pages/${id}/publish`, { version: p.version }),
+      404,
+      "NOT_FOUND",
+    );
+  });
+
+  it("serves each site's published settings to its own key only", async () => {
+    for (const [who, key] of [
+      [bvPublisher, "bv.site-cookies"],
+      [comPublisher, "corporate.site-cookies"],
+    ] as const) {
+      const p = CmsPageResponseSchema.parse((await who.get(`/pages/${ids[key]}`)).body).page;
+      const res = await who.post(`/pages/${ids[key]}/publish`, { version: p.version });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    }
+    const bv = settingsOf(await cookies())!;
+    expect(bv).toMatchObject({ locale: "en", revision: "1-0", policy: null });
+    expect(bv.cookies.map((c) => c.name)).toEqual(["dp_consent", "dp_dlg_", "__Secure-dp_dlg_"]);
+    expect(bv.categories.filter((c) => c.inUse).map((c) => c.key)).toEqual(["necessary"]);
+    const com = settingsOf(await cookies(TEST_KEYS.webCorporate))!;
+    expect(com).toMatchObject({ locale: "en", revision: "1-a", policy: null });
+    expect(com.cookies.map((c) => c.name)).toEqual(["dp_consent", "_ga", "_ga_"]);
+    expect(JSON.stringify(bv)).not.toContain("_ga");
+    // No fallback to another language: a public language without its own fragment has none.
+    const langs = PublicSiteLocalesResponseSchema.parse(
+      (await pub("/locales", TEST_KEYS.webBv)).body,
+    ).locales.map((l) => l.locale);
+    for (const l of langs.filter((x) => x !== "en")) {
+      expect(settingsOf(await cookies(TEST_KEYS.webBv, l))).toBeNull();
+    }
+  });
+
+  it("keeps the cookie policy a site's own text: a shared draft is refused (API and CHECK)", async () => {
+    expectError(
+      await legal(root, { key: "COOKIE_POLICY", locale: "en", text: "Shared cookie policy." }),
+      400,
+      "VALIDATION_FAILED",
+      { path: "siteId", rule: "site_required" },
+    );
+    await rejectsDb(
+      owner.legalTextVersion.create({
+        data: {
+          key: "COOKIE_POLICY",
+          locale: "en",
+          text: "Shared.",
+          sha256: createHash("sha256").update("Shared.").digest("hex"),
+        },
+      }),
+      /LegalTextVersion_cookie_policy_site/,
+    );
+    expect(await owner.legalTextVersion.count({ where: { key: "COOKIE_POLICY" } })).toBe(0);
+    // A site's own draft is accepted (and stays a draft: never served).
+    const draft = await legal(root, {
+      key: "COOKIE_POLICY",
+      locale: "en",
+      text: "[TEST] BV cookie policy draft.",
+      siteId: BV,
+    });
+    expect(draft.status, JSON.stringify(draft.body)).toBe(201);
+    expect(draft.body).toMatchObject({ version: { siteId: BV, status: "DRAFT" } });
+    expect(settingsOf(await cookies())!.policy).toBeNull();
+  });
+
+  it("serves the site's newest published cookie policy with its review state, never the other site's", async () => {
+    const text = "[TEST] Cookie policy of the BV site (COOKIE-1 integration).";
+    const now = new Date();
+    await owner.legalTextVersion.create({
+      data: {
+        siteId: BV,
+        key: "COOKIE_POLICY",
+        locale: "en",
+        version: "2026-12-03.en",
+        status: "PUBLISHED",
+        text,
+        sha256: createHash("sha256").update(text).digest("hex"),
+        createdById: root.userId,
+        publishedAt: now,
+        publishedById: root.userId,
+      },
+    });
+    const bv = settingsOf(await cookies())!;
+    expect(bv.policy).toEqual({ version: "2026-12-03.en", legalReview: "REQUIRED", text });
+    expect(settingsOf(await cookies(TEST_KEYS.webCorporate))!.policy).toBeNull();
+  });
+
+  it("reserves /cookies for the sites' cookie policy page (no CMS page there)", async () => {
+    expectError(
+      await bvEditor.post(`/sites/${BV}/pages`, { title: "Cookies", slug: "cookies" }),
+      400,
+      "VALIDATION_FAILED",
+    );
   });
 });

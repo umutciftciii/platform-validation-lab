@@ -11,6 +11,7 @@
  * href as the same fixed path or address); their references to pages, products and categories are
  * made in the admin (the reference conversion), against the ids of the site they are imported to.
  */
+import { COOKIE_SETTINGS_SEEDS } from "@dream/contracts";
 import type {
   BvFooterMenuInput,
   BvHomeContent,
@@ -535,4 +536,6 @@ export const CMS_SEEDS: Readonly<Record<string, { title: string; content: unknow
   "bv.site-footer": { title: "Footer", content: BV_FOOTER_SEED },
   "bv.news-index": { title: "News", content: BV_NEWS_INDEX_SEED },
   "bv.site-seo": { title: "SEO defaults", content: BV_SITE_SEO_SEED },
+  // COOKIE-1: the cookie banner, categories and inventory (English; draft wording).
+  "bv.site-cookies": COOKIE_SETTINGS_SEEDS["bv.site-cookies"],
 };

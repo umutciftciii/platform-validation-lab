@@ -294,6 +294,13 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     // new texts sit in modules the filters above cover (legal.*, translationPackages.*, sitesPage.*).
     const mlAdminB = (k: string) => k.startsWith("uiTextsPage.");
     expect(Object.keys(before).filter(mlAdminB)).toEqual([]);
+    // COOKIE-1 (ADR-035) adds the cookie settings editor (content.editor.page.cookies.*) and the
+    // registry notes of the two sites' cookie settings; its legal texts are legal.* (DP-298's).
+    const cookie1 = (k: string) =>
+      k.startsWith("content.editor.page.cookies.") ||
+      k === "content.contract.registry.bvSiteCookies" ||
+      k === "content.contract.registry.corporateSiteCookies";
+    expect(Object.keys(before).filter(cookie1)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -313,6 +320,7 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !dp391(k) &&
           !dp404(k) &&
           !mlAdminB(k) &&
+          !cookie1(k) &&
           !adm1Added(k),
       ),
     ).toEqual([

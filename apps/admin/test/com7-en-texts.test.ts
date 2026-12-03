@@ -53,7 +53,8 @@ const APPROVED = new Set(
 
 describe("COM-7: EN renders changed only where approved", () => {
   const before = load("com7-en", "content-en");
-  const after = load("catalog-en", "content-en");
+  // COOKIE-1 recorded content-en again; the COM-7 recording it replaced is kept in cookie1-en.
+  const after = load("cookie1-en", "content-en");
 
   it("changes exactly the corporate home page's editor", () => {
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());

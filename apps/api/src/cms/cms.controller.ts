@@ -27,6 +27,7 @@ import type {
   CmsPublicNews,
   PublicSiteLocalesResponse,
   PublicUiTextsResponse,
+  PublicCookieSettingsResponse,
 } from "@dream/contracts";
 import { Ctx, type RequestContext } from "../iam/http/request-context.js";
 import { CmsService } from "./cms.service.js";
@@ -185,6 +186,19 @@ export class PublicCmsController {
     @Query("locale") locale?: string,
   ): Promise<PublicUiTextsResponse> {
     return this.cms.uiTexts(ctx, locale);
+  }
+
+  /**
+   * COOKIE-1 (ADR-035): the published cookie settings of a public language and the site's cookie
+   * policy (null while the fragment is not published); a language that is not public is 404.
+   */
+  @Get("cookie-settings")
+  @Header("Cache-Control", "no-store")
+  cookieSettings(
+    @Ctx() ctx: RequestContext,
+    @Query("locale") locale?: string,
+  ): Promise<PublicCookieSettingsResponse> {
+    return this.cms.cookieSettings(ctx, locale);
   }
 
   /** ML-2: `locale` (default: the site's default language); a language that is not public is 404. */

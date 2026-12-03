@@ -11,6 +11,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
+  "dependencies": {
+    "@dream/contracts": "workspace:*"
+  },
   "peerDependencies": {
     "react": "^19.3.0"
   },

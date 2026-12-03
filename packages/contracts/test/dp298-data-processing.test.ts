@@ -132,7 +132,8 @@ describe("DP-298 legal texts", () => {
       expect(LEGAL_TEXT_VERSION.test(v), v).toBe(true);
     }
     expect(LEGAL_TEXT_VERSION.test("v2")).toBe(false);
-    expect(LEGAL_DOCUMENT_KEYS).toHaveLength(8);
+    // COOKIE-1: + COOKIE_POLICY (site versions only).
+    expect(LEGAL_DOCUMENT_KEYS).toHaveLength(9);
   });
 
   it("builds the registry from published sets only; a missing language is not offered", () => {

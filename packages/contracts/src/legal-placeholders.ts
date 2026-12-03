@@ -103,6 +103,8 @@ export const ALLOWED_PLACEHOLDERS: Readonly<Record<LegalDocumentKey, readonly Le
     AI_PROCESSING_CONSENT: [...CONTROLLER, ...AI],
     INTERNATIONAL_TRANSFER_NOTICE: [...CONTROLLER, "processors", "transfers", ...TRANSFER],
     INTERNATIONAL_TRANSFER_CONSENT: [...CONTROLLER, ...TRANSFER],
+    // COOKIE-1: the controller details, frozen on publication like a notice.
+    COOKIE_POLICY: CONTROLLER,
   };
 
 const PLACEHOLDER = /\{([a-zA-Z]+)\}/g;

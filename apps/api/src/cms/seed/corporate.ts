@@ -17,6 +17,7 @@
  * COM-2b adds the designed home page and the product portfolio (below); COM-3 the heading of the
  * news list.
  */
+import { COOKIE_SETTINGS_SEEDS } from "@dream/contracts";
 import { CORPORATE_NEWS_INDEX_LIVE } from "./corporate-pages.js";
 import type {
   BvFooterMenuInput,
@@ -540,4 +541,6 @@ export const CORPORATE_SEEDS: Readonly<Record<string, { title: string; content: 
   "corporate.site-nav": { title: "Navigation", content: CORPORATE_NAV_SEED },
   "corporate.site-footer": { title: "Footer", content: CORPORATE_FOOTER_SEED },
   "corporate.site-seo": { title: "SEO defaults", content: CORPORATE_SITE_SEO_SEED },
+  // COOKIE-1: the cookie banner, categories and inventory (English; draft wording).
+  "corporate.site-cookies": COOKIE_SETTINGS_SEEDS["corporate.site-cookies"],
 };

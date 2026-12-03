@@ -61,6 +61,10 @@
 // ADM-1 (DP-083): the Overview shows live figures instead of sample data; dashboard-en is
 // recorded again with ADM1_RECORD_EN=1 (only that file). The ML-12e recording it replaces is kept
 // in fixtures/adm1-en, and test/adm1-en-texts.test.ts checks the unchanged widgets against it.
+// COOKIE-1 (ADR-035): Content lists the two sites' cookie settings (`bv.site-cookies`,
+// `corporate.site-cookies`) to import; content-en is recorded again with COOKIE1_RECORD_EN=1 (only
+// that file). The COM-7 recording it replaces is kept in fixtures/cookie1-en, and
+// test/cookie1-en-texts.test.ts allows only those two rows against it.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -92,7 +96,8 @@ const RECORD =
   process.env["COM7_RECORD_EN"] === "1" ||
   process.env["CRM1_RECORD_EN"] === "1" ||
   process.env["CRM5_RECORD_EN"] === "1" ||
-  process.env["ADM1_RECORD_EN"] === "1";
+  process.env["ADM1_RECORD_EN"] === "1" ||
+  process.env["COOKIE1_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

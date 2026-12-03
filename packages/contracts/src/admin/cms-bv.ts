@@ -14,6 +14,7 @@
  */
 import type { z } from "zod";
 import type { CmsField } from "./cms.js";
+import { CMS_COOKIE_SETTINGS_KEYS, CookieSettingsContentSchema } from "../cookie-consent.js";
 import {
   BV_FOOTER_KEY,
   BV_NAV_KEY,
@@ -451,6 +452,19 @@ export function cmsSiteSeoFields(templateKey: string): readonly CmsField[] {
   return templateKey === CORPORATE_SITE_SEO_KEY ? CORPORATE_SITE_SEO_FIELDS : BV_SITE_SEO_FIELDS;
 }
 
+// --- cookie settings (COOKIE-1, ADR-035) -------------------------------------------------------
+
+/** COOKIE-1: the cookie banner, categories and inventory of each site (cookie-consent.ts). */
+const COOKIE_FRAGMENT = (key: string, site: "BV" | "CORPORATE"): CmsDesignTemplate => ({
+  key,
+  site,
+  kind: "FRAGMENT",
+  title: "Cookie settings",
+  path: null,
+  fields: [],
+  schema: CookieSettingsContentSchema,
+});
+
 // --- registry of designed templates --------------------------------------------------------------
 
 export interface CmsDesignTemplate {
@@ -556,6 +570,9 @@ export const CMS_DESIGN_TEMPLATES: readonly CmsDesignTemplate[] = [
     path: null,
     fields: CORPORATE_SITE_SEO_FIELDS,
   },
+  // COOKIE-1: one cookie fragment per site (own texts, categories and inventory).
+  COOKIE_FRAGMENT(CMS_COOKIE_SETTINGS_KEYS.BV, "BV"),
+  COOKIE_FRAGMENT(CMS_COOKIE_SETTINGS_KEYS.CORPORATE, "CORPORATE"),
 ];
 
 export function cmsDesignTemplate(key: string): CmsDesignTemplate | undefined {

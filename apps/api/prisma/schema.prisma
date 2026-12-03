@@ -2561,6 +2561,8 @@ enum LegalDocumentKey {
   AI_PROCESSING_CONSENT
   INTERNATIONAL_TRANSFER_NOTICE
   INTERNATIONAL_TRANSFER_CONSENT
+  /// COOKIE-1 (ADR-035): a site's cookie policy (always a site version, CHECK).
+  COOKIE_POLICY
 }
 
 enum LegalTextStatus {

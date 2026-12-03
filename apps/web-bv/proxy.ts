@@ -47,6 +47,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getProductDocuments, listProducts } from "@/lib/catalog-api";
+import { cookiePolicyAvailable } from "@/lib/cookie-settings";
 import type { RouteLocale } from "@/lib/locale-routing";
 import { sitePrivacyNow } from "@/lib/legal-texts-api";
 import { NOT_FOUND_LOCALE_HEADER, NOT_FOUND_TARGET } from "@/lib/not-found";
@@ -98,6 +99,7 @@ async function deps(): Promise<ProxyDeps> {
     },
     privacyPublished: privacy.gate.publish,
     privacyLocales: privacy.locales,
+    cookiePolicyPublished: cookiePolicyAvailable,
     onLoop: (trail) =>
       console.error(`proxy: redirect cycle or chain refused (404): ${trail.join(" -> ")}`),
   };
