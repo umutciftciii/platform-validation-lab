@@ -402,7 +402,15 @@ export type TranslationReviewQuery = z.input<typeof TranslationReviewQuerySchema
  * One AI-drafted text. `state`: pending until a person marks it reviewed. `edited`: the stored
  * text is no longer the imported draft (an editor changed it; still pending until marked).
  * `missing`: the text is no longer in an exportable place (page unpublished, product archived).
+ *
+ * ML-ADMIN-D (DP-439, docs/i18n/ml-admin-d-design.md D2/D5): `source` and `current` side by side
+ * (null when missing / the target field is empty, `currentHash` names the stored text for an
+ * edit), `sourceChanged` (the source text changed since the draft was made or last reviewed),
+ * who imported and who reviewed it.
  */
+export const TranslationReviewActorSchema = z.strictObject({ id: z.string(), name: z.string() });
+export type TranslationReviewActor = z.infer<typeof TranslationReviewActorSchema>;
+
 export const TranslationReviewItemSchema = z.strictObject({
   key: z.string(),
   kind: TranslationUnitKindSchema,
@@ -415,8 +423,60 @@ export const TranslationReviewItemSchema = z.strictObject({
   missing: z.boolean(),
   importedAt: z.iso.datetime({ offset: true }),
   reviewedAt: z.iso.datetime({ offset: true }).nullable(),
+  source: UnitTextSchema.nullable(),
+  current: UnitTextSchema.nullable(),
+  currentHash: HashSchema.nullable(),
+  /** The longest text the field takes (null: checked by the content schema). */
+  maxLength: z.number().int().min(1).max(TRANSLATION_UNIT_TEXT_MAX).nullable(),
+  multiline: z.boolean(),
+  sourceChanged: z.boolean(),
+  importedBy: TranslationReviewActorSchema.nullable(),
+  reviewedBy: TranslationReviewActorSchema.nullable(),
 });
 export type TranslationReviewItem = z.infer<typeof TranslationReviewItemSchema>;
+
+/**
+ * ML-ADMIN-D (D6): the publication state, in the review's language, of the page or listing an AI
+ * draft is part of. `not_published` (no live version in this language), `published` (the live
+ * version shows today's texts), `changes` (live, but the saved texts differ from it). Reviewing
+ * never publishes; CMS pages are published through the CMS endpoints (`content:publish`),
+ * listings through their publication step (`product:publish`).
+ */
+export const TRANSLATION_REVIEW_PUBLICATION_STATES = [
+  "not_published",
+  "published",
+  "changes",
+] as const;
+export const TranslationReviewPublicationStateSchema = z.enum(
+  TRANSLATION_REVIEW_PUBLICATION_STATES,
+);
+export type TranslationReviewPublicationState = z.infer<
+  typeof TranslationReviewPublicationStateSchema
+>;
+
+export const TranslationReviewEntitySchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("cms_page"),
+    /** The translation group (the `entityId` of its items). */
+    id: z.string(),
+    /** The page in the review's language (null: none yet). */
+    pageId: z.string().nullable(),
+    label: z.string().max(200),
+    publication: TranslationReviewPublicationStateSchema,
+    /** The draft version a publish names, and the live publication's version for unpublish. */
+    draftVersion: z.number().int().min(1).nullable(),
+    publicationVersion: z.number().int().min(1).nullable(),
+  }),
+  z.strictObject({
+    type: z.literal("listing"),
+    /** The listing (the `entityId` of its items). */
+    id: z.string(),
+    productId: z.string(),
+    label: z.string().max(200),
+    publication: TranslationReviewPublicationStateSchema,
+  }),
+]);
+export type TranslationReviewEntity = z.infer<typeof TranslationReviewEntitySchema>;
 
 const ReviewCountsSchema = z.strictObject({
   pending: z.number().int().min(0),
@@ -426,17 +486,29 @@ const ReviewCountsSchema = z.strictObject({
 export const TranslationReviewResponseSchema = z.strictObject({
   siteId: z.string(),
   locale: LocaleTagSchema,
-  counts: ReviewCountsSchema.extend({ edited: z.number().int().min(0) }),
+  /** ML-ADMIN-D: the site's source (default) language the drafts were translated from. */
+  sourceLocale: LocaleTagSchema,
+  counts: ReviewCountsSchema.extend({
+    edited: z.number().int().min(0),
+    /** ML-ADMIN-D: marks whose source changed since (pending and reviewed). */
+    sourceChanged: z.number().int().min(0),
+    missing: z.number().int().min(0),
+  }),
   byKind: z.partialRecord(TranslationUnitKindSchema, ReviewCountsSchema),
   /** Whether the caller may mark each kind reviewed (its edit permission). */
   canMark: z.record(TranslationUnitKindSchema, z.boolean()),
+  /** ML-ADMIN-D: whether the caller may publish CMS pages / listings of the site. */
+  canPublish: z.strictObject({ cms: z.boolean(), listing: z.boolean() }),
   items: z.array(TranslationReviewItemSchema).max(TRANSLATION_REVIEW_MAX_ITEMS),
+  entities: z.array(TranslationReviewEntitySchema).max(TRANSLATION_REVIEW_MAX_ITEMS),
 });
 export type TranslationReviewResponse = z.infer<typeof TranslationReviewResponseSchema>;
 
 /**
  * `POST …/review/mark-reviewed`: mark pending AI drafts reviewed. Needs the edit permission of
  * every key's kind (as the import); keys that are not pending are ignored. One audit event.
+ * ML-ADMIN-D (D3): the mark then records the source and the text the reviewer saw (its
+ * `sourceHash` and `targetHash` become today's); a key whose text no longer exists is skipped.
  */
 export const TranslationReviewMarkRequestSchema = z.strictObject({
   siteId: UuidSchema,
@@ -449,3 +521,29 @@ export const TranslationReviewMarkResponseSchema = z.strictObject({
   marked: z.number().int().min(0),
 });
 export type TranslationReviewMarkResponse = z.infer<typeof TranslationReviewMarkResponseSchema>;
+
+/**
+ * ML-ADMIN-D (D4): `POST …/review/edit` — correct one AI draft in the review screen. Runs the
+ * normal package import for this one unit (same field rules, permission, step-up and audit;
+ * nothing published). `currentHash` names the stored text the editor started from (null: the
+ * field was empty); 409 `stale` when it changed meanwhile. `markReviewed` marks it reviewed in
+ * the same request after the text is stored.
+ */
+export const TRANSLATION_REVIEW_EDIT_API = `${TRANSLATION_PACKAGE_API}/review/edit`;
+export const TranslationReviewEditRequestSchema = z.strictObject({
+  siteId: UuidSchema,
+  locale: LocaleTagSchema,
+  key: z.string().regex(KEY),
+  text: z.string().max(TRANSLATION_UNIT_TEXT_MAX),
+  currentHash: HashSchema.nullable(),
+  markReviewed: z.boolean().default(false),
+});
+export type TranslationReviewEditRequest = z.input<typeof TranslationReviewEditRequestSchema>;
+
+export const TranslationReviewEditResponseSchema = z.strictObject({
+  /** The import's decision for the unit (`update`/`create` written, `unchanged` already so). */
+  status: TranslationUnitStatusSchema,
+  rule: z.string().max(60).nullable(),
+  marked: z.boolean(),
+});
+export type TranslationReviewEditResponse = z.infer<typeof TranslationReviewEditResponseSchema>;

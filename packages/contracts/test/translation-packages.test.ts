@@ -9,6 +9,9 @@ import {
   TranslationImportRequestSchema,
   TranslationPackageSchema,
   TRANSLATION_REVIEW_MAX_KEYS,
+  TRANSLATION_UNIT_TEXT_MAX,
+  TranslationReviewEditRequestSchema,
+  TranslationReviewEditResponseSchema,
   TranslationReviewMarkRequestSchema,
   TranslationReviewResponseSchema,
   cmsContentTexts,
@@ -382,36 +385,103 @@ describe("NL-1 (DP-431): AI draft origin and review marks", () => {
   });
 
   it("the review response lists items with their state", () => {
-    const parsed = TranslationReviewResponseSchema.safeParse({
-      siteId: SITE_ID,
-      locale: "nl",
-      counts: { pending: 1, reviewed: 0, edited: 0 },
-      byKind: { listing: { pending: 1, reviewed: 0 } },
-      canMark: {
-        cms: true,
-        listing: true,
-        category: true,
-        spec: false,
-        image: false,
-        ui: false,
-        legal: false,
-      },
-      items: [
-        {
-          key: KEY,
-          kind: "listing",
-          entityId: SITE_ID,
-          field: "title",
-          context: "Product X",
-          origin: "ai_draft",
-          state: "pending",
-          edited: false,
-          missing: false,
-          importedAt: "2026-12-02T10:00:00.000Z",
-          reviewedAt: null,
-        },
+    const parsed = TranslationReviewResponseSchema.safeParse(review());
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    // ML-ADMIN-D: the side-by-side fields are required (an old response shape is refused).
+    const old: Record<string, unknown> = { ...review().items[0]! };
+    delete old["source"];
+    expect(TranslationReviewResponseSchema.safeParse({ ...review(), items: [old] }).success).toBe(
+      false,
+    );
+  });
+
+  it("ML-ADMIN-D: entities carry their publication state in the review's language", () => {
+    const bad = { ...review(), entities: [{ ...review().entities[0]!, publication: "live" }] };
+    expect(TranslationReviewResponseSchema.safeParse(bad).success).toBe(false);
+    const listing = {
+      ...review(),
+      entities: [
+        { type: "listing", id: SITE_ID, productId: SITE_ID, label: "X", publication: "changes" },
       ],
-    });
-    expect(parsed.success).toBe(true);
+    };
+    expect(TranslationReviewResponseSchema.safeParse(listing).success).toBe(true);
+  });
+
+  it("ML-ADMIN-D: an edit names the unit, the text and the stored text it started from", () => {
+    const ok = { siteId: SITE_ID, locale: "nl", key: KEY, text: "Titel", currentHash: null };
+    const parsed = TranslationReviewEditRequestSchema.parse(ok);
+    expect(parsed.markReviewed).toBe(false);
+    expect(TranslationReviewEditRequestSchema.safeParse({ ...ok, currentHash: "x" }).success).toBe(
+      false,
+    );
+    expect(TranslationReviewEditRequestSchema.safeParse({ ...ok, key: "nope" }).success).toBe(
+      false,
+    );
+    expect(
+      TranslationReviewEditRequestSchema.safeParse({
+        ...ok,
+        text: "x".repeat(TRANSLATION_UNIT_TEXT_MAX + 1),
+      }).success,
+    ).toBe(false);
+    expect(
+      TranslationReviewEditResponseSchema.safeParse({ status: "update", rule: null, marked: true })
+        .success,
+    ).toBe(true);
   });
 });
+
+function review() {
+  const SITE_ID = "01a2323d-4741-737d-9254-a78dc395bcf3";
+  const KEY = `listing:${SITE_ID}:title`;
+  return {
+    siteId: SITE_ID,
+    locale: "nl",
+    sourceLocale: "en",
+    counts: { pending: 1, reviewed: 0, edited: 0, sourceChanged: 0, missing: 0 },
+    byKind: { listing: { pending: 1, reviewed: 0 } },
+    canMark: {
+      cms: true,
+      listing: true,
+      category: true,
+      spec: false,
+      image: false,
+      ui: false,
+      legal: false,
+    },
+    canPublish: { cms: false, listing: true },
+    items: [
+      {
+        key: KEY,
+        kind: "listing" as const,
+        entityId: SITE_ID,
+        field: "title",
+        context: "Product X",
+        origin: "ai_draft" as const,
+        state: "pending" as const,
+        edited: false,
+        missing: false,
+        importedAt: "2026-12-02T10:00:00.000Z",
+        reviewedAt: null,
+        source: "Product X",
+        current: "Product X (nl)",
+        currentHash: "a".repeat(64),
+        maxLength: 200,
+        multiline: false,
+        sourceChanged: false,
+        importedBy: { id: SITE_ID, name: "Editor" },
+        reviewedBy: null,
+      },
+    ],
+    entities: [
+      {
+        type: "cms_page" as const,
+        id: SITE_ID,
+        pageId: null,
+        label: "Home",
+        publication: "not_published" as const,
+        draftVersion: null,
+        publicationVersion: null,
+      },
+    ],
+  };
+}
