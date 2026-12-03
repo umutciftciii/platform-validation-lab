@@ -23,6 +23,9 @@ import {
   type StaffLoginResponse,
   type StaffSessionListResponse,
   type StaffSessionResponse,
+  ADMIN_SCREENS,
+  ADMIN_SCREEN_IDS,
+  type AdminScreenId,
 } from "@dream/contracts";
 import { PrismaService } from "../../prisma/prisma.service.js";
 import { maskEmail } from "../audit.js";
@@ -49,6 +52,7 @@ import type { RequestContext } from "../http/request-context.js";
 import { SESSION_POLICIES } from "../session-policy.js";
 import { loadAuthorizationSnapshot, loadSystemOwnerId } from "../repository.js";
 import { decide } from "../authorization.js";
+import { PERMISSION_BY_KEY } from "../catalog.js";
 import { inStaffContext } from "../iam-context.js";
 import { AI_MODULE, isPlatformModuleEnabled } from "../platform-modules.js";
 import { writeAudit } from "./audit-writer.js";
@@ -352,6 +356,8 @@ export class StaffAuthService {
         emailTracking: await this.emailTrackingAvailable(ctx, s, now),
         // CRM R2: presentation only; every calendar route answers 404 while the module is off.
         calendarSync: await this.calendarSyncAvailable(ctx, s, now),
+        // RBAC-1a: presentation only; every route decides again.
+        screens: await this.screensAvailable(ctx, s, now),
       },
     };
   }
@@ -425,6 +431,31 @@ export class StaffAuthService {
     return ["legal_text:edit", "legal_text:publish"].some(
       (p) => decide(snapshot, p, { scope: "platform" }, now).allowed,
     );
+  }
+
+  /**
+   * RBAC-1a (DP-433): the screens of ADMIN_SCREENS the user may open — holds one of a screen's
+   * permissions (a SITE one on some site, a PLATFORM one on the platform). Held, not usable right
+   * now: a stale step-up must not hide a menu. One snapshot and one site list for all screens.
+   */
+  private async screensAvailable(
+    ctx: RequestContext,
+    s: ActiveSession,
+    now: Date,
+  ): Promise<AdminScreenId[]> {
+    const token = ctx.cookies.get(ADMIN_SESSION_COOKIE) ?? "";
+    const snapshot = await inStaffContext(this.prisma, token, (tx) =>
+      loadAuthorizationSnapshot(tx, s.userId, { mfaVerified: true }),
+    );
+    if (!snapshot) return [];
+    const sites = await this.prisma.site.findMany({ select: { id: true } });
+    const holds = (permission: string): boolean =>
+      PERMISSION_BY_KEY.get(permission)?.scopeType === "PLATFORM"
+        ? decide(snapshot, permission, { scope: "platform" }, now).allowed
+        : sites.some(
+            (site) => decide(snapshot, permission, { scope: "site", siteId: site.id }, now).allowed,
+          );
+    return ADMIN_SCREEN_IDS.filter((id) => ADMIN_SCREENS[id].anyOf.some(holds));
   }
 
   /**

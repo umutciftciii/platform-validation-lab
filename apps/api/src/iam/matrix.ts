@@ -3,6 +3,7 @@
  * docs/security/rbac-matrix.md; a unit test fails when it is out of date
  * (`pnpm --filter @dream/api run iam:matrix > ../../docs/security/rbac-matrix.md`, then Prettier).
  */
+import { ADMIN_SCREENS, ADMIN_SCREEN_IDS } from "@dream/contracts";
 import {
   MODULE_BY_KEY,
   PERMISSIONS,
@@ -80,6 +81,30 @@ export function renderPermissionMatrix(): string {
       p.customerData ? "yes" : "",
       p.ownerOnly ? "yes" : "",
       ...ROLES.map((r) => (r.permissions.includes(p.key) ? "✓" : "")),
+    ];
+    lines.push(`| ${cells.join(" | ")} |`);
+  }
+  // RBAC-1a (DP-433): the admin screens each role opens (ADMIN_SCREENS in @dream/contracts).
+  const staff = ROLES.filter((r) => r.audience === "STAFF");
+  lines.push(
+    "",
+    "## Admin screens (RBAC-1a)",
+    "",
+    "A role opens a screen when it holds at least one of the screen's permissions; the menu hides",
+    "the other screens (presentation only, every route still decides). Always open: overview and",
+    "account settings. Own switches: owner console (system owner), AI Center (`ai:read`, AI on),",
+    "legal texts (`legal_text:edit` or `legal_text:publish`), e-mail and calendar integrations",
+    "(module on).",
+    "",
+  );
+  const screenHeader = ["Screen", "Any of", ...staff.map((r) => `\`${r.key}\``)];
+  lines.push(`| ${screenHeader.join(" | ")} |`, `| ${screenHeader.map(() => "---").join(" | ")} |`);
+  for (const id of ADMIN_SCREEN_IDS) {
+    const anyOf = ADMIN_SCREENS[id].anyOf;
+    const cells = [
+      `\`${id}\``,
+      anyOf.map((k) => `\`${k}\``).join(", "),
+      ...staff.map((r) => (anyOf.some((k) => r.permissions.includes(k)) ? "✓" : "")),
     ];
     lines.push(`| ${cells.join(" | ")} |`);
   }

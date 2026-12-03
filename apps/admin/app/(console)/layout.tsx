@@ -44,6 +44,8 @@ export default async function ConsoleLayout({ children }: { children: ReactNode 
         aiCenter: session.features?.aiCenter === true,
         // DP-298 (ADR-031): from the session (legal_text:edit or :publish); presentation only.
         legalTexts: session.features?.legalTexts === true,
+        // RBAC-1a (DP-433): screens the user may open; presentation only.
+        screens: session.features?.screens,
       }}
     >
       {children}

@@ -1,3 +1,4 @@
+import { ADMIN_SCREENS, type AdminScreenId } from "@dream/contracts";
 import { en } from "./i18n/messages/en";
 
 /**
@@ -41,7 +42,7 @@ export interface NavItem {
    * DP-287: shown only while the session's feature is on (`features.aiCenter`: AI switched on by
    * the system owner and readable by the user). The API answers 404 anyway while AI is off.
    */
-  feature?: keyof NavFeatures;
+  feature?: Exclude<keyof NavFeatures, "screens">;
 }
 
 /** DP-287: the session's feature flags the navigation depends on (StaffSessionResponse). */
@@ -52,6 +53,17 @@ export interface NavFeatures {
    * legal_text:publish). Presentation only: the API answers 403 on every legal-text route anyway.
    */
   legalTexts?: boolean;
+  /**
+   * RBAC-1a (DP-433): the screens of ADMIN_SCREENS the user may open (from the session). A listed
+   * screen missing here is hidden; undefined (older API) hides nothing. Presentation only.
+   */
+  screens?: readonly AdminScreenId[];
+}
+
+/** RBAC-1a: a screen of ADMIN_SCREENS is shown only when the session names it. */
+function screenAllowed(id: NavItemId, screens: readonly AdminScreenId[] | undefined): boolean {
+  if (!screens || !Object.hasOwn(ADMIN_SCREENS, id)) return true;
+  return screens.includes(id as AdminScreenId);
 }
 
 export interface NavGroup {
@@ -260,6 +272,8 @@ export const NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
  * The navigation a viewer sees: owner-only items (and empty groups) are left out for staff. A
  * review-only user (DP-172: the company reviewer) sees the company review only. DP-287: an item of
  * a feature (the AI Center; DP-298: the legal texts) only while the session's feature is on.
+ * RBAC-1a: a screen of ADMIN_SCREENS only when the session says the user holds one of its
+ * permissions.
  */
 export function navGroupsFor(
   isOwner: boolean,
@@ -275,7 +289,10 @@ export function navGroupsFor(
   return NAV_GROUPS.map((g) => ({
     ...g,
     items: g.items.filter(
-      (i) => (isOwner || !i.ownerOnly) && (!i.feature || features[i.feature] === true),
+      (i) =>
+        (isOwner || !i.ownerOnly) &&
+        (!i.feature || features[i.feature] === true) &&
+        screenAllowed(i.id, features.screens),
     ),
   })).filter((g) => g.items.length > 0);
 }

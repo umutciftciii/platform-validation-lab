@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { ADMIN_SCREENS, ADMIN_SCREEN_IDS } from "@dream/contracts";
 import {
   MODULES,
   PERMISSIONS,
@@ -286,5 +287,40 @@ describe("permission matrix document", () => {
     expect(normalizeMarkdown(readFileSync(doc, "utf8"))).toBe(
       normalizeMarkdown(renderPermissionMatrix()),
     );
+  });
+});
+
+describe("RBAC-1a admin screens", () => {
+  const byKey = new Map(PERMISSIONS.map((p) => [p.key, p]));
+  it("every screen permission is a live staff permission of the catalogue", () => {
+    for (const id of ADMIN_SCREEN_IDS) {
+      expect(ADMIN_SCREENS[id].anyOf.length, id).toBeGreaterThan(0);
+      for (const key of ADMIN_SCREENS[id].anyOf) {
+        const p = byKey.get(key);
+        expect(p, `${id}: ${key}`).toBeDefined();
+        expect(RETIRED_PERMISSIONS, key).not.toContain(key);
+        expect(p?.ownerOnly ?? false, `${id}: ${key} is owner-only`).toBe(false);
+      }
+    }
+  });
+
+  it("the system owner and the super admin open every screen; read_only opens no customer data", () => {
+    const opens = (role: string) => {
+      const r = ROLES.find((x) => x.key === role)!;
+      return ADMIN_SCREEN_IDS.filter((id) =>
+        ADMIN_SCREENS[id].anyOf.some((k) => r.permissions.includes(k)),
+      );
+    };
+    expect(opens("system_owner")).toEqual([...ADMIN_SCREEN_IDS]);
+    expect(opens("platform_super_admin")).toEqual([...ADMIN_SCREEN_IDS]);
+    expect(opens("read_only")).toEqual(["content", "products", "translations", "seo"]);
+    expect(opens("company_content_reviewer")).toEqual([
+      "products",
+      "translations",
+      "seo",
+      "companyReview",
+    ]);
+    expect(opens("sales_crm_user")).toEqual(["leads", "crm"]);
+    expect(opens("ai_viewer")).toEqual([]);
   });
 });
