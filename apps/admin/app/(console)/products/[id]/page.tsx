@@ -10,6 +10,7 @@ import {
   ProductSpecsResponseSchema,
   ProductTranslationsResponseSchema,
   ProductWorkflowResponseSchema,
+  ProposalContextResponseSchema,
   ProposalResponseSchema,
   type ProductTranslationsResponse,
   type SiteLocale,
@@ -27,6 +28,7 @@ import {
 } from "../../../../components/catalog/product-tabs";
 import { SpecEditor } from "../../../../components/catalog/spec-editor";
 import { ResearchNotes } from "../../../../components/catalog/proposal-review";
+import { canOpenCompanyReview } from "../../../../lib/proposals-view";
 import { reviewHref } from "../../../../lib/review-tabs";
 import {
   PublicationPanel,
@@ -195,10 +197,11 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
   const defaultLocale = languages.find((l) => l.isDefault)?.locale ?? "en";
   const lang = parseLang(query["lang"], tabLocales);
   const others = languages.filter((l) => !l.isDefault);
-  const [research, siteSeo, ...translationReads] = await Promise.all([
+  const [research, reviewScope, siteSeo, ...translationReads] = await Promise.all([
     siteProposal
       ? serverRead(`${CATALOG}/proposals/${siteProposal.id}`, ProposalResponseSchema)
       : null,
+    siteProposal ? serverRead(`${CATALOG}/proposals/context`, ProposalContextResponseSchema) : null,
     siteSeoDefaults(site.id),
     ...others.map((l) =>
       serverRead(
@@ -585,7 +588,13 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
               ) : research?.ok ? (
                 <ResearchNotes
                   proposal={research.data.proposal}
-                  reviewHref={reviewHref(siteProposal.id, sp, "verification")}
+                  reviewHref={
+                    // RBAC-1a fix: no link into a company review the user may not open. Only a
+                    // context that was read and denies hides it (the review page decides anyway).
+                    reviewScope?.ok && !canOpenCompanyReview(reviewScope.data)
+                      ? null
+                      : reviewHref(siteProposal.id, sp, "verification")
+                  }
                   t={t}
                 />
               ) : (

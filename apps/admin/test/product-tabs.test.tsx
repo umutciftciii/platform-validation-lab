@@ -10,6 +10,8 @@ import {
   type ProductWorkflowResponse,
 } from "@dream/contracts";
 import { renderToStaticMarkup } from "./support/en-baseline-render";
+// RBAC-1a fix: its own renders are not part of the recorded EN baseline (no recording changes).
+import { renderToStaticMarkup as plainRender } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fixForIssue,
@@ -309,6 +311,43 @@ describe("DP-180 research notes", () => {
       expect(tech).toContain(t);
     expect(tech).toContain('data-research-source="S1"');
     expect(tech).toContain(`href="/company-review/${PROPOSAL}?site=bv&amp;tab=verification"`);
+  });
+
+  it("RBAC-1a fix: links to the company review only for a user who may open it (review or edit)", async () => {
+    const link = `href="/company-review/${PROPOSAL}?site=bv&amp;tab=verification"`;
+    const scope = (canReview: boolean, canRevise = false) =>
+      reads.set(`${C}/proposals/context`, {
+        sites: [
+          {
+            id: BV,
+            key: "BV",
+            name: "Dream Petroleum BV",
+            canRead: true,
+            canReview,
+            canRevise,
+          },
+        ],
+        reviewOnly: false,
+      });
+    const render = async (query: Record<string, string>) =>
+      plainRender(
+        await ProductPage({
+          params: Promise.resolve({ id: PRODUCT }),
+          searchParams: Promise.resolve(query),
+        } as never),
+      );
+    scope(false); // read_only, content_editor: product:read without product_proposal:review
+    let tech = panel(await render({ site: "bv", tab: "technical" }), "technical");
+    expect(tech).toContain('id="research"');
+    expect(tech).toContain(`data-review-total="7"`);
+    expect(tech).not.toContain(link);
+    expect(tech).not.toContain("/company-review/");
+    scope(true); // site admin, super admin
+    tech = panel(await render({ site: "bv", tab: "technical" }), "technical");
+    expect(tech).toContain(link);
+    scope(false, true); // product editor: revises the proposal's text there (DP-191)
+    tech = panel(await render({ site: "bv", tab: "technical" }), "technical");
+    expect(tech).toContain(link);
   });
 
   it("marks held values as unverified and never shows them as specifications", async () => {

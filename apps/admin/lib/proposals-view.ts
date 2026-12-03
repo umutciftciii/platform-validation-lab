@@ -12,6 +12,7 @@
  */
 import { SOURCE_LEVELS } from "@dream/contracts";
 import type {
+  ProposalContextResponse,
   ProposalResponse,
   ProposalStatus,
   ReviewItem,
@@ -25,6 +26,19 @@ import { INTL_LOCALE } from "./i18n/config";
 import type { Translate } from "./i18n/types";
 
 export const COMPANY_REVIEW_PATH = "/company-review";
+
+/**
+ * RBAC-1a fix: the company review opens only for a user who may review proposals
+ * (product_proposal:review, `canReview`) or revise their text (product:edit, `canRevise`, DP-191)
+ * on at least one site — the rule of ADMIN_SCREENS.companyReview, so the menu and the pages agree.
+ * Reading products alone (read-only, content editor) is not enough, although the proposal API
+ * still answers product:read (the product page shows the research notes with it). Opening the
+ * screen grants nothing: the API decides who approves or requests changes (review only) and who
+ * revises (edit only). Deny by default: no context (failed read) means no access.
+ */
+export function canOpenCompanyReview(context: ProposalContextResponse | null): boolean {
+  return context !== null && context.sites.some((s) => s.canReview || s.canRevise);
+}
 
 /**
  * ML-12b: the tone of each proposal state; its label and hint are in the dictionary
