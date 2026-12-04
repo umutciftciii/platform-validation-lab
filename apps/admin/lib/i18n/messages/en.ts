@@ -25,6 +25,7 @@ import { contract as contentContract } from "./content/en/contract";
 import { pages as contentPages } from "./content/en/pages";
 import { editor as contentEditor } from "./content/en/editor";
 import { menus as contentMenus } from "./content/en/menus";
+import { media as contentMedia } from "./content/en/media";
 import { seo } from "./seo/en";
 import { leads } from "./leads/en";
 import { crm } from "./crm/en";
@@ -417,6 +418,7 @@ export const en = {
     pages: contentPages,
     editor: contentEditor,
     menus: contentMenus,
+    media: contentMedia,
   },
   /** ML-12d (DP-243): the SEO area — overview and redirects (./seo/). */
   seo,

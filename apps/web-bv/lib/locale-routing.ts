@@ -69,6 +69,8 @@ export const TECHNICAL_SEGMENTS: readonly string[] = [
   "_next",
   "__dp",
   "api",
+  // DP-016: the CMS media library's files.
+  "cms-media",
   "lead-form",
   "media",
   "preview",

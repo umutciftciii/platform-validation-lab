@@ -23,6 +23,7 @@ import { contract as contentContract } from "./content/tr/contract";
 import { pages as contentPages } from "./content/tr/pages";
 import { editor as contentEditor } from "./content/tr/editor";
 import { menus as contentMenus } from "./content/tr/menus";
+import { media as contentMedia } from "./content/tr/media";
 import { seo } from "./seo/tr";
 import { leads } from "./leads/tr";
 import { crm } from "./crm/tr";
@@ -426,6 +427,7 @@ export const tr: Messages = {
     pages: contentPages,
     editor: contentEditor,
     menus: contentMenus,
+    media: contentMedia,
   },
   seo,
   leads,

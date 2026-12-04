@@ -6,7 +6,13 @@
  * designed pages and fragments. A form description, not a page builder: no drag and drop, no
  * layout; lists reorder with buttons.
  */
-import { cmsAssetRequired, cmsFieldsOn, cmsSiteAssets, type CmsField } from "@dream/contracts";
+import {
+  cmsAssetRequired,
+  cmsFieldsOn,
+  cmsMediaRef,
+  cmsSiteAssets,
+  type CmsField,
+} from "@dream/contracts";
 import type { ReactNode } from "react";
 import { cmsText } from "../../lib/cms-text";
 import { INTL_LOCALE } from "../../lib/i18n/config";
@@ -14,6 +20,7 @@ import { Field, FIELD, TEXTAREA } from "../catalog/parts";
 import { useAdminLocale, useT } from "../i18n/locale-provider";
 import { Icon } from "../icons";
 import { buttonStyles, cx } from "../ui";
+import { ChosenMediaPreview, MediaPickerButton } from "./media-picker";
 
 export type Value = string | LinkValue | ItemValue[] | ItemValue | null;
 export interface LinkValue {
@@ -186,6 +193,10 @@ export function Fields({
           const options = cmsSiteAssets(site).filter((a) => f.kinds.includes(a.kind));
           const optionalImage = !cmsAssetRequired(f, site);
           const chosen = options.find((a) => a.src === v);
+          // DP-016: a file of this site's media library (the address carries kind and size).
+          const library = cmsMediaRef(v);
+          const libraryChosen =
+            library && library.site === site && f.kinds.includes(library.kind) ? library : null;
           return (
             <Field
               key={f.key}
@@ -198,7 +209,12 @@ export function Fields({
                       width: chosen.width,
                       height: chosen.height,
                     })
-                  : t("content.editor.fields.assetChoose"))
+                  : libraryChosen
+                    ? t("content.editor.fields.assetChosenLibrary", {
+                        width: libraryChosen.width,
+                        height: libraryChosen.height,
+                      })
+                    : t("content.editor.fields.assetChoose"))
               }
             >
               <select
@@ -213,7 +229,11 @@ export function Fields({
                   <option value="">{t("content.editor.fields.noImage")}</option>
                 ) : null}
                 {!chosen && !(optionalImage && !v) ? (
-                  <option value={v}>{v || t("content.editor.fields.choose")}</option>
+                  <option value={v}>
+                    {libraryChosen
+                      ? t("content.media.picker.current")
+                      : v || t("content.editor.fields.choose")}
+                  </option>
                 ) : null}
                 {options.map((a) => (
                   <option key={a.src} value={a.src}>
@@ -221,6 +241,13 @@ export function Fields({
                   </option>
                 ))}
               </select>
+              {libraryChosen ? <ChosenMediaPreview src={libraryChosen.src} /> : null}
+              <MediaPickerButton
+                kinds={f.kinds}
+                value={v}
+                disabled={readOnly}
+                onChoose={(src) => set(f.key, src)}
+              />
             </Field>
           );
         }

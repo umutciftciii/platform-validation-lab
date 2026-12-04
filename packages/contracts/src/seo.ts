@@ -43,12 +43,14 @@ export const SEO_LEGACY_LOCALES: readonly string[] = ["en", "tr", "ru", "zh", "e
 
 /**
  * First segments that belong to the site itself (framework, API, previews, forms, documents,
- * images and the static files under `public/media`): never an old address, never looked up.
+ * images, the static files under `public/media` and, DP-016, the CMS media library's files under
+ * `/cms-media`): never an old address, never looked up.
  */
 export const SEO_INTERNAL_SEGMENTS: readonly string[] = [
   "_next",
   "__dp",
   "api",
+  "cms-media",
   "lead-form",
   "media",
   "preview",

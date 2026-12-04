@@ -1,9 +1,10 @@
 /**
  * Upload proxies of the admin app. The general proxy (api-proxy.ts) keeps its 16 KB JSON limit;
- * these two routes forward one raw body, streamed (never buffered whole):
+ * these routes forward one raw body, streamed (never buffered whole):
  *  - PM-2 images: JPEG/PNG/WebP, at most 10 MB, to `PUT .../catalog/products/:id/images`;
  *  - PM-5 documents: PDF, at most 20 MB, to `PUT .../catalog/documents/:id/revisions`, with the
- *    optional change note header.
+ *    optional change note header;
+ *  - DP-016 CMS media: JPEG/PNG/WebP/GIF, at most 10 MB, to `PUT .../cms/sites/:siteId/media`.
  *
  * Same trust rules as the general proxy: the API decides everything (authorization, real file
  * type, dimensions); this function forwards, strips and identifies. Only the admin cookies,
@@ -12,6 +13,8 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  CMS_MEDIA_MAX_BYTES,
+  CMS_MEDIA_MIME_TYPES,
   DOCUMENT_MAX_BYTES,
   DOCUMENT_MIME_TYPE,
   IMAGE_MAX_BYTES,
@@ -55,6 +58,22 @@ export function proxyImageUpload(
     types: IMAGE_MIME_TYPES,
     maxBytes: IMAGE_MAX_BYTES,
     upstreamPath: (id) => `/api/v1/admin/catalog/products/${id}/images`,
+    passHeaders: [[UPLOAD_FILENAME_HEADER, FILENAME]],
+  });
+}
+
+/** DP-016 (ADR-036): one CMS media library item (JPEG/PNG/WebP image or GIF animation). */
+export function proxyCmsMediaUpload(
+  request: Request,
+  siteId: string,
+  config: ProxyConfig,
+  deps: ProxyDeps,
+): Promise<Response> {
+  return proxyRawUpload(request, config, deps, {
+    id: siteId,
+    types: CMS_MEDIA_MIME_TYPES,
+    maxBytes: CMS_MEDIA_MAX_BYTES,
+    upstreamPath: (id) => `/api/v1/admin/cms/sites/${id}/media`,
     passHeaders: [[UPLOAD_FILENAME_HEADER, FILENAME]],
   });
 }

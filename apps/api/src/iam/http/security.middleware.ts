@@ -20,8 +20,9 @@
  *     Two exceptions, both from the admin app and streamed by their controllers: (PM-2)
  *     `PUT /api/v1/admin/catalog/products/:id/images` takes a raw JPEG/PNG/WebP body of at most
  *     10 MB; (PM-5) `PUT /api/v1/admin/catalog/documents/:id/revisions` a raw PDF of at most
- *     20 MB. The same Origin check applies, only the content type differs, and the body is not
- *     read here.
+ *     20 MB; (DP-016) `PUT /api/v1/admin/cms/sites/:siteId/media` a raw JPEG/PNG/WebP/GIF of at
+ *     most 10 MB. The same Origin check applies, only the content type differs, and the body is
+ *     not read here.
  *  6. Only this app's cookies are kept; the client IP comes only from `X-DP-Client-IP`. `Host`,
  *     `X-Forwarded-*` and `Forwarded` are never read (AC-PX-5; Express `trust proxy` is off).
  *
@@ -85,6 +86,20 @@ export function isDocumentUpload(app: AuthAppValue, method: string, pathname: st
   return app === "ADMIN" && method === "PUT" && DOCUMENT_UPLOAD_PATH.test(pathname);
 }
 
+/** DP-016 (ADR-036): the admin upload of a CMS media library item (raw image or GIF). */
+export const CMS_MEDIA_UPLOAD_PATH = /^\/api\/v1\/admin\/cms\/sites\/[^/]+\/media$/;
+export const CMS_MEDIA_UPLOAD_TYPES: ReadonlySet<string> = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+export const CMS_MEDIA_UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+
+export function isCmsMediaUpload(app: AuthAppValue, method: string, pathname: string): boolean {
+  return app === "ADMIN" && method === "PUT" && CMS_MEDIA_UPLOAD_PATH.test(pathname);
+}
+
 /** The raw-body upload this request is, with its accepted types and size, or null. */
 export function rawUpload(
   app: AuthAppValue,
@@ -96,6 +111,9 @@ export function rawUpload(
   }
   if (isDocumentUpload(app, method, pathname)) {
     return { types: DOCUMENT_UPLOAD_TYPES, maxBytes: DOCUMENT_UPLOAD_MAX_BYTES };
+  }
+  if (isCmsMediaUpload(app, method, pathname)) {
+    return { types: CMS_MEDIA_UPLOAD_TYPES, maxBytes: CMS_MEDIA_UPLOAD_MAX_BYTES };
   }
   return null;
 }

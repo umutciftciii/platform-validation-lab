@@ -65,6 +65,10 @@
 // `corporate.site-cookies`) to import; content-en is recorded again with COOKIE1_RECORD_EN=1 (only
 // that file). The COM-7 recording it replaces is kept in fixtures/cookie1-en, and
 // test/cookie1-en-texts.test.ts allows only those two rows against it.
+// DP-016 (ADR-036): Content gains the Media tab, and the asset fields of the page editor the
+// "Choose from the library" button and the hint naming the media library; content-en is recorded
+// again with DP016_RECORD_EN=1 (only that file). The COOKIE-1 recording it replaces is kept in
+// fixtures/dp016-en, and test/dp016-en-texts.test.ts allows only those changes against it.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -97,7 +101,8 @@ const RECORD =
   process.env["CRM1_RECORD_EN"] === "1" ||
   process.env["CRM5_RECORD_EN"] === "1" ||
   process.env["ADM1_RECORD_EN"] === "1" ||
-  process.env["COOKIE1_RECORD_EN"] === "1";
+  process.env["COOKIE1_RECORD_EN"] === "1" ||
+  process.env["DP016_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

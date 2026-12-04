@@ -79,6 +79,9 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   // CMS S2 (DP-017): revisions and publications of a site's pages.
   CmsPageRevision: { nullable: false },
   CmsPagePublication: { nullable: false },
+  // DP-016 (ADR-036): a site's media library and where its items are used.
+  CmsMedia: { nullable: false },
+  CmsMediaUsage: { nullable: false },
   // DP-171 (ADR-022): a site's content proposals and their review history.
   ProductContentProposal: { nullable: false },
   ProductContentProposalEvent: { nullable: false },
@@ -177,6 +180,8 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     cmsRevisionsCreated: { model: "CmsPageRevision", list: true },
     cmsPublicationsPublished: { model: "CmsPagePublication", list: true },
     cmsPublicationsUnpublished: { model: "CmsPagePublication", list: true },
+    cmsMediaCreated: { model: "CmsMedia", list: true },
+    cmsMediaUpdated: { model: "CmsMedia", list: true },
     contentProposalsCreated: { model: "ProductContentProposal", list: true },
     contentProposalsDecided: { model: "ProductContentProposal", list: true },
     contentProposalEvents: { model: "ProductContentProposalEvent", list: true },
@@ -269,6 +274,8 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     cmsPages: { model: "CmsPage", list: true },
     cmsPageRevisions: { model: "CmsPageRevision", list: true },
     cmsPagePublications: { model: "CmsPagePublication", list: true },
+    cmsMedia: { model: "CmsMedia", list: true },
+    cmsMediaUsage: { model: "CmsMediaUsage", list: true },
     productContentProposals: { model: "ProductContentProposal", list: true },
     productContentProposalEvents: { model: "ProductContentProposalEvent", list: true },
     redirects: { model: "SiteRedirect", list: true },
@@ -632,6 +639,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     translationGroup: { model: "CmsPage", list: false },
     translations: { model: "CmsPage", list: true },
     translationSource: { model: "CmsPageRevision", list: false },
+    mediaUsage: { model: "CmsMediaUsage", list: true },
   },
   CmsPageRevision: {
     page: { model: "CmsPage", list: false },
@@ -639,6 +647,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     createdBy: { model: "User", list: false },
     publications: { model: "CmsPagePublication", list: true },
     translationsFrom: { model: "CmsPage", list: true },
+    mediaUsage: { model: "CmsMediaUsage", list: true },
   },
   CmsPagePublication: {
     page: { model: "CmsPage", list: false },
@@ -646,6 +655,19 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     site: { model: "Site", list: false },
     publishedBy: { model: "User", list: false },
     unpublishedBy: { model: "User", list: false },
+  },
+  // DP-016 (ADR-036).
+  CmsMedia: {
+    site: { model: "Site", list: false },
+    createdBy: { model: "User", list: false },
+    updatedBy: { model: "User", list: false },
+    usage: { model: "CmsMediaUsage", list: true },
+  },
+  CmsMediaUsage: {
+    media: { model: "CmsMedia", list: false },
+    site: { model: "Site", list: false },
+    page: { model: "CmsPage", list: false },
+    revision: { model: "CmsPageRevision", list: false },
   },
   ProductContentProposal: {
     product: { model: "Product", list: false },

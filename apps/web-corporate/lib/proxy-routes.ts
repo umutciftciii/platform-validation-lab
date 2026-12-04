@@ -293,6 +293,8 @@ export const TECHNICAL_PREFIXES: readonly string[] = [
   "/_next/",
   "/__dp/",
   "/api/",
+  // DP-016 (ADR-036): files of the CMS media library.
+  "/cms-media/",
   "/media/",
   // COM-2a (DP-321): signed CMS previews (`/preview/<token>`), never decided by the proxy.
   "/preview/",

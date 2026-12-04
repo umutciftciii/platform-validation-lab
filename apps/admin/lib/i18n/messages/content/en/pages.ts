@@ -13,6 +13,7 @@ export const pages = {
     label: "Content type",
     pages: "Pages",
     news: "News",
+    media: "Media",
   },
   /** components/cms/language-tabs.tsx. */
   languageTabs: {

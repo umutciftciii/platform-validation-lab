@@ -30,8 +30,18 @@ export const DEFAULT_LOCALE: RouteLocale = "en";
 const OG_LOCALES: Record<string, string> = { en: "en_GB", tr: "tr_TR" };
 const LANGUAGE_NAMES: Record<string, string> = { en: "English", tr: "Türkçe" };
 
-/** First segments that are never a page address (framework, API, internal 404 target, media). */
-export const TECHNICAL_SEGMENTS: readonly string[] = ["_next", "__dp", "api", "media", "preview"];
+/**
+ * First segments that are never a page address (framework, API, internal 404 target, media and,
+ * DP-016, the CMS media library's files).
+ */
+export const TECHNICAL_SEGMENTS: readonly string[] = [
+  "_next",
+  "__dp",
+  "api",
+  "cms-media",
+  "media",
+  "preview",
+];
 
 const TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 let known: readonly string[] = PREBUILT_LOCALES;

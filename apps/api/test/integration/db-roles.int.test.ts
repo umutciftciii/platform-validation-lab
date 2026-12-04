@@ -551,6 +551,9 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "catalog_direct_publish_allowed", owner: "dp_owner", lead: false },
       // DP-173: one boolean about one preview link's session (live, ACTIVE user, review role).
       { f: "catalog_preview_session_allowed", owner: "dp_owner", lead: false },
+      // DP-016 (ADR-036 D4): the CMS media reference guard and usage index trigger of "CmsPage" /
+      // "CmsPageRevision" (writes "CmsMediaUsage" only; dp_app may only read it).
+      { f: "cms_media_usage_sync", owner: "dp_owner", lead: false },
       // CRM R2: the queue trigger of "CrmMeeting" (writes mappings only, AFTER the guard).
       { f: "crm_calendar_meeting_queue", owner: "dp_owner", lead: false },
       // CRM-1 (ADR-032): the session's CRM sites, one staff user's owner eligibility and the

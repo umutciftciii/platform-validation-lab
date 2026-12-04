@@ -13,12 +13,17 @@
 //
 // ML-13a (DP-244, section 23): translation packages — export, read-only dry run and import as
 // drafts (pages, catalogue texts), with the permission, conflict and idempotency rules.
+//
+// DP-016 (ADR-036, section 33): the CMS media library — upload, files, site isolation and roles,
+// the usage index kept by the database and the delete protection of used items.
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PrismaPg } from "@prisma/adapter-pg";
+import sharp from "sharp";
 import {
   AdminSiteLocaleCompletenessResponseSchema,
   AdminSitesResponseSchema,
@@ -28,6 +33,9 @@ import {
   CmsContextResponseSchema,
   CmsHistoryResponseSchema,
   CmsImportResponseSchema,
+  CmsMediaItemSchema,
+  CmsMediaListResponseSchema,
+  CmsMediaResponseSchema,
   CmsMenuTargetsResponseSchema,
   CmsPreviewResponseSchema,
   CmsPublicBundleSchema,
@@ -109,6 +117,8 @@ for (const shared of [
   }
 }
 const ENV_BACKUP = { ...process.env };
+// DP-016: the media library's files (filesystem storage in a temporary directory).
+const MEDIA_DIR = mkdtempSync(path.join(tmpdir(), "dp-cms-media-"));
 
 interface App {
   listen(port: number, host: string): Promise<unknown>;
@@ -169,6 +179,35 @@ class Staff {
   }
   post(p: string, body?: unknown) {
     return this.call("POST", p, body);
+  }
+  /** DP-016: a raw media upload (PUT, file body), as the admin upload proxy sends it. */
+  async put(p: string, bytes: Buffer, type: string, filename?: string): Promise<Res> {
+    const headers: Record<string, string> = {
+      "x-dp-proxy-key": TEST_KEYS.admin,
+      "x-dp-client-ip": "10.20.30.40",
+      cookie: `__Host-dp_admin_session=${this.token}`,
+      origin: ADMIN_ORIGIN,
+      "content-type": type,
+    };
+    if (filename) headers["x-dp-upload-filename"] = encodeURIComponent(filename);
+    return parse(
+      await fetch(`${base}/api/v1/admin/cms${p}`, {
+        method: "PUT",
+        headers,
+        body: new Uint8Array(bytes),
+      }),
+    );
+  }
+  /** DP-016: a file's bytes with the response headers. */
+  async bytes(p: string) {
+    const res = await fetch(`${base}/api/v1/admin/cms${p}`, {
+      headers: {
+        "x-dp-proxy-key": TEST_KEYS.admin,
+        "x-dp-client-ip": "10.20.30.40",
+        cookie: `__Host-dp_admin_session=${this.token}`,
+      },
+    });
+    return { status: res.status, headers: res.headers, body: Buffer.from(await res.arrayBuffer()) };
   }
 }
 
@@ -322,6 +361,8 @@ beforeAll(async () => {
     DATABASE_URL: urls.app,
     DB_ENV: "test",
     DB_EXPECTED_NAME: DB_NAME,
+    DP_MEDIA_STORAGE: "filesystem",
+    DP_MEDIA_DIR: MEDIA_DIR,
   });
   delete process.env["DP_DEPLOY_ENV"];
   const factory = (await import(pathToFileURL(path.join(API_DIR, "dist/app.factory.js")).href)) as {
@@ -9378,5 +9419,435 @@ describe("32. COOKIE-1: cookie settings and the cookie policy per site", () => {
       400,
       "VALIDATION_FAILED",
     );
+  });
+});
+
+describe("33. DP-016: the CMS media library", () => {
+  const NO_SEO = { title: null, description: null, noindex: false };
+  const jpeg = (w: number, h: number, seed = 0) =>
+    sharp({
+      create: { width: w, height: h, channels: 3, background: { r: seed % 256, g: 93, b: 107 } },
+    })
+      .jpeg()
+      .toBuffer();
+  const gif = async (w: number, h: number, frames: number) =>
+    sharp(
+      await Promise.all(
+        Array.from({ length: frames }, (_, i) =>
+          sharp({
+            create: { width: w, height: h, channels: 3, background: { r: 30 * i, g: 140, b: 60 } },
+          })
+            .png()
+            .toBuffer(),
+        ),
+      ),
+      { join: { animated: true } },
+    )
+      .gif()
+      .toBuffer();
+  const uploadTo = (as: Staff, siteId: string, bytes: Buffer, type: string, name?: string) =>
+    as.put(`/sites/${siteId}/media`, bytes, type, name);
+  const media = (siteId: string, as: Staff = bvEditor) => as.get(`/sites/${siteId}/media`);
+  const splitWith = (image: string | null) => ({
+    id: "sec-dp016-split",
+    type: "split",
+    eyebrow: "Terminal",
+    title: "Storage",
+    body: "Tank storage in Rotterdam.",
+    image,
+    imageAlt: image ? "A tank terminal." : null,
+    imageNote: null,
+  });
+
+  let image: ReturnType<typeof CmsMediaItemSchema.parse>;
+  let animation: ReturnType<typeof CmsMediaItemSchema.parse>;
+  let corporateImage: ReturnType<typeof CmsMediaItemSchema.parse>;
+
+  it("uploads an image for an editor of the site, audited; the reader sees it read-only", async () => {
+    const res = await uploadTo(
+      bvEditor,
+      BV,
+      await jpeg(1600, 900),
+      "image/jpeg",
+      "Tank terminal.jpg",
+    );
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    image = CmsMediaItemSchema.parse(res.body.item);
+    expect(image).toMatchObject({
+      siteId: BV,
+      site: "BV",
+      kind: "IMAGE",
+      mimeType: "image/jpeg",
+      width: 1600,
+      height: 900,
+      displayWidth: 1600,
+      displayHeight: 900,
+      title: "Tank terminal",
+      originalFilename: "Tank terminal.jpg",
+      altText: null,
+      usageCount: 0,
+      version: 1,
+      src: `/cms-media/bv/${image.id}/1600x900.webp`,
+    });
+    expect(await lastAudit("cms.media_uploaded")).toMatchObject({
+      resourceId: image.id,
+      actorUserId: bvEditor.userId,
+    });
+
+    const asReader = CmsMediaListResponseSchema.parse((await media(BV, bvReader)).body);
+    expect(asReader.canManage).toBe(false);
+    expect(asReader.items.map((i) => i.id)).toEqual([image.id]);
+    expect(CmsMediaListResponseSchema.parse((await media(BV)).body).canManage).toBe(true);
+  });
+
+  it("refuses uploads without media:upload on the site and every action on another site", async () => {
+    const bytes = await jpeg(800, 600, 1);
+    for (const who of [bvReader, bvPublisher, nobody]) {
+      expectError(await uploadTo(who, BV, bytes, "image/jpeg"), 403, "FORBIDDEN");
+    }
+    // A BV editor cannot list, upload to or reach the corporate library.
+    expectError(await uploadTo(bvEditor, COM, bytes, "image/jpeg"), 403, "FORBIDDEN");
+    expectError(await media(COM, bvEditor), 403, "FORBIDDEN");
+    expectError(await media(BV, nobody), 403, "FORBIDDEN");
+    const com = await uploadTo(
+      comEditor,
+      COM,
+      await jpeg(1200, 800, 2),
+      "image/jpeg",
+      "office.jpg",
+    );
+    expect(com.status, JSON.stringify(com.body)).toBe(201);
+    corporateImage = CmsMediaItemSchema.parse(com.body.item);
+    expect(corporateImage.src).toBe(`/cms-media/corporate/${corporateImage.id}/1200x800.webp`);
+    expectError(await bvEditor.get(`/media/${corporateImage.id}`), 404, "NOT_FOUND");
+    expectError(
+      await bvEditor.post(`/media/${corporateImage.id}`, { title: "x", version: 1 }),
+      404,
+      "NOT_FOUND",
+    );
+    expectError(
+      await bvEditor.post(`/media/${corporateImage.id}/delete`, { version: 1 }),
+      404,
+      "NOT_FOUND",
+    );
+    expect((await bvEditor.bytes(`/media/${corporateImage.id}/files/original`)).status).toBe(404);
+    expectError(await comEditor.get(`/media/${image.id}`), 404, "NOT_FOUND");
+    // Readers of a site see its items but cannot change them.
+    expect((await bvReader.get(`/media/${image.id}`)).status).toBe(200);
+    expectError(
+      await bvReader.post(`/media/${image.id}`, { title: "x", version: 1 }),
+      403,
+      "FORBIDDEN",
+    );
+    expectError(await bvReader.post(`/media/${image.id}/delete`, { version: 1 }), 403, "FORBIDDEN");
+    expect(
+      (await owner.cmsMedia.count({ where: { siteId: BV } })) +
+        (await owner.cmsMedia.count({ where: { siteId: COM } })),
+    ).toBe(2);
+  });
+
+  it("checks every upload: type, size, content and duplicates", async () => {
+    expect((await uploadTo(bvEditor, BV, Buffer.from("<svg/>"), "image/svg+xml")).status).toBe(415);
+    expect((await uploadTo(bvEditor, BV, Buffer.from("x"), "video/mp4")).status).toBe(415);
+    expectError(
+      await uploadTo(bvEditor, BV, await jpeg(300, 300, 3), "image/jpeg"),
+      400,
+      "VALIDATION_FAILED",
+      {
+        path: "file",
+        rule: "too_small",
+      },
+    );
+    // A JPEG declared as PNG: refused like a product image (415, the declared type is wrong).
+    expectError(
+      await uploadTo(bvEditor, BV, await jpeg(800, 600, 4), "image/png"),
+      415,
+      "UNSUPPORTED_MEDIA_TYPE",
+      { path: "file", rule: "type_mismatch" },
+    );
+    expectError(
+      await uploadTo(bvEditor, BV, await jpeg(1600, 900), "image/jpeg"),
+      409,
+      "CONFLICT_STATE",
+      {
+        path: "file",
+        rule: "duplicate",
+      },
+    );
+    // The same file is welcome on the other site (duplicates are per site).
+    const shared = await jpeg(1600, 900);
+    expect((await uploadTo(comEditor, COM, shared, "image/jpeg")).status).toBe(201);
+
+    const anim = await uploadTo(bvEditor, BV, await gif(400, 300, 3), "image/gif", "loop.gif");
+    expect(anim.status, JSON.stringify(anim.body)).toBe(201);
+    animation = CmsMediaItemSchema.parse(anim.body.item);
+    expect(animation).toMatchObject({
+      kind: "ANIMATION",
+      mimeType: "image/gif",
+      displayWidth: 400,
+      displayHeight: 300,
+      src: `/cms-media/bv/${animation.id}/400x300.gif`,
+    });
+    const onlyAnimations = CmsMediaListResponseSchema.parse(
+      (await bvEditor.get(`/sites/${BV}/media?kind=animation`)).body,
+    );
+    expect(onlyAnimations.items.map((i) => i.id)).toEqual([animation.id]);
+    expectError(await bvEditor.get(`/sites/${BV}/media?kind=video`), 400, "VALIDATION_FAILED");
+  });
+
+  it("serves the staff files privately and only the derived file publicly, on its own site", async () => {
+    const thumb = await bvReader.bytes(`/media/${image.id}/files/thumb`);
+    expect(thumb.status).toBe(200);
+    expect(thumb.headers.get("content-type")).toBe("image/webp");
+    expect((await sharp(thumb.body).metadata()).width).toBe(480);
+    const original = await bvEditor.bytes(`/media/${image.id}/files/original`);
+    expect(original.headers.get("content-type")).toBe("image/jpeg");
+    expect((await nobody.bytes(`/media/${image.id}/files/thumb`)).status).toBe(404);
+
+    const file = (site: "bv" | "corporate", id: string, name: string, key = TEST_KEYS.webBv) =>
+      fetch(`${base}/api/v1/public/cms/media/${id}/${name}`, {
+        headers: { "x-dp-proxy-key": key, "x-dp-client-ip": "10.20.30.41" },
+      }).then(async (r) => ({
+        status: r.status,
+        headers: r.headers,
+        body: Buffer.from(await r.arrayBuffer()),
+        site,
+      }));
+    const live = await file("bv", image.id, "1600x900.webp");
+    expect(live.status).toBe(200);
+    expect(live.headers.get("content-type")).toBe("image/webp");
+    expect(live.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(live.headers.get("x-content-type-options")).toBe("nosniff");
+    const meta = await sharp(live.body).metadata();
+    expect([meta.format, meta.width, meta.height, meta.exif]).toEqual([
+      "webp",
+      1600,
+      900,
+      undefined,
+    ]);
+    const loop = await file("bv", animation.id, "400x300.gif");
+    expect([loop.status, loop.headers.get("content-type")]).toEqual([200, "image/gif"]);
+    // Not another size, type or name; never the original; never through the other site's key.
+    for (const name of ["1600x901.webp", "1600x900.gif", "original", "thumb.webp"]) {
+      expect((await file("bv", image.id, name)).status, name).toBe(404);
+    }
+    expect(
+      (await file("corporate", image.id, "1600x900.webp", TEST_KEYS.webCorporate)).status,
+    ).toBe(404);
+    expect(
+      (await file("corporate", corporateImage.id, "1200x800.webp", TEST_KEYS.webCorporate)).status,
+    ).toBe(200);
+    expect((await file("bv", corporateImage.id, "1200x800.webp")).status).toBe(404);
+  });
+
+  let pageId: string;
+  let pageVersion: number;
+  const save = (content: unknown, seo: Record<string, unknown> = NO_SEO, as: Staff = bvEditor) =>
+    as.post(`/pages/${pageId}/draft`, {
+      version: pageVersion,
+      title: "Storage",
+      slug: "dp016-storage",
+      seo,
+      content,
+    });
+  const saved = (res: Res) => {
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    pageVersion = CmsPageResponseSchema.parse(res.body).page.version;
+  };
+  const usage = async (id: string) =>
+    CmsMediaResponseSchema.parse((await bvEditor.get(`/media/${id}`)).body);
+
+  it("uses a library image in a page section and as the link-preview image; the database indexes it", async () => {
+    const created = await bvEditor.post(`/sites/${BV}/pages`, {
+      title: "Storage",
+      slug: "dp016-storage",
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const p = CmsPageResponseSchema.parse(created.body).page;
+    pageId = p.id;
+    pageVersion = p.version;
+    saved(await save({ sections: [splitWith(image.src)] }, { ...NO_SEO, ogImage: image.src }));
+    const u = await usage(image.id);
+    expect(u.item.usageCount).toBe(1);
+    expect(u.usage).toEqual([
+      expect.objectContaining({ pageId, path: "/dp016-storage", states: ["DRAFT"] }),
+    ]);
+    // Only the draft's row; a second save with the same image keeps one row.
+    saved(await save({ sections: [splitWith(image.src)] }, { ...NO_SEO, ogImage: image.src }));
+    expect(await owner.cmsMediaUsage.count({ where: { mediaId: image.id } })).toBe(1);
+  });
+
+  it("refuses another site's file, an unknown item, a wrong size or kind, and a GIF as preview image", async () => {
+    const fake = `/cms-media/bv/${randomUUID()}/1600x900.webp`;
+    expectError(
+      await save({ sections: [splitWith(corporateImage.src)] }),
+      400,
+      "VALIDATION_FAILED",
+      {
+        path: "content.sections.0.image",
+        rule: "custom",
+      },
+    );
+    expectError(await save({ sections: [splitWith(fake)] }), 400, "VALIDATION_FAILED", {
+      path: "content",
+      rule: "asset",
+    });
+    expectError(
+      await save({ sections: [splitWith(image.src.replace("1600x900", "1600x901"))] }),
+      400,
+      "VALIDATION_FAILED",
+      { path: "content", rule: "asset" },
+    );
+    // A GIF in an image field (the field takes images only).
+    expectError(await save({ sections: [splitWith(animation.src)] }), 400, "VALIDATION_FAILED");
+    expectError(
+      await save({ sections: [splitWith(image.src)] }, { ...NO_SEO, ogImage: animation.src }),
+      400,
+      "VALIDATION_FAILED",
+      // The request schema's refusal, as for any other invalid preview image (DP-209).
+      { path: "seo.ogImage", rule: "custom" },
+    );
+    // The database itself refuses another site's item in a BV page (any writer).
+    await rejectsDb(
+      owner.cmsPage.update({
+        where: { id: pageId },
+        data: { content: { sections: [splitWith(corporateImage.src)] } },
+      }),
+      /CmsMedia_reference/,
+    );
+    // An address inside a text is not a reference: neither refused nor counted.
+    const inText = { ...splitWith(image.src), body: `See ${fake} for details.` };
+    saved(await save({ sections: [inText] }, { ...NO_SEO, ogImage: image.src }));
+    expect(await owner.cmsMediaUsage.count({ where: { pageId } })).toBe(1);
+  });
+
+  it("keeps the usage index to the trigger: dp_app cannot write it", async () => {
+    await rejectsDb(
+      asApp.cmsMediaUsage.create({
+        data: { id: randomUUID(), mediaId: image.id, siteId: BV, pageId },
+      }),
+      /permission denied/,
+    );
+    await rejectsDb(
+      asApp.cmsMediaUsage.deleteMany({ where: { mediaId: image.id } }),
+      /permission denied/,
+    );
+    await rejectsDb(
+      owner.cmsMedia.update({ where: { id: image.id }, data: { sha256: "x" } }),
+      /CmsMedia_sha256/,
+    );
+  });
+
+  it("publishes: the live revision holds the file, the site serves it with the page", async () => {
+    const pub1 = await bvPublisher.post(`/pages/${pageId}/publish`, { version: pageVersion });
+    expect(pub1.status, JSON.stringify(pub1.body)).toBe(200);
+    const live = CmsPublicBundleSchema.parse((await pub("/page?path=/dp016-storage")).body);
+    expect((live.page.content["sections"] as { image: string }[])[0]!.image).toBe(image.src);
+    const u = await usage(image.id);
+    expect(u.usage[0]!.states).toEqual(["DRAFT", "LIVE"]);
+  });
+
+  it("never deletes a used item: not while a draft, the live page or an older revision uses it", async () => {
+    expectError(
+      await bvEditor.post(`/media/${image.id}/delete`, { version: image.version }),
+      409,
+      "CONFLICT_STATE",
+      { path: "(root)", rule: "in_use" },
+    );
+    // Off the draft: still live.
+    saved(
+      await save({ sections: [{ id: "sec-dp016-text", type: "text", body: "Plain." }] }, NO_SEO),
+    );
+    expect((await usage(image.id)).usage[0]!.states).toEqual(["LIVE"]);
+    // Published without it: only an older revision holds it now; still not deletable.
+    expect(
+      (await bvPublisher.post(`/pages/${pageId}/publish`, { version: pageVersion })).status,
+    ).toBe(200);
+    expect((await usage(image.id)).usage[0]!.states).toEqual(["HISTORY"]);
+    expectError(
+      await bvEditor.post(`/media/${image.id}/delete`, { version: image.version }),
+      409,
+      "CONFLICT_STATE",
+      { path: "(root)", rule: "in_use" },
+    );
+    // The database refuses it too (foreign key), whoever deletes.
+    await rejectsDb(
+      owner.cmsMedia.delete({ where: { id: image.id } }),
+      /CmsMediaUsage|foreign key/i,
+    );
+    expect(await owner.cmsMedia.count({ where: { id: image.id } })).toBe(1);
+  });
+
+  it("uses a library image as an article cover, published on the news list", async () => {
+    const created = await bvEditor.post(`/sites/${BV}/pages`, {
+      title: "Terminal opening",
+      slug: "dp016-terminal-opening",
+      template: "article",
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const a = CmsPageResponseSchema.parse(created.body).page;
+    const draft = await bvEditor.post(`/pages/${a.id}/draft`, {
+      version: a.version,
+      title: "Terminal opening",
+      slug: "dp016-terminal-opening",
+      seo: { title: null, description: "A new terminal.", noindex: false },
+      content: {
+        excerpt: "A new terminal.",
+        coverImage: image.src,
+        coverAlt: "The new terminal",
+        sections: [{ id: "sec-dp016-art", type: "text", title: null, body: "Opened today." }],
+      },
+    });
+    expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+    const v = CmsPageResponseSchema.parse(draft.body).page.version;
+    expect((await bvPublisher.post(`/pages/${a.id}/publish`, { version: v })).status).toBe(200);
+    const news = CmsPublicNewsSchema.parse((await pub("/news")).body);
+    expect(news.articles.find((x) => x.path === "/news/dp016-terminal-opening")?.coverImage).toBe(
+      image.src,
+    );
+    expect((await usage(image.id)).usage.map((x) => x.pageId).sort()).toEqual(
+      [a.id, pageId].sort(),
+    );
+  });
+
+  it("renames and describes an item with its version; deletes an unused one with its files", async () => {
+    const updated = await bvEditor.post(`/media/${animation.id}`, {
+      title: "  Loading loop  ",
+      altText: "An animated loop",
+      version: animation.version,
+    });
+    expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+    const item = CmsMediaResponseSchema.parse(updated.body).item;
+    expect(item).toMatchObject({ title: "Loading loop", altText: "An animated loop", version: 2 });
+    expect(await lastAudit("cms.media_updated")).toMatchObject({ resourceId: animation.id });
+    expectError(
+      await bvEditor.post(`/media/${animation.id}`, { title: "Again", version: 1 }),
+      409,
+      "CONFLICT_STATE",
+    );
+    expectError(
+      await bvEditor.post(`/media/${animation.id}/delete`, { version: 1 }),
+      409,
+      "CONFLICT_STATE",
+    );
+    const del = await bvEditor.post(`/media/${animation.id}/delete`, { version: 2 });
+    expect(del.status, JSON.stringify(del.body)).toBe(200);
+    expect(del.body).toEqual({ deleted: true });
+    expect(await lastAudit("cms.media_deleted")).toMatchObject({ resourceId: animation.id });
+    expect(await owner.cmsMedia.count({ where: { id: animation.id } })).toBe(0);
+    expect((await bvEditor.bytes(`/media/${animation.id}/files/original`)).status).toBe(404);
+    const gone = await fetch(`${base}/api/v1/public/cms/media/${animation.id}/400x300.gif`, {
+      headers: { "x-dp-proxy-key": TEST_KEYS.webBv, "x-dp-client-ip": "10.20.30.41" },
+    });
+    expect(gone.status).toBe(404);
+  });
+
+  it("reserves /cms-media for the library's files (no CMS page there)", async () => {
+    expectError(
+      await bvEditor.post(`/sites/${BV}/pages`, { title: "Media", slug: "cms-media" }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    await rejectsDb(row({ path: "/cms-media" }), /CmsPage_template_path/);
   });
 });

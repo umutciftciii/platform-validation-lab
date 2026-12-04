@@ -73,8 +73,9 @@ describe("Content: no hard-coded UI text (ML-12c)", () => {
   const files = listFiles(ROOT, CONTENT_SCOPE);
 
   it("scans the whole area", () => {
-    // COOKIE-1: +1, the cookie settings editor.
-    expect(files.length).toBe(20);
+    // COOKIE-1: +1, the cookie settings editor. DP-016: +3, the media library screen, its
+    // components and the library picker of the asset fields.
+    expect(files.length).toBe(23);
   });
 
   it("records the English UI text of the area (baseline, private main a7b140f)", () => {

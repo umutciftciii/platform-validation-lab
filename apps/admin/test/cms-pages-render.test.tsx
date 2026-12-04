@@ -505,6 +505,43 @@ describe("/content/[id] renders on the server", () => {
     expect(html).not.toContain('id="site-routes"');
   });
 
+  it("DP-016: a corporate page's sections offer the corporate files only and show its library file", async () => {
+    const CORP_PAGE = "0190f2a1-0000-7000-8000-000000000104";
+    const LIB = "01a2407a-2878-733d-8686-9546cb184f88";
+    const corpPage = summary({
+      id: CORP_PAGE,
+      siteId: COM,
+      kind: "TEMPLATE",
+      templateKey: "standard",
+      path: "/our-offices",
+      title: "Our offices (fixture)",
+      sectionCount: 1,
+    });
+    reads.set(`/api/v1/admin/cms/pages/${CORP_PAGE}`, {
+      page: detail(corpPage, {
+        sections: [
+          {
+            id: "sec-0001cc",
+            type: "split",
+            title: "Head office",
+            body: "Rotterdam.",
+            image: `/cms-media/corporate/${LIB}/1200x800.webp`,
+            imageAlt: "Facade",
+          },
+        ],
+      }),
+      site: site("CORPORATE", COM),
+    });
+    const html = renderToStaticMarkup(
+      await ContentPageEditor({ params: Promise.resolve({ id: CORP_PAGE }) } as never),
+    );
+    // The library file is the field's current file, previewed by its admin thumbnail.
+    expect(html).toContain(`/api/v1/admin/cms/media/${LIB}/files/thumb`);
+    expect(html).toContain("1200 × 800 px · media library");
+    // Before DP-016 the sections of a corporate page listed the BV site's static files.
+    expect(html).not.toContain("/media/applications/baby-care-concept-1448.webp");
+  });
+
   it("answers 404 for a page the API does not return", async () => {
     await expect(
       ContentPageEditor({
