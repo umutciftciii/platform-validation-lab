@@ -2,9 +2,12 @@
 // 16 KB JSON rule.
 import { describe, expect, it } from "vitest";
 import {
+  CMS_MEDIA_UPLOAD_MAX_BYTES,
+  CMS_MEDIA_UPLOAD_TYPES,
   DOCUMENT_UPLOAD_MAX_BYTES,
   DOCUMENT_UPLOAD_TYPES,
   IMAGE_UPLOAD_MAX_BYTES,
+  isCmsMediaUpload,
   isDocumentUpload,
   isImageUpload,
   jsonBodyLimit,
@@ -51,6 +54,35 @@ describe("document upload route", () => {
     const img = "/api/v1/admin/catalog/products/0190f2a1-0000-7000-8000-000000000000/images";
     expect(rawUpload("ADMIN", "PUT", img)?.types.has("application/pdf")).toBe(false);
     expect(rawUpload("ADMIN", "POST", p)).toBeNull();
+  });
+});
+
+// DP-016 (ADR-036): the third raw-body route, the CMS media library upload of one site.
+describe("CMS media upload route", () => {
+  const p = "/api/v1/admin/cms/sites/0190f2a1-0000-7000-8000-000000000000/media";
+  it("matches only PUT from the admin app on the exact path", () => {
+    expect(isCmsMediaUpload("ADMIN", "PUT", p)).toBe(true);
+    expect(isCmsMediaUpload("ADMIN", "GET", p)).toBe(false);
+    expect(isCmsMediaUpload("ADMIN", "POST", p)).toBe(false);
+    expect(isCmsMediaUpload("WEB_BV", "PUT", p)).toBe(false);
+    expect(isCmsMediaUpload("WEB_CORPORATE", "PUT", p)).toBe(false);
+    expect(isCmsMediaUpload("ADMIN", "PUT", `${p}/x`)).toBe(false);
+    expect(isCmsMediaUpload("ADMIN", "PUT", "/api/v1/admin/cms/sites/a/b/media")).toBe(false);
+    expect(isCmsMediaUpload("ADMIN", "PUT", "/api/v1/admin/cms/media/x")).toBe(false);
+  });
+  it("takes images and GIF animations up to 10 MB, nothing else", () => {
+    expect(rawUpload("ADMIN", "PUT", p)).toEqual({
+      types: CMS_MEDIA_UPLOAD_TYPES,
+      maxBytes: CMS_MEDIA_UPLOAD_MAX_BYTES,
+    });
+    expect([...CMS_MEDIA_UPLOAD_TYPES].sort()).toEqual([
+      "image/gif",
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+    ]);
+    expect(CMS_MEDIA_UPLOAD_MAX_BYTES).toBe(10 * 1024 * 1024);
+    expect(jsonBodyLimit("ADMIN", "POST", "/api/v1/admin/cms/media/x")).toBe(MAX_BODY_BYTES);
   });
 });
 

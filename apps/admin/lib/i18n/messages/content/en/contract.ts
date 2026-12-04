@@ -29,7 +29,7 @@ export const contract = {
     ctaDescription: "A closing message with one button.",
     splitLabel: "Image and text",
     splitDescription:
-      "Heading and text next to a registered site image. As the first section it is the page heading.",
+      "Heading and text next to a site image or a file of the site's media library. As the first section it is the page heading.",
     splitImageLabel: "Image",
     splitImageAltLabel: "Alt text",
     splitImageNoteLabel: "Image note",
@@ -56,7 +56,7 @@ export const contract = {
     excerptLabel: "Summary",
     excerptHint: "Shown on the news list and under the article title.",
     coverImageLabel: "Cover image",
-    coverImageHint: "Optional. A registered site image; uploads arrive with the media library.",
+    coverImageHint: "Optional. A registered site image or a file of the site's media library.",
     coverAltLabel: "Cover image alt text",
     coverAltHint: "Required when a cover image is chosen: what the image shows.",
     originalDateLabel: "Original date",

@@ -49,12 +49,19 @@ export const KEY_PATTERN = /^products\/[0-9a-f]{32}\/(?:original|display\.webp|t
  */
 export const DOCUMENT_KEY_PATTERN = /^documents\/[0-9a-f]{32}\/document\.pdf$/;
 
+/**
+ * DP-016 (ADR-036): keys of CMS media library items, under their own prefix outside `products/`:
+ * the PM-3 orphan clean-up never lists them, and an item's files are removed only by deleting the
+ * item (which the database refuses while any draft or revision uses it).
+ */
+export const CMS_KEY_PATTERN = /^cms\/[0-9a-f]{32}\/(?:original|display\.webp|thumb\.webp)$/;
+
 export class MediaStorageError extends Error {
   override name = "MediaStorageError";
 }
 
 export function assertKey(key: string): string {
-  if (!KEY_PATTERN.test(key) && !DOCUMENT_KEY_PATTERN.test(key)) {
+  if (!KEY_PATTERN.test(key) && !DOCUMENT_KEY_PATTERN.test(key) && !CMS_KEY_PATTERN.test(key)) {
     throw new MediaStorageError("invalid media key");
   }
   return key;
@@ -73,6 +80,16 @@ export function newImageKeys(): ImageKeys {
     original: `products/${id}/original`,
     display: `products/${id}/display.webp`,
     thumb: `products/${id}/thumb.webp`,
+  };
+}
+
+/** DP-016: fresh random keys (128 bits) for one CMS media item and its derived files. */
+export function newCmsMediaKeys(): ImageKeys {
+  const id = randomBytes(16).toString("hex");
+  return {
+    original: `cms/${id}/original`,
+    display: `cms/${id}/display.webp`,
+    thumb: `cms/${id}/thumb.webp`,
   };
 }
 

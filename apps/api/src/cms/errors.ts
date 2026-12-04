@@ -50,6 +50,11 @@ export function mapCmsDbError(error: unknown): never {
   if (/CmsPage_translation_(group|source)/.test(text)) {
     throw new ApiError("CONFLICT_STATE", [{ path: "translationGroupId", rule: "inconsistent" }]);
   }
+  // DP-016 (ADR-036): content names a library address that is not an item of the page's site
+  // with that kind and size (database trigger; the contracts check the address form already).
+  if (/CmsMedia_reference/.test(text)) {
+    throw new ApiError("VALIDATION_FAILED", [{ path: "content", rule: "asset" }]);
+  }
   if (/CmsPage_(path_format|template_path)/.test(text)) {
     throw new ApiError("VALIDATION_FAILED", [{ path: "slug", rule: "reserved" }]);
   }

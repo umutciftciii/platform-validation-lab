@@ -73,7 +73,7 @@ export const config = {
   // technical prefixes are TECHNICAL_PREFIXES in lib/proxy-routes.ts (tested to match).
   matcher: [
     "/",
-    "/((?!_next/|__dp/|api/|media/|preview/|lead-form/|product-documents/|product-images/).+)",
+    "/((?!_next/|__dp/|api/|cms-media/|media/|preview/|lead-form/|product-documents/|product-images/).+)",
     "/:path+/",
   ],
 };

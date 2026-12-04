@@ -151,6 +151,9 @@ const SAME_IN_TR = new Set([
   "translationPackages.report.filterChip",
   // DP-404: a format made only of parameters ("{source} · {site}").
   "notifications.detail.lead",
+  // DP-016: the media library's size of a file and its upload failure line (parameters only).
+  "content.media.card.size",
+  "content.media.upload.failed",
 ]);
 
 describe("dictionary completeness (EN source, TR)", () => {

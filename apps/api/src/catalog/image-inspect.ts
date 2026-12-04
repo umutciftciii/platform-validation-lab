@@ -86,7 +86,7 @@ export interface InspectedImage {
 
 const SHARP_OPTIONS = { limitInputPixels: IMAGE_MAX_PIXELS, failOn: "error" as const, pages: 1 };
 
-async function derive(buf: Buffer, side: number, quality: number): Promise<Variant> {
+export async function derive(buf: Buffer, side: number, quality: number): Promise<Variant> {
   const { data, info } = await sharp(buf, SHARP_OPTIONS)
     .rotate()
     .resize({ width: side, height: side, fit: "inside", withoutEnlargement: true })
@@ -95,7 +95,25 @@ async function derive(buf: Buffer, side: number, quality: number): Promise<Varia
   return { data, width: info.width, height: info.height };
 }
 
-export async function inspectImage(buf: Buffer, declared: string): Promise<InspectedImage> {
+/**
+ * Size rules of one kind of upload. The defaults are the product images' (PM-2); the CMS media
+ * library (DP-016) accepts smaller images and keeps a larger public variant.
+ */
+export interface InspectOptions {
+  minWidth?: number;
+  minHeight?: number;
+  /** Longest side of the display variant. */
+  displaySide?: number;
+}
+
+export async function inspectImage(
+  buf: Buffer,
+  declared: string,
+  options: InspectOptions = {},
+): Promise<InspectedImage> {
+  const minWidth = options.minWidth ?? IMAGE_MIN_WIDTH;
+  const minHeight = options.minHeight ?? IMAGE_MIN_HEIGHT;
+  const displaySide = options.displaySide ?? 1600;
   const mimeType = detectImageType(buf);
   if (!mimeType) throw new ImageRejected("unsupported_type");
   if (declared.split(";")[0]?.trim().toLowerCase() !== mimeType) {
@@ -119,11 +137,11 @@ export async function inspectImage(buf: Buffer, declared: string): Promise<Inspe
   }
   if (!width || !height) throw new ImageRejected("corrupt");
   if (tooManyPixels(width, height)) throw new ImageRejected("too_many_pixels");
-  if (width < IMAGE_MIN_WIDTH || height < IMAGE_MIN_HEIGHT) throw new ImageRejected("too_small");
+  if (width < minWidth || height < minHeight) throw new ImageRejected("too_small");
   let display: Variant;
   let thumb: Variant;
   try {
-    display = await derive(buf, 1600, 82);
+    display = await derive(buf, displaySide, 82);
     // PM-3: the thumbnail comes from the (already oriented) display variant, so the full-size
     // original is decoded once per upload, not twice (memory and time; image-gate.ts).
     thumb = await derive(display.data, 480, 78);

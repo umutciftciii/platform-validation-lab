@@ -25,7 +25,8 @@ const ROW =
 
 describe("COOKIE-1: EN renders changed only where approved", () => {
   const before = load("cookie1-en", "content-en");
-  const after = load("catalog-en", "content-en");
+  // DP-016 recorded content-en again; COOKIE-1's own recording is the one it replaced.
+  const after = load("dp016-en", "content-en");
   const notes = CMS_SITE_REGISTRY.filter((e) =>
     ["bv.site-cookies", "corporate.site-cookies"].includes(e.key),
   ).map((e) => e.note);

@@ -13,6 +13,7 @@ export const pages: Messages["content"]["pages"] = {
     label: "İçerik türü",
     pages: "Sayfalar",
     news: "Haberler",
+    media: "Medya",
   },
   languageTabs: {
     label: "İçerik dili",

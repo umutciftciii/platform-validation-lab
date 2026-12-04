@@ -20,6 +20,7 @@ import { z } from "zod";
 import { UuidSchema } from "../auth/common.js";
 import { SEO_TEXT_LIMITS, SeoCanonicalPathSchema } from "../seo.js";
 import { SiteLocaleSchema } from "../site-locales.js";
+import { cmsMediaRef } from "./cms-media.js";
 
 export const CMS_API = "/api/v1/admin/cms";
 
@@ -58,6 +59,8 @@ export const CMS_STANDARD_TEMPLATE = "standard";
  */
 export const CMS_RESERVED_SLUGS: readonly string[] = [
   "api",
+  // DP-016: the media library files of both sites (/cms-media/<site>/<id>/<size>.<ext>).
+  "cms-media",
   // COOKIE-1: the cookie policy page of both sites.
   "cookies",
   "demo",
@@ -147,7 +150,10 @@ export type CmsField =
       optional?: boolean;
       hint?: string;
     }
-  /** A registered static asset of the site (CMS_STATIC_ASSETS); uploads come with S5. */
+  /**
+   * A registered static asset of the site (CMS_STATIC_ASSETS) or, since DP-016, an item of the
+   * site's media library (cms-media.ts).
+   */
   | {
       type: "asset";
       key: string;
@@ -235,8 +241,18 @@ export const CMS_STATIC_ASSETS: readonly CmsStaticAsset[] = [
   corporate("/media/visual-pack-v1/hero-petrochemicals.webp", 1672, 941),
 ];
 
+/**
+ * The asset at `src`: a registered static file, or (DP-016) a media library item, whose address
+ * carries its site, kind and size (cms-media.ts). Whether a library item exists and the address is
+ * its own is the API's and the database's check; here the address is only read.
+ */
 export function cmsAsset(src: string): CmsStaticAsset | undefined {
-  return CMS_STATIC_ASSETS.find((a) => a.src === src);
+  const asset = CMS_STATIC_ASSETS.find((a) => a.src === src);
+  if (asset) return asset;
+  const ref = cmsMediaRef(src);
+  return ref
+    ? { site: ref.site, src: ref.src, kind: ref.kind, width: ref.width, height: ref.height }
+    : undefined;
 }
 
 /**
@@ -520,7 +536,7 @@ export const CMS_SECTION_TYPES: readonly CmsSectionType[] = [
     type: "split",
     label: "Image and text",
     description:
-      "Heading and text next to a registered site image. As the first section it is the page heading.",
+      "Heading and text next to a site image or a file of the site's media library. As the first section it is the page heading.",
     fields: [
       { type: "text", key: "eyebrow", label: "Eyebrow", max: 60 },
       { type: "text", key: "title", label: "Heading", max: 120, required: true },
@@ -696,7 +712,7 @@ export const CMS_ARTICLE_FIELDS: readonly CmsField[] = [
     label: "Cover image",
     kinds: ["image"],
     required: false,
-    hint: "Optional. A registered site image; uploads arrive with the media library.",
+    hint: "Optional. A registered site image or a file of the site's media library.",
   },
   {
     type: "text",

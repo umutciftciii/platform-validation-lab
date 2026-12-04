@@ -34,7 +34,7 @@ export const api = {
     slugFormat: "Use lower-case letters, digits and single hyphens, for example over-ons.",
     canonicalPath:
       "Use a path of this site, such as /about-us (lower-case words and hyphens, no domain).",
-    ogImage: "Choose one of the registered site images.",
+    ogImage: "Choose a registered site image or a WebP image of the site's media library.",
   },
   unknownReference:
     "A menu link points at a page, product or category that no longer exists on this site. Choose another target for the highlighted links.",

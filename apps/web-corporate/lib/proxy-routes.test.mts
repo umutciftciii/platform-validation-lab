@@ -66,6 +66,8 @@ describe("classifyPath", () => {
       "/media/a.png",
       // COM-2a (DP-321): signed previews are never decided by the proxy.
       "/preview/v1.token",
+      // DP-016: the media library's files.
+      "/cms-media/corporate/0b6f0c52-3d1e-4f6a-9b7c-2a1d4e5f6a7b/1600x900.webp",
       "/favicon.ico",
       "/robots.txt",
     ]) {

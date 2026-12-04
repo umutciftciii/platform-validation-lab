@@ -24,7 +24,7 @@ export const contract: Messages["content"]["contract"] = {
     ctaDescription: "Tek düğmeli bir kapanış mesajı.",
     splitLabel: "Görsel ve metin",
     splitDescription:
-      "Kayıtlı bir site görselinin yanında başlık ve metin. İlk bölüm olarak kullanıldığında sayfa başlığı olur.",
+      "Bir site görselinin veya sitenin medya kütüphanesindeki bir dosyanın yanında başlık ve metin. İlk bölüm olarak kullanıldığında sayfa başlığı olur.",
     splitImageLabel: "Görsel",
     splitImageAltLabel: "Alternatif metin",
     splitImageNoteLabel: "Görsel notu",
@@ -54,7 +54,7 @@ export const contract: Messages["content"]["contract"] = {
     excerptHint: "Haber listesinde ve makale başlığının altında gösterilir.",
     coverImageLabel: "Kapak görseli",
     coverImageHint:
-      "İsteğe bağlı. Kayıtlı bir site görseli; yükleme özelliği medya kütüphanesiyle gelecek.",
+      "İsteğe bağlı. Kayıtlı bir site görseli veya sitenin medya kütüphanesinden bir dosya.",
     coverAltLabel: "Kapak görseli alternatif metni",
     coverAltHint: "Kapak görseli seçildiğinde zorunludur: görselin neyi gösterdiğini yazın.",
     originalDateLabel: "Özgün tarih",

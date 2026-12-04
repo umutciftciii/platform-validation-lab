@@ -30,7 +30,7 @@ export const api: Messages["content"]["api"] = {
     slugFormat: "Küçük harf, rakam ve tek kısa çizgi kullanın; örneğin over-ons.",
     canonicalPath:
       "Bu sitenin bir yolunu kullanın; örneğin /about-us (küçük harfli kelimeler ve kısa çizgiler, alan adı yok).",
-    ogImage: "Kayıtlı site görsellerinden birini seçin.",
+    ogImage: "Kayıtlı bir site görseli veya sitenin medya kütüphanesinden bir WebP görsel seçin.",
   },
   unknownReference:
     "Bir menü bağlantısı bu sitede artık olmayan bir sayfayı, ürünü veya kategoriyi gösteriyor. Vurgulanan bağlantılar için başka bir hedef seçin.",

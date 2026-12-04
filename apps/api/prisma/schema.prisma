@@ -154,6 +154,9 @@ model User {
   cmsRevisionsCreated         CmsPageRevision[]
   cmsPublicationsPublished    CmsPagePublication[]         @relation("CmsPublicationPublishedBy")
   cmsPublicationsUnpublished  CmsPagePublication[]         @relation("CmsPublicationUnpublishedBy")
+  /// DP-016 (ADR-036): media library items this user uploaded and last changed.
+  cmsMediaCreated             CmsMedia[]                   @relation("CmsMediaCreatedBy")
+  cmsMediaUpdated             CmsMedia[]                   @relation("CmsMediaUpdatedBy")
   // DP-210: redirects this user created or last changed.
   redirectsCreated            SiteRedirect[]               @relation("SiteRedirectCreatedBy")
   translationMarksImported    TranslationReviewMark[]      @relation("TranslationReviewMarkImportedBy")
@@ -260,6 +263,9 @@ model Site {
   // CMS S2 (DP-017): published revisions and the current publication of each page.
   cmsPageRevisions           CmsPageRevision[]
   cmsPagePublications        CmsPagePublication[]
+  // DP-016 (ADR-036): the site's media library and where its items are used.
+  cmsMedia                   CmsMedia[]
+  cmsMediaUsage              CmsMediaUsage[]
   // DP-171 (ADR-022): proposed listing content of this site and its review history.
   productContentProposals      ProductContentProposal[]
   productContentProposalEvents ProductContentProposalEvent[]
@@ -1941,6 +1947,8 @@ model CmsPage {
   translationGroup  CmsPage          @relation("CmsTranslationGroup", fields: [translationGroupId], references: [id], onDelete: Restrict)
   translations      CmsPage[]        @relation("CmsTranslationGroup")
   translationSource CmsPageRevision? @relation("CmsTranslationSource", fields: [translationSourceRevisionId], references: [id], onDelete: Restrict)
+  /// DP-016: media library items the draft uses (kept by a database trigger).
+  mediaUsage        CmsMediaUsage[]
 
   /// ML-2: an address is unique per site and language (the same path may exist in two languages).
   @@unique([siteId, locale, path])
@@ -1991,6 +1999,8 @@ model CmsPageRevision {
   publications CmsPagePublication[]
   /// ML-2: translations made from this revision (no column here: the table is unchanged).
   translationsFrom CmsPage[]        @relation("CmsTranslationSource")
+  /// DP-016: media library items the revision uses (kept by a database trigger).
+  mediaUsage       CmsMediaUsage[]
 
   @@unique([pageId, revisionNumber])
   /// Target of the publication's composite key (a revision of the same page).
@@ -2023,6 +2033,83 @@ model CmsPagePublication {
   /// One-to-one with the page (pageId is unique on its own; the pair carries the site).
   @@unique([pageId, siteId])
   @@index([siteId, status])
+}
+
+// ===========================================================================================
+// DP-016 (ADR-036): the CMS media library. An item belongs to one site; its bytes live in the
+// media storage under `cms/<random>/…` (never in PostgreSQL). Content refers to an item by its
+// public address (contracts cms-media.ts); a trigger on CmsPage and CmsPageRevision keeps
+// CmsMediaUsage (which draft and which revision uses which item) and refuses an address that is
+// not an item of the page's own site with its own kind and size. A used item cannot be deleted
+// (foreign key). Rules are in migration 20270115090000_dp_016_cms_media and tested in
+// test/integration/cms-media.int.test.ts.
+// ===========================================================================================
+
+enum CmsMediaKind {
+  IMAGE
+  ANIMATION
+}
+
+model CmsMedia {
+  id               String       @id @default(uuid(7)) @db.Uuid
+  siteId           String       @db.Uuid
+  kind             CmsMediaKind
+  /// Random key of the uploaded bytes (CHECK format; private, admin API only).
+  storageKey       String       @unique @db.VarChar(80)
+  /// The served file: a metadata-free WebP for an image, the checked GIF itself for an animation.
+  displayKey       String       @db.VarChar(80)
+  /// A WebP thumbnail for the admin.
+  thumbKey         String       @db.VarChar(80)
+  mimeType         String       @db.VarChar(32)
+  byteSize         Int
+  width            Int
+  height           Int
+  displayWidth     Int
+  displayHeight    Int
+  sha256           String       @db.Char(64)
+  /// Sanitised name of the uploaded file; never used as a storage path.
+  originalFilename String       @db.VarChar(255)
+  title            String       @db.VarChar(120)
+  /// A suggested alternative text (each asset field keeps its own).
+  altText          String?      @db.VarChar(300)
+  version          Int          @default(1)
+  createdById      String       @db.Uuid
+  updatedById      String       @db.Uuid
+  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
+
+  site      Site            @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  createdBy User            @relation("CmsMediaCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User            @relation("CmsMediaUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  usage     CmsMediaUsage[]
+
+  /// Target of the usage's composite key (an item of the same site as the page).
+  @@unique([id, siteId])
+  /// The same file is uploaded once per site.
+  @@unique([siteId, sha256])
+  @@index([siteId, createdAt])
+}
+
+/// Where an item is used: a page's draft (revisionId null) or one of its revisions. Written only
+/// by the database trigger; the API reads it.
+model CmsMediaUsage {
+  id         String   @id @db.Uuid
+  mediaId    String   @db.Uuid
+  siteId     String   @db.Uuid
+  pageId     String   @db.Uuid
+  revisionId String?  @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  media    CmsMedia         @relation(fields: [mediaId, siteId], references: [id, siteId], onDelete: Restrict)
+  site     Site             @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  page     CmsPage          @relation(fields: [pageId, siteId], references: [id, siteId], onDelete: Cascade)
+  revision CmsPageRevision? @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+
+  @@unique([mediaId, pageId], map: "CmsMediaUsage_draft_key", where: raw("(\"revisionId\" IS NULL)"))
+  @@unique([mediaId, revisionId], map: "CmsMediaUsage_revision_key", where: raw("(\"revisionId\" IS NOT NULL)"))
+  @@index([pageId])
+  @@index([revisionId])
+  @@index([siteId])
 }
 
 // ===========================================================================================

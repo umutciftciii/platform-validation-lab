@@ -10,10 +10,12 @@ import { FilesystemStorage } from "../../../src/media/filesystem.js";
 import { S3Storage, signV4, uriEncode } from "../../../src/media/s3.js";
 import {
   assertKey,
+  CMS_KEY_PATTERN,
   DisabledStorage,
   DOCUMENT_KEY_PATTERN,
   KEY_PATTERN,
   MediaStorageError,
+  newCmsMediaKeys,
   newDocumentKey,
   newImageKeys,
 } from "../../../src/media/storage.js";
@@ -32,6 +34,28 @@ describe("media keys", () => {
       "products/ABC/original",
       "/abs",
       "products/" + "a".repeat(32) + "/x.svg",
+    ]) {
+      expect(() => assertKey(bad)).toThrow(MediaStorageError);
+    }
+  });
+});
+
+describe("CMS media keys (DP-016)", () => {
+  it("are random, under cms/, and never product or document keys", () => {
+    const a = newCmsMediaKeys();
+    expect(a.original).toMatch(/^cms\/[0-9a-f]{32}\/original$/);
+    expect(a.display).toBe(a.original.replace("original", "display.webp"));
+    expect(a.thumb).toBe(a.original.replace("original", "thumb.webp"));
+    expect(a.original).not.toBe(newCmsMediaKeys().original);
+    for (const k of [a.original, a.display, a.thumb]) expect(assertKey(k)).toBe(k);
+    expect(KEY_PATTERN.test(a.original)).toBe(false);
+    expect(DOCUMENT_KEY_PATTERN.test(a.original)).toBe(false);
+    expect(CMS_KEY_PATTERN.test(newImageKeys().original)).toBe(false);
+    for (const bad of [
+      "cms/../products/x/original",
+      "cms/ABC/original",
+      "cms/" + "a".repeat(32) + "/original.gif",
+      "cms/" + "a".repeat(32) + "/display.png",
     ]) {
       expect(() => assertKey(bad)).toThrow(MediaStorageError);
     }

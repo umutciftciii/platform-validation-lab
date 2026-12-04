@@ -43,6 +43,7 @@ import { AddressSummary } from "../seo/address-summary";
 import { previewImageSrc, seoView, type SiteSeoDefaults } from "../../lib/seo-view";
 import { Icon } from "../icons";
 import { buttonStyles, cx, Panel, Spinner } from "../ui";
+import { MediaLibraryProvider } from "./media-picker";
 
 interface SectionValue {
   id: string;
@@ -228,290 +229,300 @@ export function PageEditor({
   const sectionCount = sections.length;
 
   return (
-    <form
-      onSubmit={save}
-      noValidate
-      className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start"
-    >
-      <div className="min-w-0 space-y-6">
-        <Panel
-          id="page-details"
-          title={t("content.editor.page.title")}
-          description={t("content.editor.page.description", {
-            site: siteLabel,
-            locale: page.locale,
-          })}
-        >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field
-              label={
-                article ? t("content.editor.page.articleTitle") : t("content.editor.page.pageTitle")
-              }
-              htmlFor="title"
-            >
-              <input
-                id="title"
-                required
-                maxLength={200}
-                value={title}
-                readOnly={readOnly}
-                aria-invalid={invalid("title")}
-                onChange={(e) => change(setTitle)(e.currentTarget.value)}
-                className={FIELD}
-              />
-            </Field>
-            {template ? (
+    // DP-016: the asset fields may choose files of this site's media library.
+    <MediaLibraryProvider site={{ siteId: page.siteId, siteName: siteLabel }}>
+      <form
+        onSubmit={save}
+        noValidate
+        className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start"
+      >
+        <div className="min-w-0 space-y-6">
+          <Panel
+            id="page-details"
+            title={t("content.editor.page.title")}
+            description={t("content.editor.page.description", {
+              site: siteLabel,
+              locale: page.locale,
+            })}
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field
-                label={t("content.editor.page.address")}
-                htmlFor="path"
-                hint={t("content.editor.page.addressFixedHint")}
+                label={
+                  article
+                    ? t("content.editor.page.articleTitle")
+                    : t("content.editor.page.pageTitle")
+                }
+                htmlFor="title"
               >
                 <input
-                  id="path"
-                  value={page.path ?? t("content.editor.page.addressSiteWide")}
-                  readOnly
-                  className={cx(FIELD, page.path ? "font-mono" : undefined)}
+                  id="title"
+                  required
+                  maxLength={200}
+                  value={title}
+                  readOnly={readOnly}
+                  aria-invalid={invalid("title")}
+                  onChange={(e) => change(setTitle)(e.currentTarget.value)}
+                  className={FIELD}
                 />
               </Field>
-            ) : (
-              <Field
-                label={t("content.editor.page.address")}
-                htmlFor="slug"
-                hint={t("content.editor.page.addressSlugHint")}
-              >
-                <div className="flex items-center">
-                  <span className="inline-flex h-10 items-center rounded-l-lg border border-r-0 border-line-strong bg-surface-2 px-3 font-mono text-sm text-ink-3">
-                    {article ? "/news/" : "/"}
-                  </span>
+              {template ? (
+                <Field
+                  label={t("content.editor.page.address")}
+                  htmlFor="path"
+                  hint={t("content.editor.page.addressFixedHint")}
+                >
                   <input
-                    id="slug"
-                    required
-                    maxLength={80}
-                    value={slug}
-                    readOnly={readOnly}
-                    spellCheck={false}
-                    aria-invalid={invalid("slug")}
-                    onChange={(e) => change(setSlug)(e.currentTarget.value)}
-                    className={cx(FIELD, "rounded-l-none font-mono")}
+                    id="path"
+                    value={page.path ?? t("content.editor.page.addressSiteWide")}
+                    readOnly
+                    className={cx(FIELD, page.path ? "font-mono" : undefined)}
                   />
-                </div>
-              </Field>
-            )}
-          </div>
-          {!template && page.path ? (
-            <AddressSummary
-              className="mt-4 border-t border-line pt-4"
-              live={page.publication?.status === "PUBLISHED" ? page.publication.path : null}
-              next={`${article ? "/news/" : "/"}${slug.trim().toLowerCase() || page.slug || ""}`}
-              keepsOldAddress={page.keepsOldAddress}
-              redirectsHere={page.redirectsHere}
-            />
-          ) : null}
-        </Panel>
-
-        {article ? (
-          <Panel
-            id="article-fields"
-            title={t("content.editor.page.articleFields.title")}
-            description={t("content.editor.page.articleFields.description")}
-          >
-            <div className="space-y-4">
-              <Fields
-                fields={CMS_ARTICLE_FIELDS}
-                values={articleValues}
-                path="content"
-                idPrefix="article"
-                readOnly={readOnly}
-                invalid={invalid}
-                onChange={(v) => updateArticle({ ...articleValues, ...v })}
-                site={siteKey}
-              />
+                </Field>
+              ) : (
+                <Field
+                  label={t("content.editor.page.address")}
+                  htmlFor="slug"
+                  hint={t("content.editor.page.addressSlugHint")}
+                >
+                  <div className="flex items-center">
+                    <span className="inline-flex h-10 items-center rounded-l-lg border border-r-0 border-line-strong bg-surface-2 px-3 font-mono text-sm text-ink-3">
+                      {article ? "/news/" : "/"}
+                    </span>
+                    <input
+                      id="slug"
+                      required
+                      maxLength={80}
+                      value={slug}
+                      readOnly={readOnly}
+                      spellCheck={false}
+                      aria-invalid={invalid("slug")}
+                      onChange={(e) => change(setSlug)(e.currentTarget.value)}
+                      className={cx(FIELD, "rounded-l-none font-mono")}
+                    />
+                  </div>
+                </Field>
+              )}
             </div>
-          </Panel>
-        ) : null}
-
-        {menuKey ? (
-          menu ? (
-            <MenuEditor
-              key="menu"
-              menuKey={menuKey}
-              value={menu}
-              contentLocale={page.locale}
-              targets={menuTargets}
-              readOnly={readOnly}
-              invalid={invalid}
-              onChange={updateMenu}
-            />
-          ) : (
-            <Panel key="menu-invalid" id="menu-invalid" title={t("content.editor.page.menu.title")}>
-              <FormMessage kind="error">{t("content.editor.page.menu.invalid")}</FormMessage>
-            </Panel>
-          )
-        ) : cookieSettings ? (
-          cookies ? (
-            <CookieSettingsEditor
-              key="cookies"
-              value={cookies}
-              readOnly={readOnly}
-              invalid={invalid}
-              onChange={updateCookies}
-            />
-          ) : (
-            <Panel
-              key="cookies-invalid"
-              id="cookies-invalid"
-              title={t("content.editor.page.cookies.consent.title")}
-            >
-              <FormMessage kind="error">{t("content.editor.page.menu.invalid")}</FormMessage>
-            </Panel>
-          )
-        ) : template ? (
-          <DesignFields
-            fields={template.fields}
-            values={design}
-            readOnly={readOnly}
-            invalid={invalid}
-            siteKey={siteKey}
-            onChange={updateDesign}
-          />
-        ) : (
-          <Panel
-            id="sections"
-            title={
-              article
-                ? t("content.editor.page.sections.articleTitle")
-                : t("content.editor.page.sections.title")
-            }
-            description={
-              article
-                ? t("content.editor.page.sections.descriptionArticle", {
-                    count: sectionCount,
-                    max: CMS_SECTIONS_MAX,
-                  })
-                : t("content.editor.page.sections.descriptionPage", {
-                    count: sectionCount,
-                    max: CMS_SECTIONS_MAX,
-                  })
-            }
-          >
-            {sections.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-3">
-                {article
-                  ? t("content.editor.page.sections.emptyArticle")
-                  : t("content.editor.page.sections.emptyPage")}
-              </p>
-            ) : (
-              <ol className="space-y-4">
-                {sections.map((s, i) => (
-                  <SectionCard
-                    key={s.id}
-                    index={i}
-                    count={sections.length}
-                    section={s}
-                    readOnly={readOnly}
-                    invalid={invalid}
-                    onChange={(values) =>
-                      updateSections(sections.map((x) => (x.id === s.id ? { ...x, values } : x)))
-                    }
-                    onMove={(to) => updateSections(move(sections, i, to))}
-                    onRemove={() => updateSections(sections.filter((x) => x.id !== s.id))}
-                  />
-                ))}
-              </ol>
-            )}
-            {!readOnly ? (
-              <AddSection
-                types={sectionTypes}
-                disabled={sections.length >= CMS_SECTIONS_MAX}
-                onAdd={(def) =>
-                  updateSections([
-                    ...sections,
-                    { id: newSectionId(), type: def.type, values: toValues(def.fields, {}) },
-                  ])
-                }
+            {!template && page.path ? (
+              <AddressSummary
+                className="mt-4 border-t border-line pt-4"
+                live={page.publication?.status === "PUBLISHED" ? page.publication.path : null}
+                next={`${article ? "/news/" : "/"}${slug.trim().toLowerCase() || page.slug || ""}`}
+                keepsOldAddress={page.keepsOldAddress}
+                redirectsHere={page.redirectsHere}
               />
             ) : null}
           </Panel>
-        )}
-        {hasSeo ? (
-          <PageSeoPanel
-            pageId={page.id}
-            path={page.path ?? "/"}
-            locale={page.locale}
-            fallbackTitle={page.path === "/" ? siteSeo.defaultTitle : title}
-            fallbackDescription={
-              article
-                ? ((articleValues["excerpt"] as string | undefined) ?? null)
-                : cmsIsNewsIndex(page.templateKey)
-                  ? ((design["intro"] as string | undefined) ?? null)
-                  : null
-            }
-            pageImage={
-              article ? ((articleValues["coverImage"] as string | undefined) ?? null) : null
-            }
-            values={seo}
-            ogImage={ogImage}
-            readOnly={readOnly}
-            invalid={invalid}
-            siteKey={siteKey}
-            siteSeo={siteSeo}
-            origin={origin}
-            onChange={(patch) => change(setSeo)({ ...seo, ...patch })}
-            onOgImage={change(setOgImage)}
-          />
-        ) : cmsIsSiteSeo(page.templateKey) ? (
-          <SiteSeoPreview values={design} origin={origin} locale={page.locale} />
-        ) : null}
-      </div>
 
-      <div className="space-y-6 lg:sticky lg:top-6">
-        <Panel id="draft" title={t("content.editor.page.draft.title")}>
-          <div className="space-y-3 text-sm">
-            <p className="text-ink-2">
-              {t("content.editor.page.draft.version", { version })}
-              {dirty ? (
-                <span className="ml-2 font-medium text-amber-ink">
-                  {t("content.editor.page.draft.unsaved")}
-                </span>
-              ) : null}
-            </p>
-            <p className="text-ink-3">{t("content.editor.page.draft.note")}</p>
-            {error ? <FormMessage kind="error">{error}</FormMessage> : null}
-            {!readOnly ? (
-              <button
-                type="submit"
-                disabled={pending}
-                className={cx(buttonStyles.primary, "w-full")}
-              >
-                {pending ? <Spinner /> : <Icon name="check" size={17} />}
-                <span>{t("content.editor.page.draft.save")}</span>
-              </button>
+          {article ? (
+            <Panel
+              id="article-fields"
+              title={t("content.editor.page.articleFields.title")}
+              description={t("content.editor.page.articleFields.description")}
+            >
+              <div className="space-y-4">
+                <Fields
+                  fields={CMS_ARTICLE_FIELDS}
+                  values={articleValues}
+                  path="content"
+                  idPrefix="article"
+                  readOnly={readOnly}
+                  invalid={invalid}
+                  onChange={(v) => updateArticle({ ...articleValues, ...v })}
+                  site={siteKey}
+                />
+              </div>
+            </Panel>
+          ) : null}
+
+          {menuKey ? (
+            menu ? (
+              <MenuEditor
+                key="menu"
+                menuKey={menuKey}
+                value={menu}
+                contentLocale={page.locale}
+                targets={menuTargets}
+                readOnly={readOnly}
+                invalid={invalid}
+                onChange={updateMenu}
+              />
             ) : (
-              <p className="rounded-lg bg-surface-2 px-3 py-2 text-ink-2">
-                {t("content.editor.page.draft.readOnly")}
+              <Panel
+                key="menu-invalid"
+                id="menu-invalid"
+                title={t("content.editor.page.menu.title")}
+              >
+                <FormMessage kind="error">{t("content.editor.page.menu.invalid")}</FormMessage>
+              </Panel>
+            )
+          ) : cookieSettings ? (
+            cookies ? (
+              <CookieSettingsEditor
+                key="cookies"
+                value={cookies}
+                readOnly={readOnly}
+                invalid={invalid}
+                onChange={updateCookies}
+              />
+            ) : (
+              <Panel
+                key="cookies-invalid"
+                id="cookies-invalid"
+                title={t("content.editor.page.cookies.consent.title")}
+              >
+                <FormMessage kind="error">{t("content.editor.page.menu.invalid")}</FormMessage>
+              </Panel>
+            )
+          ) : template ? (
+            <DesignFields
+              fields={template.fields}
+              values={design}
+              readOnly={readOnly}
+              invalid={invalid}
+              siteKey={siteKey}
+              onChange={updateDesign}
+            />
+          ) : (
+            <Panel
+              id="sections"
+              title={
+                article
+                  ? t("content.editor.page.sections.articleTitle")
+                  : t("content.editor.page.sections.title")
+              }
+              description={
+                article
+                  ? t("content.editor.page.sections.descriptionArticle", {
+                      count: sectionCount,
+                      max: CMS_SECTIONS_MAX,
+                    })
+                  : t("content.editor.page.sections.descriptionPage", {
+                      count: sectionCount,
+                      max: CMS_SECTIONS_MAX,
+                    })
+              }
+            >
+              {sections.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center text-sm text-ink-3">
+                  {article
+                    ? t("content.editor.page.sections.emptyArticle")
+                    : t("content.editor.page.sections.emptyPage")}
+                </p>
+              ) : (
+                <ol className="space-y-4">
+                  {sections.map((s, i) => (
+                    <SectionCard
+                      key={s.id}
+                      index={i}
+                      count={sections.length}
+                      section={s}
+                      siteKey={siteKey}
+                      readOnly={readOnly}
+                      invalid={invalid}
+                      onChange={(values) =>
+                        updateSections(sections.map((x) => (x.id === s.id ? { ...x, values } : x)))
+                      }
+                      onMove={(to) => updateSections(move(sections, i, to))}
+                      onRemove={() => updateSections(sections.filter((x) => x.id !== s.id))}
+                    />
+                  ))}
+                </ol>
+              )}
+              {!readOnly ? (
+                <AddSection
+                  types={sectionTypes}
+                  disabled={sections.length >= CMS_SECTIONS_MAX}
+                  onAdd={(def) =>
+                    updateSections([
+                      ...sections,
+                      { id: newSectionId(), type: def.type, values: toValues(def.fields, {}) },
+                    ])
+                  }
+                />
+              ) : null}
+            </Panel>
+          )}
+          {hasSeo ? (
+            <PageSeoPanel
+              pageId={page.id}
+              path={page.path ?? "/"}
+              locale={page.locale}
+              fallbackTitle={page.path === "/" ? siteSeo.defaultTitle : title}
+              fallbackDescription={
+                article
+                  ? ((articleValues["excerpt"] as string | undefined) ?? null)
+                  : cmsIsNewsIndex(page.templateKey)
+                    ? ((design["intro"] as string | undefined) ?? null)
+                    : null
+              }
+              pageImage={
+                article ? ((articleValues["coverImage"] as string | undefined) ?? null) : null
+              }
+              values={seo}
+              ogImage={ogImage}
+              readOnly={readOnly}
+              invalid={invalid}
+              siteKey={siteKey}
+              siteSeo={siteSeo}
+              origin={origin}
+              onChange={(patch) => change(setSeo)({ ...seo, ...patch })}
+              onOgImage={change(setOgImage)}
+            />
+          ) : cmsIsSiteSeo(page.templateKey) ? (
+            <SiteSeoPreview values={design} origin={origin} locale={page.locale} />
+          ) : null}
+        </div>
+
+        <div className="space-y-6 lg:sticky lg:top-6">
+          <Panel id="draft" title={t("content.editor.page.draft.title")}>
+            <div className="space-y-3 text-sm">
+              <p className="text-ink-2">
+                {t("content.editor.page.draft.version", { version })}
+                {dirty ? (
+                  <span className="ml-2 font-medium text-amber-ink">
+                    {t("content.editor.page.draft.unsaved")}
+                  </span>
+                ) : null}
               </p>
-            )}
-          </div>
-        </Panel>
+              <p className="text-ink-3">{t("content.editor.page.draft.note")}</p>
+              {error ? <FormMessage kind="error">{error}</FormMessage> : null}
+              {!readOnly ? (
+                <button
+                  type="submit"
+                  disabled={pending}
+                  className={cx(buttonStyles.primary, "w-full")}
+                >
+                  {pending ? <Spinner /> : <Icon name="check" size={17} />}
+                  <span>{t("content.editor.page.draft.save")}</span>
+                </button>
+              ) : (
+                <p className="rounded-lg bg-surface-2 px-3 py-2 text-ink-2">
+                  {t("content.editor.page.draft.readOnly")}
+                </p>
+              )}
+            </div>
+          </Panel>
 
-        <PublicationPanel
-          page={page}
-          version={version}
-          dirty={dirty}
-          canPublish={canPublish}
-          previewable={!cookieSettings}
-          previewNote={cookieSettings ? t("content.editor.page.cookies.noPreview") : null}
-        />
+          <PublicationPanel
+            page={page}
+            version={version}
+            dirty={dirty}
+            canPublish={canPublish}
+            previewable={!cookieSettings}
+            previewNote={cookieSettings ? t("content.editor.page.cookies.noPreview") : null}
+          />
 
-        <HistoryPanel
-          pageId={page.id}
-          version={version}
-          dirty={dirty}
-          canEdit={canEdit}
-          history={history}
-        />
-      </div>
-    </form>
+          <HistoryPanel
+            pageId={page.id}
+            version={version}
+            dirty={dirty}
+            canEdit={canEdit}
+            history={history}
+          />
+        </div>
+      </form>
+    </MediaLibraryProvider>
   );
 }
 
@@ -519,6 +530,7 @@ function SectionCard({
   index,
   count,
   section,
+  siteKey,
   readOnly,
   invalid,
   onChange,
@@ -528,6 +540,8 @@ function SectionCard({
   index: number;
   count: number;
   section: SectionValue;
+  /** DP-016: the page's site — its own static files and library files only (DP-320). */
+  siteKey: "BV" | "CORPORATE";
   readOnly: boolean;
   invalid: (path: string) => true | undefined;
   onChange: (values: ItemValue) => void;
@@ -585,6 +599,7 @@ function SectionCard({
             values={section.values}
             path={path}
             idPrefix={section.id}
+            site={siteKey}
             readOnly={readOnly}
             invalid={invalid}
             onChange={onChange}

@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import { CRMR4_CHANGED } from "./support/crmr4-texts";
 import { ADM1_CHANGED, adm1Added, adm1Removed } from "./support/adm1-texts";
 import { DP342_CHANGED } from "./support/dp342-texts";
+import { DP016_CHANGED, dp016Added } from "./support/dp016-texts";
 import { en } from "../lib/i18n/messages/en";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -168,6 +169,17 @@ describe("ADM-1: the overview without sample data, Sites and Audit built (DP-083
   });
 });
 
+describe("DP-016: the asset fields name the media library", () => {
+  it("changes exactly the asset fields' hint", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    for (const [k, [was, is]] of Object.entries(DP016_CHANGED)) {
+      expect(before[k], k).toBe(was);
+      expect(now[k], k).toBe(is);
+    }
+  });
+});
+
 describe("CRM R4: no “God Mode” in the console's texts (item 7A)", () => {
   it("changes exactly the four texts that named it", () => {
     const before = load("dp275-en", "en-dictionary");
@@ -206,7 +218,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !(k in CRM1_CHANGED) &&
           !(k in CRMR4_CHANGED) &&
           !(k in DP342_CHANGED) &&
-          !(k in ADM1_CHANGED),
+          !(k in ADM1_CHANGED) &&
+          !(k in DP016_CHANGED),
       )
       .sort();
     expect(changed).toEqual([
@@ -321,7 +334,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !dp404(k) &&
           !mlAdminB(k) &&
           !cookie1(k) &&
-          !adm1Added(k),
+          !adm1Added(k) &&
+          !dp016Added(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",
