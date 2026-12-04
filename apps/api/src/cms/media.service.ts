@@ -19,11 +19,22 @@
  * service checks first; the database's foreign key decides in the end, so a save racing the
  * delete cannot leave content pointing at a deleted file). The files are removed after the row.
  *
- * Public: the served file of an item (the metadata-free WebP, or the GIF of an animation), to the
- * item's own site only (the site comes from the proxy key). The address is random (128-bit id);
- * originals and thumbnails never leave the admin API.
+ * Public (DP-452, ADR-036 D8): the served file of an item (the metadata-free WebP, or the cleaned
+ * GIF of an animation), to the item's own site only (the site comes from the proxy key), and only
+ * while live content uses it: a published page's live revision, in a public language. A draft,
+ * an older revision or a page taken back does not make a file public; such an address is a 404.
+ * Signed previews read the file through their token instead (`previewFile`): the previewed
+ * page's language drafts (the page and the fragment drafts a preview may show) or live content.
+ * Originals and thumbnails never leave the admin API.
+ *
+ * Versions (DP-456): a new file for an item is a new row of the item's family (`familyId`, the
+ * first version's id; `fileVersion` 1, 2, …) with its own files and address. Content using an
+ * older version keeps it (published pages are never changed by an upload); an editor chooses the
+ * new version in a draft, and publishing serves it. Every version keeps its own usage rows, and
+ * a version that any draft or revision uses cannot be deleted (the foreign key, as for any item).
  */
 import { Inject, Injectable, Logger } from "@nestjs/common";
+import { randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import {
   CMS_MEDIA_FILE_VARIANTS,
@@ -32,6 +43,7 @@ import {
   CmsMediaDeleteRequestSchema,
   CmsMediaListKindSchema,
   CmsMediaUpdateRequestSchema,
+  MEDIA_REPLACES_HEADER,
   UPLOAD_FILENAME_HEADER,
   cmsMediaRef,
   cmsMediaSrc,
@@ -43,9 +55,11 @@ import {
   type CmsMediaResponse,
   type CmsMediaUsage,
   type CmsMediaUsageState,
+  type CmsMediaVersion,
 } from "@dream/contracts";
+import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
 import { ApiError, parseBody } from "../iam/http/api-error.js";
-import { FaultInjector } from "../iam/http/clock.js";
+import { Clock, FaultInjector } from "../iam/http/clock.js";
 import type { RequestContext } from "../iam/http/request-context.js";
 import { PublicSiteService } from "../iam/public-site.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
@@ -54,8 +68,10 @@ import { MEDIA_STORAGE } from "../media/media.module.js";
 import { newCmsMediaKeys, type MediaStorage } from "../media/storage.js";
 import { ImageRejected, sanitizeFilename } from "../catalog/image-inspect.js";
 import { readLimited } from "../catalog/images.service.js";
+import { verifyPreviewToken } from "./cms-content.js";
 import { staleVersion } from "./errors.js";
-import { inspectMedia, type InspectedMedia } from "./media-inspect.js";
+import { cleanGif, inspectMedia, type InspectedMedia } from "./media-inspect.js";
+import { publicLocaleSet, type LocaleReader } from "./site-locales.js";
 
 const READ = "media:read";
 const MANAGE = "media:upload";
@@ -90,6 +106,8 @@ const ROW_SELECT = {
   title: true,
   altText: true,
   version: true,
+  familyId: true,
+  fileVersion: true,
   createdAt: true,
   updatedAt: true,
   createdBy: USER,
@@ -113,6 +131,8 @@ interface MediaRow {
   title: string;
   altText: string | null;
   version: number;
+  familyId: string;
+  fileVersion: number;
   createdAt: Date;
   updatedAt: Date;
   createdBy: { id: string; displayName: string | null };
@@ -125,6 +145,62 @@ type Db = ReturnType<StaffAccess["db"]>;
 export function titleFromFilename(name: string): string {
   const base = name.replace(/\.[^.]*$/, "").trim();
   return (base || "Untitled").slice(0, 120);
+}
+
+/** A UUID v7 (RFC 9562): 48-bit millisecond time, then 74 random bits (as the database's ids). */
+export function uuidV7(now: number = Date.now()): string {
+  const b = randomBytes(16);
+  b.writeUIntBE(now, 0, 6);
+  b[6] = ((b[6] as number) & 0x0f) | 0x70;
+  b[8] = ((b[8] as number) & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** The newest version of each family among `rows` (by family id). */
+export function latestByFamily<T extends { familyId: string; fileVersion: number }>(
+  rows: readonly T[],
+): Map<string, T> {
+  const out = new Map<string, T>();
+  for (const r of rows) {
+    const seen = out.get(r.familyId);
+    if (!seen || r.fileVersion > seen.fileVersion) out.set(r.familyId, r);
+  }
+  return out;
+}
+
+/**
+ * DP-452: which of `mediaIds` live content uses — a usage row of a revision that is its page's
+ * published revision, the page in a public language of the site. Reads through the caller's
+ * site-scoped client (admin or public).
+ */
+export async function liveMediaIds(
+  db: Pick<Db, "cmsMediaUsage" | "cmsPagePublication" | "cmsPage">,
+  siteId: string,
+  mediaIds: readonly string[],
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!mediaIds.length) return out;
+  const uses = await db.cmsMediaUsage.findMany({
+    where: { mediaId: { in: [...mediaIds] }, revisionId: { not: null } },
+    select: { mediaId: true, pageId: true, revisionId: true },
+  });
+  if (!uses.length) return out;
+  const pageIds = [...new Set(uses.map((u) => u.pageId))];
+  const [pubs, pages, publicLocales] = await Promise.all([
+    db.cmsPagePublication.findMany({
+      where: { pageId: { in: pageIds }, status: "PUBLISHED" },
+      select: { pageId: true, revisionId: true },
+    }),
+    db.cmsPage.findMany({ where: { id: { in: pageIds } }, select: { id: true, locale: true } }),
+    publicLocaleSet(db as unknown as LocaleReader, siteId),
+  ]);
+  const live = new Map(pubs.map((p) => [p.pageId, p.revisionId]));
+  const visible = new Set(pages.filter((p) => publicLocales.has(p.locale)).map((p) => p.id));
+  for (const u of uses) {
+    if (visible.has(u.pageId) && live.get(u.pageId) === u.revisionId) out.add(u.mediaId);
+  }
+  return out;
 }
 
 /** The usage states of one page: its draft, its live revision, other revisions. */
@@ -151,6 +227,8 @@ export class CmsMediaService {
     @Inject(MEDIA_STORAGE) private readonly storage: MediaStorage,
     @Inject(FaultInjector) private readonly faults: FaultInjector,
     @Inject(ImageProcessingGate) private readonly gate: ImageProcessingGate,
+    @Inject(API_CONFIG) private readonly config: ApiConfig,
+    @Inject(Clock) private readonly clock: Clock,
   ) {}
 
   private storageError(op: string, e: unknown): ApiError {
@@ -227,7 +305,13 @@ export class CmsMediaService {
     return site.key;
   }
 
-  private static toItem(a: StaffAccess, r: MediaRow, usageCount: number): CmsMediaItem {
+  private static toItem(
+    a: StaffAccess,
+    r: MediaRow,
+    usageCount: number,
+    latest: { id: string; fileVersion: number },
+    live: boolean,
+  ): CmsMediaItem {
     const site = CmsMediaService.siteKey(a, r.siteId);
     return {
       id: r.id,
@@ -246,6 +330,11 @@ export class CmsMediaService {
       title: r.title,
       altText: r.altText,
       usageCount,
+      familyId: r.familyId,
+      fileVersion: r.fileVersion,
+      latestId: latest.id,
+      latestVersion: latest.fileVersion,
+      live,
       version: r.version,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
@@ -328,17 +417,23 @@ export class CmsMediaService {
           ? "ANIMATION"
           : undefined;
     const db = a.db({ siteIds: [siteId], includePlatform: false });
-    const rows = (await db.cmsMedia.findMany({
+    const all = (await db.cmsMedia.findMany({
       where: kind ? { kind } : {},
       select: ROW_SELECT,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     })) as MediaRow[];
-    const counts = await CmsMediaService.usageCounts(
-      db,
-      rows.map((r) => r.id),
-    );
+    // DP-456: the library lists the newest version of each family (older ones in the details).
+    const latest = latestByFamily(all);
+    const rows = all.filter((r) => latest.get(r.familyId)?.id === r.id);
+    const ids = rows.map((r) => r.id);
+    const [counts, live] = await Promise.all([
+      CmsMediaService.usageCounts(db, ids),
+      liveMediaIds(db, siteId, ids),
+    ]);
     return {
-      items: rows.map((r) => CmsMediaService.toItem(a, r, counts.get(r.id) ?? 0)),
+      items: rows.map((r) =>
+        CmsMediaService.toItem(a, r, counts.get(r.id) ?? 0, r, live.has(r.id)),
+      ),
       canManage: a.allows(MANAGE, { scope: "site", siteId }),
     };
   }
@@ -346,10 +441,40 @@ export class CmsMediaService {
   async get(ctx: RequestContext, rawId: string): Promise<CmsMediaResponse> {
     const a = await this.access.begin(ctx);
     const { row, db } = await CmsMediaService.itemIn(a, READ, rawId);
-    const usage = await CmsMediaService.usageOf(db, row.id);
+    const family = (await db.cmsMedia.findMany({
+      where: { familyId: row.familyId },
+      select: ROW_SELECT,
+      orderBy: { fileVersion: "desc" },
+    })) as MediaRow[];
+    const latest = family[0] ?? row;
+    const [usages, live] = await Promise.all([
+      Promise.all(family.map((v) => CmsMediaService.usageOf(db, v.id))),
+      liveMediaIds(
+        db,
+        row.siteId,
+        family.map((v) => v.id),
+      ),
+    ]);
+    const site = CmsMediaService.siteKey(a, row.siteId);
+    const versions: CmsMediaVersion[] = family.map((v, i) => ({
+      id: v.id,
+      fileVersion: v.fileVersion,
+      src: cmsMediaSrc({ site, ...v }),
+      mimeType: v.mimeType as CmsMediaMimeType,
+      byteSize: v.byteSize,
+      displayWidth: v.displayWidth,
+      displayHeight: v.displayHeight,
+      originalFilename: v.originalFilename,
+      createdAt: v.createdAt.toISOString(),
+      createdBy: { id: v.createdBy.id, name: v.createdBy.displayName ?? "Staff user" },
+      live: live.has(v.id),
+      usage: usages[i] ?? [],
+    }));
+    const usage = versions.find((v) => v.id === row.id)?.usage ?? [];
     return {
-      item: CmsMediaService.toItem(a, row, usage.length),
+      item: CmsMediaService.toItem(a, row, usage.length, latest, live.has(row.id)),
       usage,
+      versions,
       canManage: a.allows(MANAGE, { scope: "site", siteId: row.siteId }),
     };
   }
@@ -401,6 +526,21 @@ export class CmsMediaService {
     const a = await this.access.begin(ctx);
     const siteId = await CmsMediaService.requireSite(a, MANAGE, rawSiteId);
     const db = a.db({ siteIds: [siteId], includePlatform: false });
+    // DP-456: a new version of an item of this site (404 for anything else: no existence oracle).
+    const rawReplaces = req.headers[MEDIA_REPLACES_HEADER];
+    const replacesId = Array.isArray(rawReplaces) ? rawReplaces[0] : rawReplaces;
+    let replaces: MediaRow | null = null;
+    if (replacesId !== undefined) {
+      const id = UUID.test(replacesId) ? replacesId.toLowerCase() : null;
+      replaces = id
+        ? ((await db.cmsMedia.findUnique({ where: { id }, select: ROW_SELECT })) as MediaRow | null)
+        : null;
+      if (!replaces || replaces.siteId !== siteId) {
+        req.resume();
+        await a.denied(MANAGE, { type: RESOURCE, id }, "not_found_in_scope");
+        throw new ApiError("NOT_FOUND");
+      }
+    }
     if ((await db.cmsMedia.count()) >= CMS_MEDIA_PER_SITE_MAX) {
       req.resume();
       throw new ApiError("CONFLICT_STATE", [{ path: "(root)", rule: "too_many_items" }]);
@@ -431,10 +571,33 @@ export class CmsMediaService {
       }
       throw e;
     }
+    if (replaces && replaces.kind !== inspected.kind) {
+      // A field holds one kind: an image's new version is an image, an animation's an animation.
+      throw new ApiError("VALIDATION_FAILED", [{ path: "file", rule: "kind_mismatch" }]);
+    }
     if (
       await db.cmsMedia.findFirst({ where: { sha256: inspected.sha256 }, select: { id: true } })
     ) {
       throw new ApiError("CONFLICT_STATE", [{ path: "file", rule: "duplicate" }]);
+    }
+    // DP-454: an animation is stored (and served) without its metadata blocks.
+    const stored = inspected.stored ?? data;
+    let family: { familyId: string; fileVersion: number; title: string; altText: string | null };
+    const id = uuidV7(this.clock.now().getTime());
+    if (replaces) {
+      const newest = await db.cmsMedia.findFirst({
+        where: { familyId: replaces.familyId },
+        orderBy: { fileVersion: "desc" },
+        select: { fileVersion: true, title: true, altText: true },
+      });
+      family = {
+        familyId: replaces.familyId,
+        fileVersion: (newest?.fileVersion ?? replaces.fileVersion) + 1,
+        title: newest?.title ?? replaces.title,
+        altText: newest?.altText ?? replaces.altText,
+      };
+    } else {
+      family = { familyId: id, fileVersion: 1, title: "", altText: null };
     }
     const rawName = req.headers[UPLOAD_FILENAME_HEADER];
     const filename = sanitizeFilename(Array.isArray(rawName) ? rawName[0] : rawName);
@@ -443,7 +606,7 @@ export class CmsMediaService {
     const displayKey = animated ? keys.original : keys.display;
     const written: string[] = [];
     try {
-      await this.storage.put(keys.original, data, inspected.mimeType);
+      await this.storage.put(keys.original, stored, inspected.mimeType);
       written.push(keys.original);
       this.faults.check("media.put.display");
       if (inspected.display) {
@@ -461,20 +624,24 @@ export class CmsMediaService {
       const row = await db.$transaction(async (tx) => {
         const created = (await tx.cmsMedia.create({
           data: {
+            id,
+            familyId: family.familyId,
+            fileVersion: family.fileVersion,
             siteId,
             kind: inspected.kind,
             storageKey: keys.original,
             displayKey,
             thumbKey: keys.thumb,
             mimeType: inspected.mimeType,
-            byteSize: data.length,
+            byteSize: stored.length,
             width: inspected.width,
             height: inspected.height,
             displayWidth: inspected.displayWidth,
             displayHeight: inspected.displayHeight,
             sha256: inspected.sha256,
             originalFilename: filename,
-            title: titleFromFilename(filename),
+            title: replaces ? family.title : titleFromFilename(filename),
+            altText: family.altText,
             createdById: a.userId,
             updatedById: a.userId,
           },
@@ -493,14 +660,27 @@ export class CmsMediaService {
             width: created.width,
             height: created.height,
             sha256: created.sha256,
+            ...(replaces
+              ? {
+                  replaces: replaces.id,
+                  familyId: created.familyId,
+                  fileVersion: created.fileVersion,
+                }
+              : {}),
           },
         });
         return created;
       });
-      return { item: CmsMediaService.toItem(a, row, 0) };
+      return { item: CmsMediaService.toItem(a, row, 0, row, false) };
     } catch (e) {
       await this.removeKeys(written);
       if ((e as { code?: unknown }).code === "P2002") {
+        const text =
+          String((e as Error).message ?? "") + JSON.stringify((e as { meta?: unknown }).meta ?? {});
+        // Two new versions of one family at the same moment: the second one retries.
+        if (/fileVersion/.test(text)) {
+          throw new ApiError("CONFLICT_STATE", [{ path: "(root)", rule: "stale" }]);
+        }
         // The same file, uploaded at the same moment by someone else.
         throw new ApiError("CONFLICT_STATE", [{ path: "file", rule: "duplicate" }]);
       }
@@ -580,21 +760,80 @@ export class CmsMediaService {
 
   /**
    * The served file at `/cms-media/<site>/<id>/<w>x<h>.<ext>` of the requesting site: only the
-   * item's own address answers (site, size and type), so one file has one public URL.
+   * item's own address answers (site, size and type), so one file has one public URL — and only
+   * while live content uses it (DP-452): anything else is the same 404 as an unknown address.
    */
   async publicFile(
     ctx: RequestContext,
     rawId: string,
     file: string,
   ): Promise<{ data: Buffer; contentType: string }> {
-    if (!UUID.test(rawId)) throw new ApiError("NOT_FOUND");
     const site = await this.sites.begin(ctx);
+    const row = await CmsMediaService.servedRow(site, rawId, file);
+    if (!(await liveMediaIds(site.db, site.siteId, [row.id])).has(row.id)) {
+      throw new ApiError("NOT_FOUND");
+    }
+    return this.servedFile(row);
+  }
+
+  /**
+   * DP-452: the same file inside a signed preview of the requesting site (the token of
+   * `/preview/<token>`, 15 minutes): an item that a draft in the previewed page's language uses
+   * (the page itself, or the fragment and home drafts a preview may show around it), or live
+   * content. Never cached (`private, no-store` in the controller).
+   */
+  async previewFile(
+    ctx: RequestContext,
+    rawToken: string,
+    rawId: string,
+    file: string,
+  ): Promise<{ data: Buffer; contentType: string }> {
+    const site = await this.sites.begin(ctx);
+    const pageId = verifyPreviewToken(
+      this.config.secrets.hmacKey,
+      rawToken,
+      site.siteKey,
+      this.clock.now(),
+    );
+    if (!pageId) throw new ApiError("NOT_FOUND");
+    const row = await CmsMediaService.servedRow(site, rawId, file);
+    const page = await site.db.cmsPage.findUnique({
+      where: { id: pageId },
+      select: { locale: true },
+    });
+    if (!page) throw new ApiError("NOT_FOUND");
+    const drafts = await site.db.cmsMediaUsage.findMany({
+      where: { mediaId: row.id, revisionId: null },
+      select: { pageId: true },
+    });
+    const draftPages = drafts.length
+      ? await site.db.cmsPage.findMany({
+          where: { id: { in: drafts.map((d) => d.pageId) }, locale: page.locale },
+          select: { id: true },
+        })
+      : [];
+    if (
+      draftPages.length === 0 &&
+      !(await liveMediaIds(site.db, site.siteId, [row.id])).has(row.id)
+    ) {
+      throw new ApiError("NOT_FOUND");
+    }
+    return this.servedFile(row);
+  }
+
+  /** The item at its own address on the requesting site, or 404. */
+  private static async servedRow(
+    site: Awaited<ReturnType<PublicSiteService["begin"]>>,
+    rawId: string,
+    file: string,
+  ): Promise<{ id: string; kind: CmsMediaKind; displayKey: string }> {
+    if (!UUID.test(rawId)) throw new ApiError("NOT_FOUND");
     const segment = site.siteKey === "BV" ? "bv" : "corporate";
     const ref = cmsMediaRef(`/cms-media/${segment}/${rawId.toLowerCase()}/${file}`);
     if (!ref) throw new ApiError("NOT_FOUND");
     const row = await site.db.cmsMedia.findUnique({
       where: { id: ref.id },
-      select: { kind: true, displayKey: true, displayWidth: true, displayHeight: true },
+      select: { id: true, kind: true, displayKey: true, displayWidth: true, displayHeight: true },
     });
     if (
       !row ||
@@ -604,6 +843,13 @@ export class CmsMediaService {
     ) {
       throw new ApiError("NOT_FOUND");
     }
+    return row;
+  }
+
+  private async servedFile(row: {
+    kind: CmsMediaKind;
+    displayKey: string;
+  }): Promise<{ data: Buffer; contentType: string }> {
     let data: Buffer | null;
     try {
       data = await this.storage.get(row.displayKey);
@@ -614,6 +860,17 @@ export class CmsMediaService {
       this.log.warn("public media file missing in the media storage");
       throw new ApiError("NOT_FOUND");
     }
-    return { data, contentType: row.kind === "ANIMATION" ? "image/gif" : "image/webp" };
+    if (row.kind === "ANIMATION") {
+      // DP-454: animations uploaded before the clean-up existed are cleaned when served (the
+      // stored file is left as it is); a cleaned file passes through unchanged.
+      try {
+        data = cleanGif(data);
+      } catch {
+        this.log.warn("public animation is not a well-formed GIF; not served");
+        throw new ApiError("NOT_FOUND");
+      }
+      return { data, contentType: "image/gif" };
+    }
+    return { data, contentType: "image/webp" };
   }
 }

@@ -158,6 +158,9 @@ export const editor = {
     hrefHint: "Optional. /page, #section, https://…, mailto: or tel:",
     assetChosen: "{width} × {height} px · registered site asset",
     assetChosenLibrary: "{width} × {height} px · media library",
+    // DP-456: a newer version of the chosen library file exists.
+    newerVersion: "A newer version of this file is in the library (version {version}).",
+    useNewerVersion: "Use version {version}",
     assetChoose: "Choose a registered site file or a file of the site's media library.",
     noImage: "No image",
     choose: "Choose…",

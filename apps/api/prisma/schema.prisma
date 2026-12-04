@@ -2073,6 +2073,11 @@ model CmsMedia {
   /// A suggested alternative text (each asset field keeps its own).
   altText          String?      @db.VarChar(300)
   version          Int          @default(1)
+  /// DP-456: the item's family — the id of its first version (CHECK: version 1 is its own family).
+  /// A new file for an item is a new row of the family with the next file version; content keeps
+  /// the version it uses until an editor chooses another one.
+  familyId         String       @db.Uuid
+  fileVersion      Int          @default(1)
   createdById      String       @db.Uuid
   updatedById      String       @db.Uuid
   createdAt        DateTime     @default(now()) @db.Timestamptz(3)
@@ -2087,6 +2092,8 @@ model CmsMedia {
   @@unique([id, siteId])
   /// The same file is uploaded once per site.
   @@unique([siteId, sha256])
+  /// DP-456: one row per file version of a family.
+  @@unique([siteId, familyId, fileVersion])
   @@index([siteId, createdAt])
 }
 

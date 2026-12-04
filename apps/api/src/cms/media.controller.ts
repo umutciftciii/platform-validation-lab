@@ -95,7 +95,27 @@ export class CmsMediaController {
   }
 }
 
-/** The served file of a library item, under its public address on its own site. */
+/** Public file headers; the cache policy differs between live files and previews. */
+function sendFile(
+  res: ServerResponse,
+  out: { data: Buffer; contentType: string },
+  file: string,
+  cacheControl: string,
+): void {
+  res.statusCode = 200;
+  res.setHeader("Content-Type", out.contentType);
+  res.setHeader("Content-Length", String(out.data.length));
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Disposition", `inline; filename="${file.replace(/[^\w.-]/g, "_")}"`);
+  res.setHeader("Cache-Control", cacheControl);
+  res.setHeader("Cross-Origin-Resource-Policy", "same-site");
+  res.end(out.data);
+}
+
+/**
+ * The served file of a library item, under its public address on its own site, while live
+ * content uses it (DP-452); and inside a signed preview of the site.
+ */
 @Controller("api/v1/public/cms/media")
 export class PublicCmsMediaController {
   constructor(@Inject(CmsMediaService) private readonly media: CmsMediaService) {}
@@ -108,14 +128,20 @@ export class PublicCmsMediaController {
     @Res() res: ServerResponse,
   ): Promise<void> {
     const out = await this.media.publicFile(ctx, id, file);
-    res.statusCode = 200;
-    res.setHeader("Content-Type", out.contentType);
-    res.setHeader("Content-Length", String(out.data.length));
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Disposition", `inline; filename="${file.replace(/[^\w.-]/g, "_")}"`);
-    // The address names the file's size and the item; a replaced file gets a new item and URL.
-    res.setHeader("Cache-Control", "public, max-age=300");
-    res.setHeader("Cross-Origin-Resource-Policy", "same-site");
-    res.end(out.data);
+    // DP-452: a file stops being public when its page is taken back; shared caches keep it for
+    // at most a minute (a new version is a new item with its own address, DP-456).
+    sendFile(res, out, file, "public, max-age=60, must-revalidate");
+  }
+
+  @Get("preview/:token/:id/:file")
+  async preview(
+    @Ctx() ctx: RequestContext,
+    @Param("token") token: string,
+    @Param("id") id: string,
+    @Param("file") file: string,
+    @Res() res: ServerResponse,
+  ): Promise<void> {
+    const out = await this.media.previewFile(ctx, token, id, file);
+    sendFile(res, out, file, "private, no-store");
   }
 }

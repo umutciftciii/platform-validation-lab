@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 
-import { cmsAsset, type CmsPublicArticle } from "@dream/contracts";
+import { cmsRenderAsset, isCmsLibrarySrc, type CmsPublicArticle } from "@dream/contracts";
 
 import { PreviewBanner } from "@/components/home/home-page";
 import { HashScroll } from "@/components/hash-scroll";
@@ -62,7 +62,7 @@ function Cover({
   priority?: boolean;
   className: string;
 }) {
-  const size = cmsAsset(src);
+  const size = cmsRenderAsset(src);
   return (
     <Image
       src={src}
@@ -71,6 +71,8 @@ function Cover({
       height={size?.height ?? 1086}
       sizes={sizes}
       priority={priority}
+      // DP-452: library files bypass the optimiser cache (ADR-036 D8).
+      unoptimized={isCmsLibrarySrc(src)}
       className={className}
     />
   );

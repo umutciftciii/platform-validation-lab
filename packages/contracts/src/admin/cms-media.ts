@@ -83,6 +83,66 @@ export function cmsMediaRef(src: string): CmsMediaRef | null {
   };
 }
 
+/**
+ * DP-452 (ADR-036 D8): the address of a library file inside a signed preview of its site.
+ *
+ *     /preview/<signed preview token>/cms-media/<site>/<media id>/<width>x<height>.<webp|gif>
+ *
+ * The public address answers only for items used by live content; a preview shows drafts, so the
+ * site rewrites the library addresses of a preview (after validating the content) to this form,
+ * which the site streams with the token. It is never stored: content keeps the public address
+ * (`cmsAsset`, the contracts and the database accept only that one).
+ */
+const PREVIEW_TOKEN = /v1\.[0-9a-f-]{36}\.(?:BV|CORPORATE)\.\d{10,13}\.[0-9a-f]{64}/;
+const PREVIEW_MEDIA_SRC = new RegExp(`^/preview/(${PREVIEW_TOKEN.source})(/cms-media/.+)$`);
+
+/** The preview form of a library address (`src` unchanged when it is not a library address). */
+export function cmsMediaPreviewSrc(token: string, src: string): string {
+  return cmsMediaRef(src) && new RegExp(`^${PREVIEW_TOKEN.source}$`).test(token)
+    ? `/preview/${token}${src}`
+    : src;
+}
+
+/** The token and the library reference of a preview-form address, or null. */
+export function cmsPreviewMediaRef(src: string): { token: string; ref: CmsMediaRef } | null {
+  const m = PREVIEW_MEDIA_SRC.exec(src);
+  const ref = m ? cmsMediaRef(m[2] as string) : null;
+  return m && ref ? { token: m[1] as string, ref: { ...ref, src } } : null;
+}
+
+/**
+ * For rendering only: a library reference in its public or its preview form (the size and kind
+ * of the file). Never use it to validate stored content.
+ */
+export function cmsMediaRenderRef(src: string): CmsMediaRef | null {
+  return cmsMediaRef(src) ?? cmsPreviewMediaRef(src)?.ref ?? null;
+}
+
+/**
+ * DP-452: whether `src` is a library file (public or preview form). Sites render those without
+ * the Next image optimiser: its cache keys on the URL only and would keep serving a file for
+ * hours after its page was taken back (ADR-036 D8).
+ */
+export function isCmsLibrarySrc(src: string | null | undefined): boolean {
+  return typeof src === "string" && cmsMediaRenderRef(src) !== null;
+}
+
+/**
+ * Every string value of `value` that is exactly a library address, in its preview form (a deep
+ * copy; other values unchanged). The sites apply it to a validated preview view.
+ */
+export function withPreviewMedia<T>(value: T, token: string): T {
+  const visit = (v: unknown): unknown => {
+    if (typeof v === "string") return cmsMediaPreviewSrc(token, v);
+    if (Array.isArray(v)) return v.map(visit);
+    if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, visit(x)]));
+    }
+    return v;
+  };
+  return visit(value) as T;
+}
+
 /** The public address of a library item's served file. */
 export function cmsMediaSrc(item: {
   site: SiteKey;
@@ -144,6 +204,24 @@ export const CmsMediaUsageSchema = z.object({
 });
 export type CmsMediaUsage = z.infer<typeof CmsMediaUsageSchema>;
 
+/** DP-456: one file version of an item's family, with where it is used. */
+export const CmsMediaVersionSchema = z.object({
+  id: UuidSchema,
+  fileVersion: z.number().int().min(1),
+  src: z.string(),
+  mimeType: CmsMediaMimeTypeSchema,
+  byteSize: z.number().int().positive(),
+  displayWidth: z.number().int().positive(),
+  displayHeight: z.number().int().positive(),
+  originalFilename: z.string(),
+  createdAt: IsoDate,
+  createdBy: z.object({ id: UuidSchema, name: z.string() }),
+  /** DP-452: served on the site (used by live content). */
+  live: z.boolean(),
+  usage: z.array(CmsMediaUsageSchema),
+});
+export type CmsMediaVersion = z.infer<typeof CmsMediaVersionSchema>;
+
 export const CmsMediaItemSchema = z.object({
   id: UuidSchema,
   siteId: UuidSchema,
@@ -166,6 +244,18 @@ export const CmsMediaItemSchema = z.object({
   altText: z.string().nullable(),
   /** Pages (drafts and revisions) using the item; > 0 means it cannot be deleted. */
   usageCount: z.number().int().min(0),
+  /**
+   * DP-456: the item's family (the id of its first version) and its file version. A new version
+   * is a new item with its own file and address: content using an older version keeps it until
+   * an editor chooses the new one in a draft and publishes.
+   */
+  familyId: UuidSchema,
+  fileVersion: z.number().int().min(1),
+  /** The family's newest version (its id and number); the library lists only those. */
+  latestId: UuidSchema,
+  latestVersion: z.number().int().min(1),
+  /** DP-452: whether the site serves the file now (used by live content). */
+  live: z.boolean(),
   version: z.number().int().min(1),
   createdAt: IsoDate,
   updatedAt: IsoDate,
@@ -183,6 +273,8 @@ export type CmsMediaListResponse = z.infer<typeof CmsMediaListResponseSchema>;
 export const CmsMediaResponseSchema = z.object({
   item: CmsMediaItemSchema,
   usage: z.array(CmsMediaUsageSchema),
+  /** DP-456: every version of the item's family, newest first, each with its own usage. */
+  versions: z.array(CmsMediaVersionSchema),
   canManage: z.boolean(),
 });
 export type CmsMediaResponse = z.infer<typeof CmsMediaResponseSchema>;
@@ -204,5 +296,11 @@ export const CmsMediaDeleteRequestSchema = z.strictObject({
 export const CmsMediaListKindSchema = z.enum(["image", "animation"]).optional();
 
 /** Files of an item the admin API serves (staff only): thumbnails, the served file, the upload. */
+/**
+ * DP-456: the upload header naming the item a file replaces (a new version of its family, same
+ * site and kind). Without it an upload is a new item.
+ */
+export const MEDIA_REPLACES_HEADER = "x-dp-media-replaces";
+
 export const CMS_MEDIA_FILE_VARIANTS = ["thumb", "display", "original"] as const;
 export type CmsMediaFileVariant = (typeof CMS_MEDIA_FILE_VARIANTS)[number];

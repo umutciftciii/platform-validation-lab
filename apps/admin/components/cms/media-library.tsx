@@ -6,6 +6,10 @@
  * rename and delete `media:upload` (the API decides; `canManage` only hides what would be refused).
  * A file used by any draft or revision cannot be deleted: the button is disabled with the reason,
  * and the API refuses it as well.
+ *
+ * DP-456: an item has file versions (a family). The grid shows the newest version of each; the
+ * details list every version with its own usage and offer "Upload new version" (same site and
+ * kind). DP-452: the details say whether the site serves the file (live content uses it).
  */
 import {
   CMS_MEDIA_MIME_TYPES,
@@ -183,23 +187,87 @@ export function MediaGrid({
 
 const STATE_TONE = { DRAFT: "amber", LIVE: "success", HISTORY: "neutral" } as const;
 
-/** The details of one item: preview, facts, usage, title/alt text form, delete. */
-function MediaDetails({
+/** DP-456: a button that uploads a new version of `item` (same site and kind). */
+function NewVersionButton({
+  item,
+  onUploaded,
+}: {
+  item: CmsMediaItem;
+  onUploaded: (item: CmsMediaItem) => void;
+}) {
+  const t = useT();
+  const notify = useNotice();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const accept = CMS_MEDIA_MIME_TYPES.filter(
+    (m) => (m === "image/gif") === (item.kind === "ANIMATION"),
+  ).join(",");
+
+  async function send(files: FileList | null) {
+    const file = files?.[0];
+    if (!file) return;
+    setError(null);
+    setBusy(file.name);
+    const res = await uploadMedia(item.siteId, file, item.id);
+    setBusy(null);
+    if (input.current) input.current.value = "";
+    if (!res.ok) return setError(res.message);
+    notify?.(t("content.media.detail.newVersionDone", { version: res.data.fileVersion }));
+    onUploaded(res.data);
+  }
+
+  return (
+    <div className="space-y-2">
+      <input
+        ref={input}
+        type="file"
+        accept={accept}
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        data-testid="media-version-input"
+        onChange={(e) => void send(e.currentTarget.files)}
+      />
+      <button
+        type="button"
+        className={buttonStyles.secondary}
+        disabled={busy !== null}
+        onClick={() => input.current?.click()}
+      >
+        {busy ? <Spinner /> : <Icon name="upload" size={16} />}
+        <span>
+          {busy
+            ? t("content.media.detail.newVersionBusy", { name: busy })
+            : t("content.media.detail.newVersion")}
+        </span>
+      </button>
+      {error ? <FormMessage kind="error">{error}</FormMessage> : null}
+    </div>
+  );
+}
+
+/** The details of one item: preview, facts, usage, versions, title/alt text form, delete. */
+export function MediaDetails({
   detail,
   onClose,
   onChanged,
   onDeleted,
+  onVersionUploaded,
+  onOpenVersion,
 }: {
   detail: CmsMediaResponse;
   onClose: () => void;
   onChanged: (item: CmsMediaResponse) => void;
   onDeleted: (id: string) => void;
+  onVersionUploaded: (item: CmsMediaItem) => void;
+  onOpenVersion: (id: string) => void;
 }) {
   const t = useT();
   const locale = useAdminLocale();
   const notify = useNotice();
   const formId = useId();
-  const { item, usage, canManage } = detail;
+  const { item, usage, versions, canManage } = detail;
   const [title, setTitle] = useState(item.title);
   const [alt, setAlt] = useState(item.altText ?? "");
   const [busy, setBusy] = useState(false);
@@ -251,6 +319,17 @@ function MediaDetails({
     [t("content.media.detail.by"), item.createdBy.name],
     [t("content.media.detail.at"), DATE.format(new Date(item.createdAt))],
     [t("content.media.detail.address"), item.src],
+    [
+      t("content.media.detail.fileVersion"),
+      t("content.media.detail.fileVersionOf", {
+        version: item.fileVersion,
+        latest: item.latestVersion,
+      }),
+    ],
+    [
+      t("content.media.detail.public"),
+      item.live ? t("content.media.detail.publicYes") : t("content.media.detail.publicNo"),
+    ],
   ];
 
   return (
@@ -280,6 +359,17 @@ function MediaDetails({
               </div>
             ))}
           </dl>
+          {item.id !== item.latestId ? (
+            <p
+              className="rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink-2 ring-1 ring-inset ring-line"
+              data-testid="media-older-version"
+            >
+              {t("content.media.detail.olderVersion", {
+                version: item.fileVersion,
+                latest: item.latestVersion,
+              })}
+            </p>
+          ) : null}
           <section aria-labelledby={`${formId}-usage`} className="space-y-2">
             <h3 id={`${formId}-usage`} className="text-sm font-semibold text-ink">
               {t("content.media.detail.usage")}
@@ -314,6 +404,81 @@ function MediaDetails({
                 ))}
               </ul>
             )}
+          </section>
+          <section aria-labelledby={`${formId}-versions`} className="space-y-2">
+            <h3 id={`${formId}-versions`} className="text-sm font-semibold text-ink">
+              {t("content.media.detail.versions")}
+            </h3>
+            <ul
+              className="divide-y divide-line rounded-lg border border-line"
+              data-testid="media-versions"
+            >
+              {versions.map((v) => (
+                <li key={v.id} className="space-y-1 px-3 py-2 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {v.id === item.id ? (
+                      <span className="font-medium text-ink" aria-current="true">
+                        {t("content.media.detail.versionLabel", { version: v.fileVersion })}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="font-medium text-petrol-strong hover:underline"
+                        onClick={() => onOpenVersion(v.id)}
+                      >
+                        {t("content.media.detail.versionLabel", { version: v.fileVersion })}
+                      </button>
+                    )}
+                    {v.id === item.latestId ? (
+                      <StatusPill tone="petrol">
+                        {t("content.media.detail.versionNewest")}
+                      </StatusPill>
+                    ) : null}
+                    {v.live ? (
+                      <StatusPill tone="success">
+                        {t("content.media.detail.states.LIVE")}
+                      </StatusPill>
+                    ) : null}
+                    <span className="tabular text-xs text-ink-3">
+                      {t("content.media.card.size", {
+                        width: v.displayWidth,
+                        height: v.displayHeight,
+                      })}{" "}
+                      · {DATE.format(new Date(v.createdAt))} · {v.createdBy.name}
+                    </span>
+                  </div>
+                  {v.usage.length === 0 ? (
+                    <p className="text-xs text-ink-3">
+                      {t("content.media.detail.versionUsageNone")}
+                    </p>
+                  ) : (
+                    <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                      {v.usage.map((u) => (
+                        <li key={u.pageId} className="flex items-center gap-1">
+                          <Link
+                            href={`/content/${u.pageId}`}
+                            className="text-petrol-strong hover:underline"
+                          >
+                            {u.title}
+                          </Link>
+                          <span className="uppercase text-ink-3">{u.locale}</span>
+                          <span className="text-ink-3">
+                            ({u.states.map((s) => t(`content.media.detail.states.${s}`)).join(", ")}
+                            )
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {canManage ? (
+              <>
+                <p className="text-xs text-ink-3">{t("content.media.detail.newVersionHint")}</p>
+                <NewVersionButton item={item} onUploaded={onVersionUploaded} />
+              </>
+            ) : null}
           </section>
           {canManage ? (
             <form id={formId} onSubmit={save} className="space-y-3" noValidate>
@@ -409,7 +574,7 @@ export function MediaLibrary({
   const [error, setError] = useState<string | null>(null);
   const shown = filterItems(items, kind);
 
-  async function open(item: CmsMediaItem) {
+  async function open(item: Pick<CmsMediaItem, "id">) {
     setError(null);
     const res = await getMedia(item.id);
     if (res.ok) setDetail(res.data);
@@ -490,6 +655,12 @@ export function MediaLibrary({
             setItems((list) => list.filter((i) => i.id !== id));
             void reload();
           }}
+          onVersionUploaded={(item) => {
+            // DP-456: the grid shows the family's newest version.
+            setItems((list) => [item, ...list.filter((i) => i.familyId !== item.familyId)]);
+            void open(item);
+          }}
+          onOpenVersion={(id) => void open({ id })}
         />
       ) : null}
     </div>

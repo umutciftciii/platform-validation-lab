@@ -47,6 +47,7 @@ import {
   type CorporateProductsContent,
   type CmsPublicAlternate,
   type CmsPublicPage,
+  withPreviewMedia,
 } from "@dream/contracts";
 
 import { apiGet } from "@/lib/api";
@@ -541,6 +542,13 @@ const PREVIEW_TOKEN = /^v1\.[0-9a-f-]{36}\.CORPORATE\.\d{10,13}\.[0-9a-f]{64}$/;
  * asked. The address carries no language: the draft's language comes with the response.
  */
 export async function getPreview(token: string): Promise<Read<PreviewView>> {
+  const read = await previewView(token);
+  // DP-452 (ADR-036 D8): library files of the preview through its token (drafts' files are not
+  // public); the content was validated with the public addresses first.
+  return read.ok ? { ok: true, data: withPreviewMedia(read.data, token) } : read;
+}
+
+async function previewView(token: string): Promise<Read<PreviewView>> {
   if (!PREVIEW_TOKEN.test(token)) return { ok: false, reason: "not_found" };
   const res = await apiGet(`${PUBLIC_CMS_API}/preview/${token}`);
   if (!res) return { ok: false, reason: "unavailable" };

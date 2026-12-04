@@ -12,6 +12,7 @@ import {
   assertKey,
   MediaStorageError,
   STRAY_PATTERN,
+  type ListPrefix,
   type MediaStorage,
   type StoredObject,
 } from "./storage.js";
@@ -206,11 +207,11 @@ export class S3Storage implements MediaStorage {
     }
   }
 
-  /** ListObjectsV2 under products/, page by page (at most 1000 keys per request). */
-  async *list(): AsyncIterable<StoredObject> {
+  /** ListObjectsV2 under a prefix, page by page (at most 1000 keys per request). */
+  async *list(prefix: ListPrefix = "products/"): AsyncIterable<StoredObject> {
     let token: string | null = null;
     for (let page = 0; page < 100_000; page++) {
-      const query: Record<string, string> = { "list-type": "2", prefix: "products/" };
+      const query: Record<string, string> = { "list-type": "2", prefix };
       if (token) query["continuation-token"] = token;
       const res = await this.send("GET", null, undefined, undefined, query);
       const xml = await res.text().catch(() => "");

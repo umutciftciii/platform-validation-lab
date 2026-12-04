@@ -54,6 +54,24 @@ export const media = {
       "Used by a page or article (a draft, the live version or an older version kept for restoring), so it cannot be deleted. Choose another file there first.",
     deleted: "“{title}” deleted.",
     notManage: "Only content editors and site admins of this site can change it.",
+    // DP-452: whether the site serves the file now.
+    public: "On the site",
+    publicYes: "Served — published content uses it",
+    publicNo: "Not served — no published content uses it",
+    // DP-456: file versions.
+    fileVersion: "File version",
+    fileVersionOf: "Version {version} of {latest}",
+    versions: "Versions",
+    versionLabel: "Version {version}",
+    versionNewest: "Newest",
+    versionUsageNone: "Not used",
+    newVersion: "Upload new version",
+    newVersionBusy: "Uploading {name}…",
+    newVersionHint:
+      "A new version gets its own address. Published pages keep the version they use until an editor chooses the new one in a draft and publishes it. A version that a page or one of its kept revisions uses cannot be deleted.",
+    newVersionDone: "Version {version} uploaded.",
+    olderVersion:
+      "This is version {version}; the library shows version {latest}. Pages using this version keep it until they are changed.",
   },
   errors: {
     duplicate: "This file is already in this site's library.",
@@ -69,6 +87,7 @@ export const media = {
     forbidden: "You may not change this site's media.",
     stale: "Someone else changed this file. Reload and try again.",
     generic: "The change could not be saved. Try again.",
+    kindMismatch: "A new version must be the same kind of file (an image, or a GIF animation).",
     storage: "The file storage is not available. Try again later.",
   },
   picker: {

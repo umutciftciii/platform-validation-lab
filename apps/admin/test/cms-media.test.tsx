@@ -8,7 +8,7 @@ import { type ProxyConfig } from "../lib/api-proxy";
 import { formatBytes, mediaErrorMessage, mediaFileSrc } from "../lib/cms-media-client";
 import { createTranslator } from "../lib/i18n/translate";
 import { proxyCmsMediaUpload } from "../lib/upload-proxy";
-import { filterItems, MediaGrid } from "../components/cms/media-library";
+import { filterItems, MediaDetails, MediaGrid } from "../components/cms/media-library";
 import {
   acceptFor,
   ChosenMediaPreview,
@@ -63,6 +63,11 @@ function item(over: Partial<CmsMediaItem> = {}): CmsMediaItem {
     title: "Tank terminal",
     altText: "Tank terminal at dusk",
     usageCount: 2,
+    familyId: over.id ?? IMG_ID,
+    fileVersion: 1,
+    latestId: over.id ?? IMG_ID,
+    latestVersion: 1,
+    live: true,
     version: 1,
     createdAt: "2026-12-04T10:00:00.000Z",
     updatedAt: "2026-12-04T10:00:00.000Z",
@@ -120,6 +125,19 @@ function upload(type: string, bytes = 100) {
 }
 
 describe("CMS media upload proxy", () => {
+  it("DP-456: forwards the replaced item's id of a new version, never a malformed one", async () => {
+    const { seen, deps } = upstream();
+    const withHeader = (value: string) => {
+      const req = upload("image/jpeg");
+      req.headers.set("x-dp-media-replaces", value);
+      return req;
+    };
+    expect((await proxyCmsMediaUpload(withHeader(IMG_ID), BV, CONFIG, deps)).status).toBe(201);
+    expect((await proxyCmsMediaUpload(withHeader("../x"), BV, CONFIG, deps)).status).toBe(201);
+    expect(seen[0]!.init.headers.get("x-dp-media-replaces")).toBe(IMG_ID);
+    expect(seen[1]!.init.headers.get("x-dp-media-replaces")).toBeNull();
+  });
+
   it("streams an image or a GIF to the site's library route (PUT)", async () => {
     const { seen, deps } = upstream();
     for (const type of ["image/gif", "image/jpeg", "image/png", "image/webp"]) {
@@ -168,6 +186,9 @@ describe("client messages and helpers", () => {
       EN("content.media.errors.generic"),
     );
     expect(tr("content.media.errors.inUse")).not.toBe(EN("content.media.errors.inUse"));
+    expect(mediaErrorMessage(400, "VALIDATION_FAILED", rule("kind_mismatch"), EN)).toBe(
+      EN("content.media.errors.kindMismatch"),
+    );
   });
 
   it("formats sizes and names the admin file URLs", () => {
@@ -254,5 +275,73 @@ describe("the library picker of asset fields", () => {
       <MediaGrid items={[item(), ANIMATION]} selected={ANIMATION.src} onOpen={() => {}} />,
     );
     expect(html.match(/aria-pressed="true"/g) ?? []).toHaveLength(1);
+  });
+});
+
+// DP-456 / DP-452: the details list every file version with its own usage and public state.
+describe("the details of an item with versions", () => {
+  const V2 = "2d8b2e74-5f3a-4b8c-9d9e-4c3f6a7b8c9d";
+  const usage = (states: ("DRAFT" | "LIVE" | "HISTORY")[]) => ({
+    pageId: "0190f2a1-0000-7000-8000-0000000000a1",
+    title: "Storage",
+    locale: "en",
+    path: "/storage",
+    kind: "TEMPLATE" as const,
+    templateKey: "standard",
+    states,
+  });
+  const version = (
+    id: string,
+    n: number,
+    live: boolean,
+    states: ("DRAFT" | "LIVE" | "HISTORY")[],
+  ) => ({
+    id,
+    fileVersion: n,
+    src: `/cms-media/bv/${id}/2400x1200.webp`,
+    mimeType: "image/jpeg" as const,
+    byteSize: 1000,
+    displayWidth: 2400,
+    displayHeight: 1200,
+    originalFilename: `v${n}.jpg`,
+    createdAt: "2026-12-04T10:00:00.000Z",
+    createdBy: { id: "0190f2a1-0000-7000-8000-0000000000e1", name: "Editor" },
+    live,
+    usage: states.length ? [usage(states)] : [],
+  });
+  const details = (canManage: boolean) =>
+    renderToStaticMarkup(
+      <MediaDetails
+        detail={{
+          item: item({ latestId: V2, latestVersion: 2, live: true }),
+          usage: [usage(["DRAFT", "LIVE"])],
+          versions: [version(V2, 2, false, []), version(IMG_ID, 1, true, ["DRAFT", "LIVE"])],
+          canManage,
+        }}
+        onClose={() => {}}
+        onChanged={() => {}}
+        onDeleted={() => {}}
+        onVersionUploaded={() => {}}
+        onOpenVersion={() => {}}
+      />,
+    );
+
+  it("lists both versions, says this one is older and is served, offers a new version", () => {
+    const html = details(true);
+    expect(html).toContain('data-testid="media-versions"');
+    expect(html).toContain(EN("content.media.detail.versionLabel", { version: 2 }));
+    expect(html).toContain(EN("content.media.detail.versionLabel", { version: 1 }));
+    expect(html).toContain(EN("content.media.detail.versionNewest"));
+    expect(html).toContain('data-testid="media-older-version"');
+    expect(html).toContain(asHtml(EN("content.media.detail.publicYes")));
+    expect(html).toContain(EN("content.media.detail.versionUsageNone"));
+    expect(html).toContain(asHtml(EN("content.media.detail.newVersion")));
+    expect(html).toContain('data-testid="media-version-input"');
+  });
+
+  it("offers no new version without media:upload", () => {
+    const html = details(false);
+    expect(html).toContain('data-testid="media-versions"');
+    expect(html).not.toContain('data-testid="media-version-input"');
   });
 });

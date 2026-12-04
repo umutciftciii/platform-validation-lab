@@ -27,6 +27,7 @@ import {
   TEMP_VESSEL_MEDIA,
 } from "@/components/ui/lab-vessel-media";
 import { type IccsynApplication, type IccsynHeroContent } from "@/content/iccsyn-hero";
+import { isLibraryMediaSrc } from "@/lib/media-src";
 
 // CMS S2: the hero's texts and cards come from the published `bv.home` page (lib/cms-home.ts);
 // every part of the hero reads them from this context. Timeline and motion stay in code.
@@ -333,6 +334,8 @@ function PlateContent({
         alt=""
         fill
         sizes={sizes}
+        // DP-452: library files bypass the optimiser cache (ADR-036 D8).
+        unoptimized={isLibraryMediaSrc(application.image.src)}
         loading="eager"
         fetchPriority="low"
         draggable={false}

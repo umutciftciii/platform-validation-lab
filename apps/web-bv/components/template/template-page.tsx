@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 
-import { COUNTRY_CODES, cmsAsset } from "@dream/contracts";
+import { COUNTRY_CODES, cmsRenderAsset, isCmsLibrarySrc } from "@dream/contracts";
 import type { ReactNode } from "react";
 
 import { PreviewBanner } from "@/components/home/home-page";
@@ -136,7 +136,7 @@ export function Section({
         </section>
       );
     case "split": {
-      const size = cmsAsset(section.image);
+      const size = cmsRenderAsset(section.image);
       const Heading = first ? "h1" : "h2";
       return (
         <section id={section.id} className={first ? "tp-split tp-split-lead" : "tp-split"}>
@@ -158,6 +158,8 @@ export function Section({
                 height={size?.height ?? 1086}
                 sizes="(min-width: 900px) 56vw, 100vw"
                 priority={first}
+                // DP-452: library files bypass the optimiser cache (ADR-036 D8).
+                unoptimized={isCmsLibrarySrc(section.image)}
                 className="tp-split-image"
               />
               {section.imageNote ? (

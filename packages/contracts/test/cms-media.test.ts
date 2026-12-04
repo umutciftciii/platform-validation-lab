@@ -11,6 +11,14 @@ import {
   cmsMediaRefsIn,
   cmsMediaSrc,
   cmsSiteAsset,
+  CmsMediaItemSchema,
+  MEDIA_REPLACES_HEADER,
+  cmsMediaPreviewSrc,
+  cmsMediaRenderRef,
+  cmsPreviewMediaRef,
+  cmsRenderAsset,
+  isCmsLibrarySrc,
+  withPreviewMedia,
 } from "../src/index.js";
 
 const ID = "0b6f0c52-3d1e-4f6a-9b7c-2a1d4e5f6a7b";
@@ -138,5 +146,95 @@ describe("admin API requests", () => {
     expect(CmsMediaListKindSchema.parse(undefined)).toBeUndefined();
     expect(CmsMediaListKindSchema.parse("animation")).toBe("animation");
     expect(CmsMediaListKindSchema.safeParse("video").success).toBe(false);
+  });
+});
+
+// DP-452 (ADR-036 D8): library files inside a signed preview — rendering only, never stored.
+describe("preview addresses of library files", () => {
+  const TOKEN = `v1.${ID}.BV.1765000000000.${"ab".repeat(32)}`;
+
+  it("rewrites exact library addresses into the preview form, nothing else", () => {
+    expect(cmsMediaPreviewSrc(TOKEN, BV_SRC)).toBe(`/preview/${TOKEN}${BV_SRC}`);
+    expect(cmsMediaPreviewSrc(TOKEN, "/media/x.webp")).toBe("/media/x.webp");
+    expect(cmsMediaPreviewSrc("../../etc", BV_SRC)).toBe(BV_SRC);
+    const view = {
+      title: `See ${BV_SRC}`,
+      hero: { image: BV_SRC, list: [GIF_SRC, "/media/y.webp"] },
+      when: new Date(0),
+      n: 3,
+    };
+    const out = withPreviewMedia(view, TOKEN);
+    expect(out).toEqual({
+      title: `See ${BV_SRC}`,
+      hero: {
+        image: `/preview/${TOKEN}${BV_SRC}`,
+        list: [`/preview/${TOKEN}${GIF_SRC}`, "/media/y.webp"],
+      },
+      when: view.when,
+      n: 3,
+    });
+    expect(view.hero.image).toBe(BV_SRC);
+  });
+
+  it("reads the size and kind of a preview-form address for rendering only", () => {
+    const src = `/preview/${TOKEN}${BV_SRC}`;
+    expect(cmsPreviewMediaRef(src)).toEqual({
+      token: TOKEN,
+      ref: { site: "BV", id: ID, width: 1600, height: 900, kind: "image", src },
+    });
+    expect(cmsRenderAsset(src)).toEqual({
+      site: "BV",
+      src,
+      kind: "image",
+      width: 1600,
+      height: 900,
+    });
+    expect(cmsMediaRenderRef(BV_SRC)?.src).toBe(BV_SRC);
+    expect(isCmsLibrarySrc(src)).toBe(true);
+    expect(isCmsLibrarySrc(BV_SRC)).toBe(true);
+    expect(isCmsLibrarySrc("/media/x.webp")).toBe(false);
+    expect(isCmsLibrarySrc(null)).toBe(false);
+    // Never valid content: stored content keeps the public address only.
+    expect(cmsAsset(src)).toBeUndefined();
+    expect(cmsSiteAsset(src, "BV")).toBeUndefined();
+    expect(cmsMediaRef(src)).toBeNull();
+    expect(cmsPreviewMediaRef(`/preview/not-a-token${BV_SRC}`)).toBeNull();
+  });
+
+  it("describes versions and public state of items (DP-456, DP-452)", () => {
+    expect(MEDIA_REPLACES_HEADER).toBe("x-dp-media-replaces");
+    const base = {
+      id: ID,
+      siteId: ID,
+      site: "BV",
+      kind: "IMAGE",
+      mimeType: "image/jpeg",
+      byteSize: 10,
+      width: 1600,
+      height: 900,
+      displayWidth: 1600,
+      displayHeight: 900,
+      src: BV_SRC,
+      sha256: "a".repeat(64),
+      originalFilename: "a.jpg",
+      title: "A",
+      altText: null,
+      usageCount: 0,
+      version: 1,
+      createdAt: "2026-12-04T10:00:00.000Z",
+      updatedAt: "2026-12-04T10:00:00.000Z",
+      createdBy: { id: ID, name: "Editor" },
+    };
+    expect(CmsMediaItemSchema.safeParse(base).success).toBe(false);
+    expect(
+      CmsMediaItemSchema.safeParse({
+        ...base,
+        familyId: ID,
+        fileVersion: 1,
+        latestId: ID,
+        latestVersion: 1,
+        live: false,
+      }).success,
+    ).toBe(true);
   });
 });

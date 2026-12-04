@@ -4,7 +4,8 @@
  *  - PM-2 images: JPEG/PNG/WebP, at most 10 MB, to `PUT .../catalog/products/:id/images`;
  *  - PM-5 documents: PDF, at most 20 MB, to `PUT .../catalog/documents/:id/revisions`, with the
  *    optional change note header;
- *  - DP-016 CMS media: JPEG/PNG/WebP/GIF, at most 10 MB, to `PUT .../cms/sites/:siteId/media`.
+ *  - DP-016 CMS media: JPEG/PNG/WebP/GIF, at most 10 MB, to `PUT .../cms/sites/:siteId/media`
+ *    (DP-456: with the optional header naming the item it is a new version of).
  *
  * Same trust rules as the general proxy: the API decides everything (authorization, real file
  * type, dimensions); this function forwards, strips and identifies. Only the admin cookies,
@@ -19,6 +20,7 @@ import {
   DOCUMENT_MIME_TYPE,
   IMAGE_MAX_BYTES,
   IMAGE_MIME_TYPES,
+  MEDIA_REPLACES_HEADER,
   REVISION_NOTE_HEADER,
   UPLOAD_FILENAME_HEADER,
 } from "@dream/contracts";
@@ -74,7 +76,11 @@ export function proxyCmsMediaUpload(
     types: CMS_MEDIA_MIME_TYPES,
     maxBytes: CMS_MEDIA_MAX_BYTES,
     upstreamPath: (id) => `/api/v1/admin/cms/sites/${id}/media`,
-    passHeaders: [[UPLOAD_FILENAME_HEADER, FILENAME]],
+    // DP-456: a new version of an item (its id; the API checks site, kind and permission).
+    passHeaders: [
+      [UPLOAD_FILENAME_HEADER, FILENAME],
+      [MEDIA_REPLACES_HEADER, UUID],
+    ],
   });
 }
 

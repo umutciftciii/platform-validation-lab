@@ -11,6 +11,7 @@ import {
   assertKey,
   MediaStorageError,
   STRAY_PATTERN,
+  type ListPrefix,
   type MediaStorage,
   type StoredObject,
 } from "./storage.js";
@@ -64,9 +65,10 @@ export class FilesystemStorage implements MediaStorage {
     }
   }
 
-  /** Files under products/ (two levels: products/<id>/<file>); symbolic links are skipped. */
-  async *list(): AsyncIterable<StoredObject> {
-    const top = path.join(this.root, "products");
+  /** Files under a prefix (two levels: <prefix><id>/<file>); symbolic links are skipped. */
+  async *list(prefix: ListPrefix = "products/"): AsyncIterable<StoredObject> {
+    const name = prefix.slice(0, -1);
+    const top = path.join(this.root, name);
     let dirs: string[];
     try {
       dirs = await readdir(top);
@@ -78,13 +80,13 @@ export class FilesystemStorage implements MediaStorage {
       const full = path.join(top, dir);
       const st = await lstat(full);
       if (!st.isDirectory()) {
-        yield { key: `products/${dir}`, size: st.size, lastModified: st.mtime };
+        yield { key: `${name}/${dir}`, size: st.size, lastModified: st.mtime };
         continue;
       }
       for (const file of (await readdir(full)).sort()) {
         const f = await lstat(path.join(full, file));
         if (!f.isFile()) continue;
-        yield { key: `products/${dir}/${file}`, size: f.size, lastModified: f.mtime };
+        yield { key: `${name}/${dir}/${file}`, size: f.size, lastModified: f.mtime };
       }
     }
   }
@@ -97,8 +99,8 @@ export class FilesystemStorage implements MediaStorage {
   }
 
   /** Removes empty image directories left after deletions (best effort). */
-  async pruneEmptyDirs(): Promise<number> {
-    const top = path.join(this.root, "products");
+  async pruneEmptyDirs(prefix: ListPrefix = "products/"): Promise<number> {
+    const top = path.join(this.root, prefix.slice(0, -1));
     let removed = 0;
     for (const dir of await readdir(top).catch(() => [] as string[])) {
       const full = path.join(top, dir);

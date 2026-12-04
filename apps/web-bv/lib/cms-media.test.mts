@@ -17,7 +17,7 @@ function api(status: number, type: string, body = "bytes") {
 }
 
 describe("cms-media route (BV)", () => {
-  it("streams the site's own WebP with the site key, cacheable for five minutes", async () => {
+  it("streams the site's own WebP with the site key, cacheable for a minute (DP-452: live files only)", async () => {
     const { calls, fetchImpl } = api(200, "image/webp");
     const res = await cmsMediaResponse(
       "BV",
@@ -28,7 +28,7 @@ describe("cms-media route (BV)", () => {
     assert.equal(res.status, 200);
     assert.equal(await res.text(), "bytes");
     assert.equal(res.headers.get("content-type"), "image/webp");
-    assert.equal(res.headers.get("cache-control"), "public, max-age=300");
+    assert.equal(res.headers.get("cache-control"), "public, max-age=60, must-revalidate");
     assert.equal(res.headers.get("x-content-type-options"), "nosniff");
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.url, `${CONFIG.apiUrl}/api/v1/public/cms/media/${ID}/1600x900.webp`);
@@ -94,5 +94,42 @@ describe("cms-media route (BV)", () => {
     } finally {
       console.error = errors;
     }
+  });
+});
+
+// DP-452 (ADR-036 D8): files of a signed preview go through the token (drafts' files are not
+// public); never cached, never indexed.
+describe("cms-media preview route (BV)", () => {
+  const TOKEN = `v1.${ID}.BV.1765000000000.${"ab".repeat(32)}`;
+  const params = { site: "bv", id: ID, file: "1600x900.webp" };
+
+  it("asks the API's preview route with the token and answers uncached", async () => {
+    const { calls, fetchImpl } = api(200, "image/webp");
+    const res = await cmsMediaResponse("BV", params, CONFIG, fetchImpl, TOKEN);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+    assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow, noarchive");
+    assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(
+      calls[0]!.url,
+      `${CONFIG.apiUrl}/api/v1/public/cms/media/preview/${TOKEN}/${ID}/1600x900.webp`,
+    );
+  });
+
+  it("refuses a token of the other site or of another shape without asking the API", async () => {
+    const { calls, fetchImpl } = api(200, "image/webp");
+    for (const token of [
+      TOKEN.replace(".BV.", ".CORPORATE."),
+      "../../x",
+      `${TOKEN}/..`,
+    ]) {
+      assert.equal((await cmsMediaResponse("BV", params, CONFIG, fetchImpl, token)).status, 404);
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it("answers 404 when the API refuses the token or the file", async () => {
+    const { fetchImpl } = api(404, "application/json");
+    assert.equal((await cmsMediaResponse("BV", params, CONFIG, fetchImpl, TOKEN)).status, 404);
   });
 });

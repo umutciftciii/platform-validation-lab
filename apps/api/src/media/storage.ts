@@ -27,17 +27,21 @@ export interface MediaStorage {
   /** Removes the object; a missing object is not an error. */
   delete(key: string): Promise<void>;
   /**
-   * Every object under `products/` (PM-3 orphan clean-up), including names that are not valid
-   * keys (left-over temporary files). Read-only.
+   * Every object under `prefix` (PM-3 orphan clean-up; default `products/`, DP-453 also `cms/`),
+   * including names that are not valid keys (left-over temporary files). Read-only.
    */
-  list(): AsyncIterable<StoredObject>;
+  list(prefix?: ListPrefix): AsyncIterable<StoredObject>;
   /** Removes a listed object that is not a valid key (a stray temporary file). */
   deleteStray(name: string): Promise<void>;
 }
 
+/** The prefixes the orphan clean-up lists (PM-3 product images, DP-453 the CMS library). */
+export const LIST_PREFIXES = ["products/", "cms/"] as const;
+export type ListPrefix = (typeof LIST_PREFIXES)[number];
+
 /** Temporary file names the filesystem adapter writes next to a key before renaming. */
 export const STRAY_PATTERN =
-  /^products\/[0-9a-f]{32}\/(?:original|display\.webp|thumb\.webp)\.[0-9a-f]{12}\.tmp$/;
+  /^(?:products|cms)\/[0-9a-f]{32}\/(?:original|display\.webp|thumb\.webp)\.[0-9a-f]{12}\.tmp$/;
 
 /** Keys of product images (PM-2), listed and cleaned up by the orphan clean-up (PM-3). */
 export const KEY_PATTERN = /^products\/[0-9a-f]{32}\/(?:original|display\.webp|thumb\.webp)$/;
@@ -50,9 +54,10 @@ export const KEY_PATTERN = /^products\/[0-9a-f]{32}\/(?:original|display\.webp|t
 export const DOCUMENT_KEY_PATTERN = /^documents\/[0-9a-f]{32}\/document\.pdf$/;
 
 /**
- * DP-016 (ADR-036): keys of CMS media library items, under their own prefix outside `products/`:
- * the PM-3 orphan clean-up never lists them, and an item's files are removed only by deleting the
- * item (which the database refuses while any draft or revision uses it).
+ * DP-016 (ADR-036): keys of CMS media library items, under their own prefix outside `products/`.
+ * An item's files are removed by deleting the item (which the database refuses while any draft or
+ * revision uses it); DP-453: files without any CmsMedia row (an upload or a delete stopped half
+ * way) are found by the clean-up of the `cms/` prefix (`media-cli.js cleanup --scope cms`).
  */
 export const CMS_KEY_PATTERN = /^cms\/[0-9a-f]{32}\/(?:original|display\.webp|thumb\.webp)$/;
 
@@ -114,7 +119,8 @@ export class DisabledStorage implements MediaStorage {
     return Promise.reject(new MediaStorageError("media storage is not configured"));
   }
   // eslint-disable-next-line require-yield
-  async *list(): AsyncIterable<StoredObject> {
+  async *list(_prefix?: ListPrefix): AsyncIterable<StoredObject> {
+    void _prefix;
     throw new MediaStorageError("media storage is not configured");
   }
   deleteStray(_name?: string): Promise<void> {

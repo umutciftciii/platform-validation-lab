@@ -10,7 +10,7 @@
  */
 import { cmsMediaRef, type CmsAssetKind, type CmsMediaItem } from "@dream/contracts";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { listMedia, mediaFileSrc } from "../../lib/cms-media-client";
+import { getMedia, listMedia, mediaFileSrc } from "../../lib/cms-media-client";
 import { useT } from "../i18n/locale-provider";
 import { FormMessage } from "../catalog/parts";
 import { Dialog, DialogBody, DialogFooter } from "../dialog";
@@ -50,6 +50,58 @@ export function acceptFor(kinds: readonly CmsAssetKind[]): string {
 /** Whether a library item fits a field (an image field takes images, an animation field GIFs). */
 export function fitsKinds(item: CmsMediaItem, kinds: readonly CmsAssetKind[]): boolean {
   return kinds.includes(item.kind === "ANIMATION" ? "animation" : "image");
+}
+
+/**
+ * DP-456: when the library file chosen in a field has a newer version, says so and offers to use
+ * it (in the draft; the live page changes when the draft is published). Nothing without
+ * `media:read` on the site or while the newest version is chosen.
+ */
+export function NewerVersionNotice({
+  src,
+  disabled,
+  onUse,
+}: {
+  src: string;
+  disabled?: boolean;
+  onUse: (src: string) => void;
+}) {
+  const t = useT();
+  const site = useMediaLibrarySite();
+  const ref = cmsMediaRef(src);
+  const id = ref?.id ?? null;
+  // The answer is kept with the address it was asked for, so a changed field never shows the
+  // previous address's notice (and no state is reset inside the effect).
+  const [found, setNewer] = useState<{ forId: string; src: string; version: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (!site || !id) return;
+    void getMedia(id).then((res) => {
+      if (!live || !res.ok) return;
+      const latest = res.data.versions[0];
+      if (latest && latest.id !== res.data.item.id) {
+        setNewer({ forId: id, src: latest.src, version: latest.fileVersion });
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [site, id]);
+  const newer = site && found && found.forId === id ? found : null;
+  if (!newer) return null;
+  return (
+    <div
+      className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-soft/60 px-3 py-2 text-sm text-ink-2 ring-1 ring-inset ring-line"
+      data-testid="media-newer-version"
+    >
+      <span>{t("content.editor.fields.newerVersion", { version: newer.version })}</span>
+      {disabled ? null : (
+        <button type="button" className={buttonStyles.secondary} onClick={() => onUse(newer.src)}>
+          {t("content.editor.fields.useNewerVersion", { version: newer.version })}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** A small preview of a library file chosen in a field (admin thumbnail, staff only). */

@@ -11,7 +11,7 @@
  *
  * Pure (no Next.js, no `@/` imports) so `node --test` runs it as is.
  */
-import { cmsSiteAsset, type CmsStaticAsset } from "@dream/contracts";
+import { cmsRenderAsset, type CmsStaticAsset } from "@dream/contracts";
 
 /** The paragraphs of a plain CMS text (blank line = new paragraph; empty ones dropped). */
 export function paragraphsOf(text: string | null | undefined): string[] {
@@ -22,10 +22,15 @@ export function paragraphsOf(text: string | null | undefined): string[] {
     .filter(Boolean);
 }
 
-/** The corporate site's own registered image at `src`; null for anything else. */
+/**
+ * The corporate site's own registered image at `src` (a static file or a library image; DP-452:
+ * also a library image inside a signed preview, `/preview/<token>/cms-media/…`); null otherwise.
+ * Rendering only: the content was validated with the public address before it got here.
+ */
 export function corporateImage(src: string | null | undefined): CmsStaticAsset | null {
   if (!src) return null;
-  const asset = cmsSiteAsset(src, "CORPORATE");
+  const found = cmsRenderAsset(src);
+  const asset = found?.site === "CORPORATE" ? found : undefined;
   return asset?.kind === "image" ? asset : null;
 }
 

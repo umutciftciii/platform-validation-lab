@@ -9,6 +9,7 @@ import {
   CmsMediaResponseSchema,
   CmsMediaItemSchema,
   ErrorBodySchema,
+  MEDIA_REPLACES_HEADER,
   UPLOAD_FILENAME_HEADER,
   type CmsMediaFileVariant,
   type CmsMediaItem,
@@ -41,6 +42,7 @@ export function mediaErrorMessage(
 ): string {
   const rule = (r: string) => issues.some((i) => i.rule === r);
   if (rule("duplicate")) return t("content.media.errors.duplicate");
+  if (rule("kind_mismatch")) return t("content.media.errors.kindMismatch");
   if (rule("too_small")) return t("content.media.errors.tooSmall");
   if (rule("too_many_pixels")) return t("content.media.errors.tooManyPixels");
   if (rule("corrupt") || rule("empty")) return t("content.media.errors.corrupt");
@@ -143,8 +145,15 @@ export function deleteMedia(id: string, version: number): Promise<MediaResult<{ 
   );
 }
 
-/** Uploads one file to the site's library (raw body, streamed by the admin's upload proxy). */
-export function uploadMedia(siteId: string, file: File): Promise<MediaResult<CmsMediaItem>> {
+/**
+ * Uploads one file to the site's library (raw body, streamed by the admin's upload proxy). With
+ * `replaces` (DP-456) the file is a new version of that item's family.
+ */
+export function uploadMedia(
+  siteId: string,
+  file: File,
+  replaces?: string,
+): Promise<MediaResult<CmsMediaItem>> {
   return send(
     `/api/cms-media-upload/${siteId}`,
     {
@@ -152,6 +161,7 @@ export function uploadMedia(siteId: string, file: File): Promise<MediaResult<Cms
       headers: {
         "Content-Type": file.type || "application/octet-stream",
         [UPLOAD_FILENAME_HEADER]: encodeURIComponent(file.name).slice(0, 1024),
+        ...(replaces ? { [MEDIA_REPLACES_HEADER]: replaces } : {}),
         Accept: "application/json",
       },
       body: file,

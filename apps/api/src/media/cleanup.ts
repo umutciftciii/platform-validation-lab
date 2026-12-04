@@ -12,10 +12,46 @@
  *  - the default is a dry run; deleting needs `apply`.
  *
  * The referenced keys come from the database (media-cli.ts); this module only compares.
+ *
+ * DP-453: the same clean-up for the CMS media library (`cms/`, scope "cms"). There an object is an
+ * orphan when no CmsMedia row — of any version, used or not, by a draft, a live or an older
+ * revision — owns its directory (`cms/<random>/`): a row protects every file of its directory, so
+ * an item's files are only ever removed by deleting the item. Items that older revisions use are
+ * rows like any other and are never touched (no retention rule deletes them). Deleting further
+ * needs `--expect-orphans <n>` equal to the dry run's count, and each object is checked against
+ * the database once more right before it is removed (`stillOrphan`).
  */
-import { KEY_PATTERN, STRAY_PATTERN, type MediaStorage, type StoredObject } from "./storage.js";
+import {
+  CMS_KEY_PATTERN,
+  KEY_PATTERN,
+  STRAY_PATTERN,
+  type ListPrefix,
+  type MediaStorage,
+  type StoredObject,
+} from "./storage.js";
 
 export const DEFAULT_GRACE_HOURS = 24;
+
+/** What one clean-up run looks at: a prefix, its keys, and whether a key is referenced. */
+export interface CleanupScope {
+  prefix: ListPrefix;
+  keyPattern: RegExp;
+  /** The key's owner as the referenced set names it (the key itself, or its directory). */
+  owner: (key: string) => string;
+}
+
+export const PRODUCT_SCOPE: CleanupScope = {
+  prefix: "products/",
+  keyPattern: KEY_PATTERN,
+  owner: (key) => key,
+};
+
+/** DP-453: a CMS item owns its whole directory `cms/<random>/`. */
+export const CMS_SCOPE: CleanupScope = {
+  prefix: "cms/",
+  keyPattern: CMS_KEY_PATTERN,
+  owner: (key) => key.slice(0, key.lastIndexOf("/") + 1),
+};
 
 export interface CleanupPlan {
   scanned: number;
@@ -34,6 +70,7 @@ export async function planCleanup(
   referenced: ReadonlySet<string>,
   now: Date,
   graceHours = DEFAULT_GRACE_HOURS,
+  scope: CleanupScope = PRODUCT_SCOPE,
 ): Promise<CleanupPlan> {
   const cutoff = now.getTime() - graceHours * 3_600_000;
   const plan: CleanupPlan = {
@@ -44,15 +81,17 @@ export async function planCleanup(
     unknown: [],
     orphanBytes: 0,
   };
-  for await (const obj of storage.list()) {
+  for await (const obj of storage.list(scope.prefix)) {
     plan.scanned++;
-    const isKey = KEY_PATTERN.test(obj.key);
-    const isStray = !isKey && STRAY_PATTERN.test(obj.key);
+    const inScope = obj.key.startsWith(scope.prefix);
+    const isKey = inScope && scope.keyPattern.test(obj.key);
+    const isStray = inScope && !isKey && STRAY_PATTERN.test(obj.key);
     if (!isKey && !isStray) {
       plan.unknown.push(obj.key);
       continue;
     }
-    if (isKey && referenced.has(obj.key)) {
+    // Temporary files are never referenced (written next to a key, then renamed).
+    if (isKey && referenced.has(scope.owner(obj.key))) {
       plan.referenced++;
       continue;
     }
@@ -74,10 +113,16 @@ export interface CleanupResult {
 export async function applyCleanup(
   storage: MediaStorage,
   plan: CleanupPlan,
-): Promise<CleanupResult> {
-  const result: CleanupResult = { deleted: 0, failed: 0 };
+  /** DP-453: a last check per object right before it is removed (false: skipped, kept). */
+  stillOrphan: (key: string) => Promise<boolean> = () => Promise.resolve(true),
+): Promise<CleanupResult & { skipped: number }> {
+  const result = { deleted: 0, failed: 0, skipped: 0 };
   for (const o of plan.orphans) {
     try {
+      if (!(await stillOrphan(o.key))) {
+        result.skipped++;
+        continue;
+      }
       if (o.kind === "orphan") await storage.delete(o.key);
       else await storage.deleteStray(o.key);
       result.deleted++;
@@ -104,4 +149,15 @@ export function referencedKeys(
     }
   }
   return keys;
+}
+
+/** DP-453: the directories (`cms/<random>/`) that CmsMedia rows own: every key of every row. */
+export function referencedCmsDirs(
+  rows: readonly { storageKey: string; displayKey: string; thumbKey: string }[],
+): Set<string> {
+  const dirs = new Set<string>();
+  for (const r of rows) {
+    for (const key of [r.storageKey, r.displayKey, r.thumbKey]) dirs.add(CMS_SCOPE.owner(key));
+  }
+  return dirs;
 }

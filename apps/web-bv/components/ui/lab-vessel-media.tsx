@@ -4,6 +4,8 @@ import { useMotionValueEvent, type MotionValue } from "motion/react";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 
+import { isLibraryMediaSrc } from "@/lib/media-src";
+
 export type VesselFrameSet = {
   /** Public directory holding 001.webp, 002.webp, ... */
   dir: string;
@@ -164,6 +166,8 @@ export function LabVesselMedia({
         alt=""
         fill
         sizes={sizes}
+        // DP-452: library files bypass the optimiser cache (ADR-036 D8).
+        unoptimized={isLibraryMediaSrc(source.poster)}
         draggable={false}
         className={`object-cover ${canvasReady ? "invisible" : ""}`}
       />

@@ -20,7 +20,7 @@ import { z } from "zod";
 import { UuidSchema } from "../auth/common.js";
 import { SEO_TEXT_LIMITS, SeoCanonicalPathSchema } from "../seo.js";
 import { SiteLocaleSchema } from "../site-locales.js";
-import { cmsMediaRef } from "./cms-media.js";
+import { cmsMediaRef, cmsMediaRenderRef } from "./cms-media.js";
 
 export const CMS_API = "/api/v1/admin/cms";
 
@@ -250,6 +250,19 @@ export function cmsAsset(src: string): CmsStaticAsset | undefined {
   const asset = CMS_STATIC_ASSETS.find((a) => a.src === src);
   if (asset) return asset;
   const ref = cmsMediaRef(src);
+  return ref
+    ? { site: ref.site, src: ref.src, kind: ref.kind, width: ref.width, height: ref.height }
+    : undefined;
+}
+
+/**
+ * DP-452: for rendering only — `cmsAsset`, or a library file in its preview form (a signed
+ * preview's view, `withPreviewMedia`). Never use it to validate stored content.
+ */
+export function cmsRenderAsset(src: string): CmsStaticAsset | undefined {
+  const asset = cmsAsset(src);
+  if (asset) return asset;
+  const ref = cmsMediaRenderRef(src);
   return ref
     ? { site: ref.site, src: ref.src, kind: ref.kind, width: ref.width, height: ref.height }
     : undefined;
