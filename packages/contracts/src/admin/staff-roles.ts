@@ -47,11 +47,19 @@ export const StaffMemberSchema = z.strictObject({
    * again; the step-up is asked for when the call needs it). Suspend and reactivate act on the
    * account for a platform administrator, on the membership of the viewer's site for a site
    * administrator; unlock clears the failed sign-in counters of the account.
+   * DP-427: `mfaReset` (an ACTIVE account: authenticator removed, sessions end, re-enrolment link),
+   * `enrolmentLink` (an invitation that was never activated: a new link, the old one stops
+   * working), `revokeSessions` (every open session of the person ends) and `deactivate` (the
+   * account is closed for good; platform administrators only).
    */
   actions: z.strictObject({
     suspend: z.boolean(),
     reactivate: z.boolean(),
     unlock: z.boolean(),
+    mfaReset: z.boolean(),
+    enrolmentLink: z.boolean(),
+    revokeSessions: z.boolean(),
+    deactivate: z.boolean(),
   }),
   memberships: z.array(
     z.strictObject({

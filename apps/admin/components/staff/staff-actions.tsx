@@ -6,20 +6,30 @@
  * The API decides every change (no-escalation, site scope, last administrator).
  * DP-317: account actions (suspend, reactivate, unlock) with a reason and a fresh step-up; the
  * buttons follow the list's `actions` (what the API would allow), the API decides each call.
+ * DP-427: MFA reset, a new invitation link, ending every session and closing the account, on the
+ * existing IAM endpoints; the one-time links are shown once in the dialog.
  */
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
-import type { AssignableRole, StaffMember, StaffSite } from "@dream/contracts";
+import {
+  MFA_RESET_VERIFICATION_METHODS,
+  type AssignableRole,
+  type StaffMember,
+  type StaffSite,
+} from "@dream/contracts";
 import { staff as STAFF_EN } from "../../lib/i18n/messages/staff/en";
 import type { Translate } from "../../lib/i18n/types";
 import {
   accountAction,
   assignRole,
+  deactivateStaff,
   endOfDayIso,
   inviteStaff,
+  reissueEnrolmentLink,
+  resetMfa,
   revokeRole,
   stepUp,
-  type AccountAction,
+  type StaffCall,
 } from "../../lib/staff-client";
 import { Field, FIELD, FormMessage, TEXTAREA } from "../catalog/parts";
 import { ConfirmDialog, Dialog, DialogBody, DialogFooter, DialogForm } from "../dialog";
@@ -389,39 +399,67 @@ export function InviteForm({
   );
 }
 
-const ACTION_ORDER: readonly AccountAction[] = ["suspend", "reactivate", "unlock"];
+/** DP-317, DP-427: every account action the list can offer, in the order of the buttons. */
+type StaffAction = keyof StaffMember["actions"];
+const ACTION_ORDER: readonly StaffAction[] = [
+  "suspend",
+  "reactivate",
+  "unlock",
+  "revokeSessions",
+  "mfaReset",
+  "enrolmentLink",
+  "deactivate",
+];
+/** Actions that change access at once or for good: red button, warning icon on the dialog. */
+const DANGER: ReadonlySet<StaffAction> = new Set([
+  "suspend",
+  "revokeSessions",
+  "mfaReset",
+  "deactivate",
+]);
 
-/** DP-317: the account actions the API offers on one person, each behind a reason dialog. */
+/**
+ * DP-317, DP-427: the account actions the API offers on one person, each behind a dialog: a
+ * reason (every action except a new invitation link), how the person was verified (MFA reset),
+ * the person's e-mail typed again (closing the account). Every call needs a fresh step-up.
+ */
 export function AccountActions({
   userId,
   name,
+  email,
   actions,
 }: {
   userId: string;
   name: string;
+  email: string;
   actions: StaffMember["actions"];
 }) {
   const t = useT();
   const [done, setDone] = useState<string | null>(null);
   const offered = ACTION_ORDER.filter((a) => actions[a]);
-  if (!offered.length) return null;
+  // DP-427: after closing an account the refreshed list offers nothing more; the done notice
+  // stays until the page is left.
+  if (!offered.length && !done) return null;
   return (
     <div className="mt-2 space-y-1.5">
-      <div
-        role="group"
-        aria-label={t("staff.lifecycle.group", { name })}
-        className="flex flex-wrap gap-1.5"
-      >
-        {offered.map((a) => (
-          <AccountActionButton
-            key={a}
-            userId={userId}
-            name={name}
-            action={a}
-            onDone={(text) => setDone(text)}
-          />
-        ))}
-      </div>
+      {offered.length ? (
+        <div
+          role="group"
+          aria-label={t("staff.lifecycle.group", { name })}
+          className="flex flex-wrap gap-1.5"
+        >
+          {offered.map((a) => (
+            <AccountActionButton
+              key={a}
+              userId={userId}
+              name={name}
+              email={email}
+              action={a}
+              onDone={(text) => setDone(text)}
+            />
+          ))}
+        </div>
+      ) : null}
       {done ? (
         <p role="status" className="text-xs text-success">
           {done}
@@ -432,39 +470,124 @@ export function AccountActions({
 }
 
 /** The message of an action's done notice (staff.lifecycle.<done>). */
-const DONE = { suspend: "suspended", reactivate: "reactivated", unlock: "unlocked" } as const;
+const DONE = {
+  suspend: "suspended",
+  reactivate: "reactivated",
+  unlock: "unlocked",
+  revokeSessions: "sessionsRevoked",
+  mfaReset: "mfaResetDone",
+  enrolmentLink: "enrolmentLinkDone",
+  deactivate: "deactivated",
+} as const satisfies Record<StaffAction, string>;
 const CONFIRM = {
   suspend: "confirmSuspend",
   reactivate: "confirmReactivate",
   unlock: "confirmUnlock",
-} as const;
+  revokeSessions: "confirmRevokeSessions",
+  mfaReset: "confirmMfaReset",
+  enrolmentLink: "confirmEnrolmentLink",
+  deactivate: "confirmDeactivate",
+} as const satisfies Record<StaffAction, string>;
+
+type ActionResult = StaffCall<{ reenrolmentLink?: string; enrolmentLink?: string } | undefined>;
+
+/** The call of one action with what the dialog collected. */
+function callFor(
+  action: StaffAction,
+  userId: string,
+  input: { reason: string; method: string; confirmEmail: string },
+): Promise<ActionResult> {
+  switch (action) {
+    case "mfaReset":
+      return resetMfa(userId, input.reason, input.method);
+    case "enrolmentLink":
+      return reissueEnrolmentLink(userId);
+    case "deactivate":
+      return deactivateStaff(userId, input.reason, input.confirmEmail);
+    default:
+      return accountAction(userId, action, input.reason);
+  }
+}
+
+/** Shown in the dialog after an MFA reset or a new invitation link: the one-time link to send. */
+function OneTimeLink({ link, text }: { link: string; text: string }) {
+  const t = useT();
+  const id = useId();
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <div className="space-y-3">
+      <FormMessage kind="success">{text}</FormMessage>
+      <Field label={t("staff.lifecycle.link")} htmlFor={id}>
+        <input
+          id={id}
+          readOnly
+          className={cx(FIELD, "font-mono text-xs")}
+          value={link}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      </Field>
+      <button type="button" className={buttonStyles.secondary} onClick={() => void copy()}>
+        <span>{copied ? t("staff.lifecycle.copied") : t("staff.lifecycle.copy")}</span>
+      </button>
+    </div>
+  );
+}
 
 function AccountActionButton({
   userId,
   name,
+  email,
   action,
   onDone,
 }: {
   userId: string;
   name: string;
-  action: AccountAction;
+  email: string;
+  action: StaffAction;
   onDone: (text: string) => void;
 }) {
   const router = useRouter();
   const t = useT();
-  const id = useId();
+  const ids = { reason: useId(), method: useId(), email: useId() };
   const step = useStepUp();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [method, setMethod] = useState("");
+  const [confirmEmail, setConfirmEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const danger = action === "suspend";
-  const valid = reason.trim().length >= 10;
+  const [link, setLink] = useState<string | null>(null);
+  const danger = DANGER.has(action);
+  const needsReason = action !== "enrolmentLink";
+  const valid =
+    (!needsReason || reason.trim().length >= 10) &&
+    (action !== "mfaReset" || method !== "") &&
+    (action !== "deactivate" || confirmEmail.trim().toLowerCase() === email.toLowerCase());
+
+  function reset() {
+    setReason("");
+    setMethod("");
+    setConfirmEmail("");
+    setError(null);
+  }
 
   function close() {
     setOpen(false);
     setError(null);
     step.clear();
+    if (link) {
+      // The link is shown once; the list changes with the action (state, offered actions).
+      setLink(null);
+      router.refresh();
+    }
   }
 
   async function submit(e: FormEvent) {
@@ -473,15 +596,25 @@ function AccountActionButton({
     setBusy(true);
     setError(null);
     await step.run(
-      () => accountAction(userId, action, reason.trim()),
+      () =>
+        callFor(action, userId, {
+          reason: reason.trim(),
+          method,
+          confirmEmail: confirmEmail.trim().toLowerCase(),
+        }),
       (res) => {
         step.clear();
         if (!res.ok) {
           setError(res.message);
           return;
         }
+        const oneTime = res.data?.reenrolmentLink ?? res.data?.enrolmentLink;
+        reset();
+        if (oneTime) {
+          setLink(oneTime);
+          return;
+        }
         setOpen(false);
-        setReason("");
         onDone(t(`staff.lifecycle.${DONE[action]}`, { name }));
         router.refresh();
       },
@@ -502,36 +635,90 @@ function AccountActionButton({
       </button>
       {open || step.pending ? (
         <Dialog
+          role={link ? "dialog" : "alertdialog"}
           title={t(`staff.lifecycle.${action}Title`, { name })}
-          description={<p>{t(`staff.lifecycle.${action}Text`)}</p>}
+          description={link ? undefined : <p>{t(`staff.lifecycle.${action}Text`)}</p>}
           size="md"
-          danger={danger}
+          danger={danger && !link}
           busy={busy}
-          dirty={reason.trim().length > 0}
+          dirty={!link && (reason.trim().length > 0 || confirmEmail.length > 0)}
           closeLabel={t("common.dialog.close")}
           onClose={close}
         >
-          {step.pending ? (
+          {link ? (
+            <>
+              <DialogBody>
+                <OneTimeLink link={link} text={t(`staff.lifecycle.${DONE[action]}`, { name })} />
+              </DialogBody>
+              <DialogFooter>
+                <button type="button" className={buttonStyles.primary} onClick={close}>
+                  {t("staff.lifecycle.close")}
+                </button>
+              </DialogFooter>
+            </>
+          ) : step.pending ? (
             <StepUpPrompt variant="dialog" retry={step.pending} onCancel={step.clear} />
           ) : (
             <DialogForm onSubmit={submit} label={t(`staff.lifecycle.${action}Title`, { name })}>
               <DialogBody>
-                <Field
-                  label={t("staff.lifecycle.reason")}
-                  htmlFor={id}
-                  hint={t("staff.lifecycle.reasonHint")}
-                >
-                  <textarea
-                    id={id}
-                    required
-                    minLength={10}
-                    maxLength={1000}
-                    rows={3}
-                    className={TEXTAREA}
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </Field>
+                {action === "mfaReset" ? (
+                  <Field
+                    label={t("staff.lifecycle.verification")}
+                    htmlFor={ids.method}
+                    hint={t("staff.lifecycle.verificationHint")}
+                  >
+                    <select
+                      id={ids.method}
+                      required
+                      className={FIELD}
+                      value={method}
+                      onChange={(e) => setMethod(e.target.value)}
+                    >
+                      <option value="">{t("staff.lifecycle.chooseVerification")}</option>
+                      {MFA_RESET_VERIFICATION_METHODS.map((m) => (
+                        <option key={m} value={m}>
+                          {t(`staff.lifecycle.verificationMethods.${m}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                ) : null}
+                {needsReason ? (
+                  <Field
+                    label={t("staff.lifecycle.reason")}
+                    htmlFor={ids.reason}
+                    hint={t("staff.lifecycle.reasonHint")}
+                  >
+                    <textarea
+                      id={ids.reason}
+                      required
+                      minLength={10}
+                      maxLength={1000}
+                      rows={3}
+                      className={TEXTAREA}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </Field>
+                ) : null}
+                {action === "deactivate" ? (
+                  <Field
+                    label={t("staff.lifecycle.confirmEmail")}
+                    htmlFor={ids.email}
+                    hint={t("staff.lifecycle.confirmEmailHint", { email })}
+                  >
+                    <input
+                      id={ids.email}
+                      type="email"
+                      required
+                      autoComplete="off"
+                      spellCheck={false}
+                      className={FIELD}
+                      value={confirmEmail}
+                      onChange={(e) => setConfirmEmail(e.target.value)}
+                    />
+                  </Field>
+                ) : null}
                 {error ? <FormMessage kind="error">{error}</FormMessage> : null}
               </DialogBody>
               <DialogFooter>

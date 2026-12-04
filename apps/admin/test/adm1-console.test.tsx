@@ -362,9 +362,9 @@ describe("Staff account actions (DP-317)", () => {
   const withActions = list({
     staff: STAFF.map((p, i) =>
       i === 2
-        ? { ...p, actions: { suspend: true, reactivate: false, unlock: true } }
+        ? { ...p, actions: { ...NO_ACTIONS, suspend: true, unlock: true } }
         : i === 4
-          ? { ...p, actions: { suspend: false, reactivate: true, unlock: true } }
+          ? { ...p, actions: { ...NO_ACTIONS, reactivate: true, unlock: true } }
           : { ...p, actions: NO_ACTIONS },
     ),
   });

@@ -92,6 +92,10 @@ export const NO_ACTIONS: StaffMember["actions"] = {
   suspend: false,
   reactivate: false,
   unlock: false,
+  mfaReset: false,
+  enrolmentLink: false,
+  revokeSessions: false,
+  deactivate: false,
 };
 
 export const STAFF: StaffMember[] = [

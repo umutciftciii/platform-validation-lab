@@ -215,6 +215,52 @@ export const staff = {
     suspended: "{name} is suspended.",
     reactivated: "{name} is active again.",
     unlocked: "Sign-in for {name} is unlocked.",
+    // DP-427: MFA reset, new enrolment link, session revocation, deactivation.
+    revokeSessions: "End sessions",
+    mfaReset: "Reset authenticator",
+    enrolmentLink: "New invitation link",
+    deactivate: "Close account",
+    revokeSessionsLabel: "End every session of {name}",
+    mfaResetLabel: "Reset the authenticator of {name}",
+    enrolmentLinkLabel: "Create a new invitation link for {name}",
+    deactivateLabel: "Close the account of {name} permanently",
+    revokeSessionsTitle: "End every session of {name}",
+    mfaResetTitle: "Reset the authenticator of {name}",
+    enrolmentLinkTitle: "New invitation link for {name}",
+    deactivateTitle: "Close the account of {name}",
+    revokeSessionsText:
+      "Every device where the person is signed in to the admin is signed out at once. The account, its password, authenticator and roles do not change; the person can sign in again.",
+    mfaResetText:
+      "Removes the person's authenticator and recovery codes and signs them out everywhere. The account waits for re-enrolment: you get a one-time link, and the person sets up a new authenticator with their current password. Verify who you are talking to before you do this.",
+    enrolmentLinkText:
+      "Creates a new one-time link for an invitation that was never activated. The previous link stops working at once.",
+    deactivateText:
+      "The account is closed for good: every role and site access ends, every session ends and the person can never sign in again. This cannot be undone. The audit history and the records the person created stay.",
+    verification: "How did you verify the person?",
+    verificationHint: "Recorded in the audit log with the reason.",
+    chooseVerification: "Choose a method",
+    verificationMethods: {
+      video_call: "Video call",
+      in_person: "In person",
+      phone_callback: "Call back on a known number",
+      manager_confirmation: "Confirmed by their manager",
+    },
+    confirmEmail: "Type the e-mail address to confirm",
+    confirmEmailHint: "Must match {email} exactly.",
+    confirmRevokeSessions: "End sessions",
+    confirmMfaReset: "Reset authenticator",
+    confirmEnrolmentLink: "Create new link",
+    confirmDeactivate: "Close account permanently",
+    sessionsRevoked: "Every session of {name} has ended.",
+    mfaResetDone:
+      "The authenticator of {name} is reset and every session has ended. Send this one-time re-enrolment link to the person (it is shown only once):",
+    enrolmentLinkDone:
+      "New invitation link for {name}; the previous one no longer works. Send it to the person (it is shown only once):",
+    deactivated: "The account of {name} is closed.",
+    link: "One-time link",
+    copy: "Copy link",
+    copied: "Copied",
+    close: "Done",
   },
   /** components/staff/staff-actions.tsx: InviteForm */
   invite: {
