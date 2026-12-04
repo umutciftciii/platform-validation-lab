@@ -209,6 +209,52 @@ export const staff: Messages["staff"] = {
     suspended: "{name} askıya alındı.",
     reactivated: "{name} yeniden etkin.",
     unlocked: "{name} için oturum açma kilidi açıldı.",
+    // DP-427: doğrulama uygulamasını sıfırlama, yeni davet bağlantısı, oturumları kapatma, hesabı kapatma.
+    revokeSessions: "Oturumları kapat",
+    mfaReset: "Doğrulama uygulamasını sıfırla",
+    enrolmentLink: "Yeni davet bağlantısı",
+    deactivate: "Hesabı kapat",
+    revokeSessionsLabel: "{name} için tüm oturumları kapat",
+    mfaResetLabel: "{name} için doğrulama uygulamasını sıfırla",
+    enrolmentLinkLabel: "{name} için yeni davet bağlantısı oluştur",
+    deactivateLabel: "{name} hesabını kalıcı olarak kapat",
+    revokeSessionsTitle: "{name} için tüm oturumlar kapatılsın",
+    mfaResetTitle: "{name} için doğrulama uygulaması sıfırlansın",
+    enrolmentLinkTitle: "{name} için yeni davet bağlantısı",
+    deactivateTitle: "{name} hesabı kapatılsın",
+    revokeSessionsText:
+      "Kişinin admin paneline oturum açtığı tüm cihazlarda oturum hemen kapanır. Hesap, parola, doğrulama uygulaması ve roller değişmez; kişi yeniden oturum açabilir.",
+    mfaResetText:
+      "Kişinin doğrulama uygulamasını ve kurtarma kodlarını kaldırır, tüm oturumlarını kapatır. Hesap yeniden kaydı bekler: tek kullanımlık bir bağlantı alırsınız; kişi mevcut parolasıyla yeni doğrulama uygulamasını kurar. Bunu yapmadan önce kiminle konuştuğunuzu doğrulayın.",
+    enrolmentLinkText:
+      "Hiç etkinleştirilmemiş bir davet için yeni, tek kullanımlık bir bağlantı oluşturur. Önceki bağlantı hemen geçersiz olur.",
+    deactivateText:
+      "Hesap kalıcı olarak kapatılır: tüm roller ve site erişimleri, tüm oturumlar sona erer ve kişi bir daha oturum açamaz. Bu işlem geri alınamaz. Denetim geçmişi ve kişinin oluşturduğu kayıtlar korunur.",
+    verification: "Kişiyi nasıl doğruladınız?",
+    verificationHint: "Gerekçeyle birlikte denetim kaydına yazılır.",
+    chooseVerification: "Bir yöntem seçin",
+    verificationMethods: {
+      video_call: "Görüntülü görüşme",
+      in_person: "Yüz yüze",
+      phone_callback: "Bilinen numaradan geri arama",
+      manager_confirmation: "Yöneticisinin onayı",
+    },
+    confirmEmail: "Onaylamak için e-posta adresini yazın",
+    confirmEmailHint: "{email} ile birebir aynı olmalı.",
+    confirmRevokeSessions: "Oturumları kapat",
+    confirmMfaReset: "Doğrulama uygulamasını sıfırla",
+    confirmEnrolmentLink: "Yeni bağlantı oluştur",
+    confirmDeactivate: "Hesabı kalıcı olarak kapat",
+    sessionsRevoked: "{name} için tüm oturumlar kapatıldı.",
+    mfaResetDone:
+      "{name} için doğrulama uygulaması sıfırlandı ve tüm oturumlar kapatıldı. Bu tek kullanımlık yeniden kayıt bağlantısını kişiye gönderin (yalnız bir kez gösterilir):",
+    enrolmentLinkDone:
+      "{name} için yeni davet bağlantısı; önceki bağlantı artık çalışmaz. Kişiye gönderin (yalnız bir kez gösterilir):",
+    deactivated: "{name} hesabı kapatıldı.",
+    link: "Tek kullanımlık bağlantı",
+    copy: "Bağlantıyı kopyala",
+    copied: "Kopyalandı",
+    close: "Tamam",
   },
   /** Davet formu. */
   invite: {

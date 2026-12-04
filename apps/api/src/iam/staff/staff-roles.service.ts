@@ -124,21 +124,56 @@ const NO_LIFECYCLE_ACTIONS: StaffLifecycleActions = {
   suspend: false,
   reactivate: false,
   unlock: false,
+  mfaReset: false,
+  enrolmentLink: false,
+  revokeSessions: false,
+  deactivate: false,
 };
-const LIFECYCLE_PERMISSIONS = ["user:suspend", "user:reactivate", "user:unlock"] as const;
+/**
+ * The permission of each listed action, as its endpoint checks it (DP-427: a new enrolment link
+ * is `user:invite`, as the endpoint; session revocation and deactivation are their own).
+ */
+const LIFECYCLE_PERMISSIONS = {
+  suspend: "user:suspend",
+  reactivate: "user:reactivate",
+  unlock: "user:unlock",
+  mfaReset: "mfa:reset",
+  enrolmentLink: "user:invite",
+  revokeSessions: "session:revoke",
+  deactivate: "user:deactivate",
+} as const satisfies Record<keyof StaffLifecycleActions, string>;
+
+/** What the state rules need to know about a listed user besides its `ActTarget`. */
+interface ListedUser {
+  id: string;
+  memberships: ReadonlyMap<string, string>;
+  /** PENDING and the e-mail never verified: an invitation that was never activated. */
+  invitation: boolean;
+}
 
 /**
  * DP-317: the state the endpoint itself needs (its CONFLICT_STATE refusals): suspending needs an
  * ACTIVE or PENDING account (an ACTIVE or INVITED membership for a site suspension), reactivating
  * a SUSPENDED one; unlocking any account that is not deactivated (`canActOnUser` refuses that).
+ * DP-427: an MFA reset needs an ACTIVE account, a new enrolment link an invitation that was never
+ * activated; session revocation and deactivation any account that is not deactivated.
  */
 function stateAllows(
   permission: string,
   target: ActTarget,
   requestTarget: Target,
-  memberships: ReadonlyMap<string, string>,
+  user: ListedUser,
 ): boolean {
-  if (permission === "user:unlock") return true;
+  const memberships = user.memberships;
+  if (
+    permission === "user:unlock" ||
+    permission === "session:revoke" ||
+    permission === "user:deactivate"
+  ) {
+    return true;
+  }
+  if (permission === "mfa:reset") return target.status === "ACTIVE";
+  if (permission === "user:invite") return user.invitation;
   if (requestTarget.scope === "site") {
     const membership = memberships.get(requestTarget.siteId);
     return permission === "user:suspend"
@@ -253,6 +288,7 @@ export class StaffRolesService {
           displayName: true,
           status: true,
           mfaEnrolledAt: true,
+          emailVerifiedAt: true,
           memberships: { select: { siteId: true, status: true } },
           roleAssignments: {
             where: { revokedAt: null },
@@ -279,6 +315,7 @@ export class StaffRolesService {
       users.map((u) => ({
         id: u.id,
         memberships: new Map(u.memberships.map((m) => [m.siteId, m.status])),
+        invitation: u.status === "PENDING" && u.emailVerifiedAt === null,
       })),
       now,
     );
@@ -347,14 +384,15 @@ export class StaffRolesService {
   }
 
   /**
-   * DP-317: the account actions (suspend, reactivate, unlock) the console may offer on each listed
+   * DP-317, DP-427: the account actions (suspend, reactivate, unlock; MFA reset, new enrolment
+   * link, session revocation, deactivation) the console may offer on each listed
    * user, by the same rules the endpoints apply (`canActOnUser` at the scope the endpoint would
    * choose). Presentation only: every call is decided again by the API. The step-up is assumed (the
    * console asks for the code when the API wants it), so a missing step-up does not hide a button.
    */
   private async lifecycleActions(
     actor: Actor,
-    users: readonly { id: string; memberships: ReadonlyMap<string, string> }[],
+    users: readonly ListedUser[],
     now: Date,
   ): Promise<Map<string, StaffLifecycleActions>> {
     const result = new Map<string, StaffLifecycleActions>();
@@ -367,18 +405,24 @@ export class StaffRolesService {
       [...stepped.activeMembershipSiteIds].some(
         (siteId) => decide(stepped, permission, { scope: "site", siteId }, now).allowed,
       );
-    const permissions: readonly string[] = LIFECYCLE_PERMISSIONS.filter(holdsAnywhere);
+    const permissions: readonly string[] =
+      Object.values(LIFECYCLE_PERMISSIONS).filter(holdsAnywhere);
     if (permissions.length === 0 || users.length === 0) return result;
     await inStaffContext(this.prisma, actor.token, async (tx) => {
-      for (const { id: userId, memberships } of users) {
+      for (const user of users) {
+        const userId = user.id;
         const target = await loadActTarget(tx, userId);
         if (!target) continue;
         let remaining: number | undefined;
         const may = async (permission: string): Promise<boolean> => {
           if (!permissions.includes(permission)) return false;
           const requestTarget = userAdminRequestTarget(stepped, target, permission, now);
-          if (!stateAllows(permission, target, requestTarget, memberships)) return false;
-          if (permission === "user:suspend" && requestTarget.scope === "platform") {
+          if (!stateAllows(permission, target, requestTarget, user)) return false;
+          // The last-administrator rule of the endpoints that remove an account (canActOnUser 7).
+          if (
+            permission === "user:deactivate" ||
+            (permission === "user:suspend" && requestTarget.scope === "platform")
+          ) {
             remaining ??= await countQualifiedPlatformAdmins(tx, [userId]);
           }
           return canActOnUser(stepped, target, permission, requestTarget, {
@@ -386,11 +430,11 @@ export class StaffRolesService {
             ...(remaining !== undefined ? { remainingQualifiedPlatformAdmins: remaining } : {}),
           }).allowed;
         };
-        result.set(userId, {
-          suspend: await may("user:suspend"),
-          reactivate: await may("user:reactivate"),
-          unlock: await may("user:unlock"),
-        });
+        const actions = { ...NO_LIFECYCLE_ACTIONS };
+        for (const key of Object.keys(LIFECYCLE_PERMISSIONS) as (keyof StaffLifecycleActions)[]) {
+          actions[key] = await may(LIFECYCLE_PERMISSIONS[key]);
+        }
+        result.set(userId, actions);
       }
     });
     return result;

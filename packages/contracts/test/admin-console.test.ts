@@ -97,14 +97,22 @@ describe("audit log query", () => {
 });
 
 describe("staff list", () => {
-  it("names the account actions the console may offer (all three, required)", () => {
+  it("names the account actions the console may offer (all seven, required; DP-427)", () => {
     const member = {
       id: ID,
       email: "a@x.test",
       displayName: "A",
       status: "ACTIVE",
       mfaEnrolled: true,
-      actions: { suspend: true, reactivate: false, unlock: true },
+      actions: {
+        suspend: true,
+        reactivate: false,
+        unlock: true,
+        mfaReset: true,
+        enrolmentLink: false,
+        revokeSessions: false,
+        deactivate: false,
+      },
       memberships: [],
       roles: [],
     };

@@ -81,7 +81,10 @@ import {
   CrmAgendaResponseSchema,
   CrmTaskListResponseSchema,
   CrmTaskResponseSchema,
+  EnrolmentLinkResponseSchema,
   ErrorBodySchema,
+  InviteUserResponseSchema,
+  MfaResetResponseSchema,
   LEAD_CONTACT_NOTICE,
   LEAD_MARKETING_CONSENT,
   LEAD_PRIVACY_NOTICE,
@@ -15673,12 +15676,20 @@ describe("ADM-1 console: overview counts, audit log, sites, staff account action
       suspend: true,
       reactivate: false,
       unlock: true,
+      mfaReset: true,
+      enrolmentLink: false,
+      revokeSessions: false,
+      deactivate: false,
     });
     // Nobody acts on themselves; the editor cannot act on anyone.
     expect(await actionsOf(siteAdminBv, siteAdminBv.userId)).toEqual({
       suspend: false,
       reactivate: false,
       unlock: false,
+      mfaReset: false,
+      enrolmentLink: false,
+      revokeSessions: false,
+      deactivate: false,
     });
     expect((await productBv.admin("GET", "/staff")).status).toBe(403);
 
@@ -15689,6 +15700,10 @@ describe("ADM-1 console: overview counts, audit log, sites, staff account action
       suspend: false,
       reactivate: true,
       unlock: true,
+      mfaReset: true,
+      enrolmentLink: false,
+      revokeSessions: false,
+      deactivate: false,
     });
     r = await siteAdminBv.admin("POST", `/users/${editorBv.userId}/reactivate`, reason);
     expect(r.status, JSON.stringify(r.body)).toBe(204);
@@ -15710,8 +15725,295 @@ describe("ADM-1 console: overview counts, audit log, sites, staff account action
       suspend: false,
       reactivate: true,
       unlock: true,
+      mfaReset: false,
+      enrolmentLink: false,
+      revokeSessions: true,
+      deactivate: true,
     });
     r = await admin.admin("POST", `/users/${editorBv.userId}/reactivate`, reason);
     expect(r.status, JSON.stringify(r.body)).toBe(204);
+  });
+});
+
+describe("DP-427 staff account management: MFA reset, new enrolment link, session revocation, deactivation", () => {
+  let bvAdmin: Staff; // site_admin @ BV: mfa:reset and user:invite on BV; no session:revoke (Ö3)
+  let bvAdminStale: Staff; // site_admin @ BV whose step-up is older than 10 minutes
+  let corpAdmin: Staff; // site_admin @ CORPORATE
+  let admin: Staff; // platform_super_admin (fresh session)
+  let bvEditor: Staff; // content_editor @ BV
+  let dualEditor: Staff; // content_editor @ BV and @ CORPORATE
+
+  const NONE = {
+    suspend: false,
+    reactivate: false,
+    unlock: false,
+    mfaReset: false,
+    enrolmentLink: false,
+    revokeSessions: false,
+    deactivate: false,
+  };
+  const reason = { reason: "DP-427 test: account action with a reason" };
+  const actionsOf = async (who: Staff, id: string) => {
+    const res = await who.admin("GET", "/staff");
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return StaffListResponseSchema.parse(res.body).staff.find((p) => p.id === id)?.actions;
+  };
+  /** An /api/v1/auth/staff route, with the person's admin session cookie when given. */
+  const auth = async (p: string, body?: unknown, who?: Staff): Promise<Res> =>
+    parse(
+      await fetch(`${base}/api/v1/auth/staff${p}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          "x-dp-proxy-key": TEST_KEYS.admin,
+          "x-dp-client-ip": "10.20.30.41",
+          ...(who ? { cookie: `__Host-dp_admin_session=${who.token}` } : {}),
+          ...(body === undefined
+            ? {}
+            : { origin: ADMIN_ORIGIN, "content-type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+    );
+  const tokenOf = (link: string) => link.split("#t=")[1] as string;
+  const lastAudit = (action: string, resourceId: string) =>
+    owner.auditEvent.findFirst({ where: { action, resourceId }, orderBy: { occurredAt: "desc" } });
+
+  beforeAll(async () => {
+    bvAdmin = await staff("dp427-bv-admin", [{ role: "site_admin", site: BV }], root.userId);
+    bvAdminStale = await staff(
+      "dp427-bv-admin-stale",
+      [{ role: "site_admin", site: BV }],
+      root.userId,
+      undefined,
+      { mfaVerifiedAt: new Date(Date.now() - 60 * 60_000) },
+    );
+    corpAdmin = await staff("dp427-corp-admin", [{ role: "site_admin", site: COM }], root.userId);
+    bvEditor = await staff("dp427-bv-editor", [{ role: "content_editor", site: BV }], root.userId);
+    dualEditor = await staff(
+      "dp427-dual-editor",
+      [
+        { role: "content_editor", site: BV },
+        { role: "content_editor", site: COM },
+      ],
+      root.userId,
+    );
+    admin = await staff("dp427-root", [], null, root.userId);
+  });
+
+  it("list: the new actions follow the endpoints' rules for each scope (BV, Corporate, platform, self)", async () => {
+    // A BV site admin on BV staff: MFA reset only (no session revocation, no deactivation).
+    expect(await actionsOf(bvAdmin, bvEditor.userId)).toEqual({
+      ...NONE,
+      suspend: true,
+      unlock: true,
+      mfaReset: true,
+    });
+    // Someone who also works on Corporate is beyond a BV site admin (superiority).
+    expect(await actionsOf(bvAdmin, dualEditor.userId)).toEqual(NONE);
+    // Nobody acts on themselves.
+    expect(await actionsOf(bvAdmin, bvAdmin.userId)).toEqual(NONE);
+    // A Corporate site admin does not even see BV-only staff.
+    expect(await actionsOf(corpAdmin, bvEditor.userId)).toBeUndefined();
+    // ...and the BV grant of someone who works on both sites is beyond a Corporate site admin.
+    expect(await actionsOf(corpAdmin, dualEditor.userId)).toEqual(NONE);
+    // A platform administrator: all four on an active account, except the invitation link.
+    expect(await actionsOf(admin, bvEditor.userId)).toEqual({
+      ...NONE,
+      suspend: true,
+      unlock: true,
+      mfaReset: true,
+      revokeSessions: true,
+      deactivate: true,
+    });
+  });
+
+  it("new enrolment link: a BV site admin re-issues a BV invitation's link; the old one dies; Corporate cannot", async () => {
+    const inv = await bvAdmin.admin("POST", "/users/invite", {
+      email: "dp427-invited@staff.dp.test",
+      displayName: "DP-427 Invited",
+      siteId: BV,
+    });
+    expect(inv.status, JSON.stringify(inv.body)).toBe(201);
+    const invited = InviteUserResponseSchema.parse(inv.body);
+    expect(await actionsOf(bvAdmin, invited.userId)).toMatchObject({
+      enrolmentLink: true,
+      mfaReset: false,
+    });
+    expect(await actionsOf(admin, invited.userId)).toMatchObject({ enrolmentLink: true });
+    expect(await actionsOf(corpAdmin, invited.userId)).toBeUndefined();
+    expectError(
+      await corpAdmin.admin("POST", `/users/${invited.userId}/enrolment-link`),
+      404,
+      "NOT_FOUND",
+    );
+    expectError(
+      await bvAdminStale.admin("POST", `/users/${invited.userId}/enrolment-link`),
+      403,
+      "AUTH_STEP_UP_REQUIRED",
+    );
+    const r = await bvAdmin.admin("POST", `/users/${invited.userId}/enrolment-link`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const again = EnrolmentLinkResponseSchema.parse(r.body).enrolmentLink;
+    expect(tokenOf(again)).not.toBe(tokenOf(invited.enrolmentLink));
+    expectError(
+      await auth("/enrol/inspect", { token: tokenOf(invited.enrolmentLink) }),
+      400,
+      "AUTH_TOKEN_INVALID",
+    );
+    expect((await auth("/enrol/inspect", { token: tokenOf(again) })).status).toBe(200);
+    expect((await lastAudit("iam.enrol_link_issued", invited.userId))?.actorUserId).toBe(
+      bvAdmin.userId,
+    );
+    // An active account has no invitation to re-issue.
+    expectError(
+      await bvAdmin.admin("POST", `/users/${bvEditor.userId}/enrolment-link`),
+      409,
+      "CONFLICT_STATE",
+    );
+  });
+
+  it("session revocation: platform administrators only; every session of the person ends at once", async () => {
+    const target = await staff(
+      "dp427-sessions",
+      [{ role: "content_editor", site: BV }],
+      root.userId,
+    );
+    expect((await auth("/session", undefined, target)).status).toBe(200);
+    expectError(
+      await bvAdmin.admin("POST", `/users/${target.userId}/sessions/revoke`, reason),
+      403,
+      "FORBIDDEN",
+    );
+    // Not on oneself (403 self; 404 when the caller is the system owner, DP-108).
+    const self = await admin.admin("POST", `/users/${admin.userId}/sessions/revoke`, reason);
+    expect([403, 404]).toContain(self.status);
+    expect((await auth("/session", undefined, admin)).status).toBe(200);
+    expectError(
+      await admin.admin("POST", `/users/${target.userId}/sessions/revoke`, { reason: "short" }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    const r = await admin.admin("POST", `/users/${target.userId}/sessions/revoke`, reason);
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+    expectError(await auth("/session", undefined, target), 401, "AUTH_SESSION_REQUIRED");
+    expect(
+      await owner.session.count({
+        where: { userId: target.userId, revokedReason: "ADMIN_REVOKED" },
+      }),
+    ).toBe(1);
+    // The account itself stays active.
+    expect((await owner.user.findUniqueOrThrow({ where: { id: target.userId } })).status).toBe(
+      "ACTIVE",
+    );
+    const ev = await lastAudit("iam.session_revoked", target.userId);
+    expect(ev).toMatchObject({ actorUserId: admin.userId, outcome: "SUCCESS" });
+    expect(ev?.reason).toBe(reason.reason);
+  });
+
+  it("MFA reset: a BV site admin on BV staff; sessions end, authenticator removed, re-enrolment link", async () => {
+    const target = await staff("dp427-mfa", [{ role: "content_editor", site: BV }], root.userId);
+    const before = await owner.user.findUniqueOrThrow({ where: { id: target.userId } });
+    const body = { ...reason, verificationMethod: "video_call" };
+    expectError(
+      await corpAdmin.admin("POST", `/users/${target.userId}/mfa-reset`, body),
+      404,
+      "NOT_FOUND",
+    );
+    expectError(
+      await bvAdmin.admin("POST", `/users/${dualEditor.userId}/mfa-reset`, body),
+      403,
+      "FORBIDDEN",
+    );
+    expectError(
+      await bvAdmin.admin("POST", `/users/${bvAdmin.userId}/mfa-reset`, body),
+      403,
+      "FORBIDDEN",
+    );
+    expectError(
+      await bvAdminStale.admin("POST", `/users/${target.userId}/mfa-reset`, body),
+      403,
+      "AUTH_STEP_UP_REQUIRED",
+    );
+    expectError(
+      await bvAdmin.admin("POST", `/users/${target.userId}/mfa-reset`, {
+        ...reason,
+        verificationMethod: "e-mail",
+      }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expect((await auth("/session", undefined, target)).status).toBe(200);
+    const r = await bvAdmin.admin("POST", `/users/${target.userId}/mfa-reset`, body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const link = MfaResetResponseSchema.parse(r.body).reenrolmentLink;
+    expectError(await auth("/session", undefined, target), 401, "AUTH_SESSION_REQUIRED");
+    const after = await owner.user.findUniqueOrThrow({ where: { id: target.userId } });
+    expect(after.status).toBe("PENDING");
+    expect(after.mfaEnrolledAt).toBeNull();
+    expect(after.securityVersion).toBe(before.securityVersion + 1);
+    expect(await owner.mfaFactor.count({ where: { userId: target.userId } })).toBe(0);
+    // Roles and memberships stay; the person re-enrols with their CURRENT password.
+    expect(
+      await owner.roleAssignment.count({ where: { userId: target.userId, revokedAt: null } }),
+    ).toBe(1);
+    const inspect = await auth("/enrol/inspect", { token: tokenOf(link) });
+    expect(inspect.status, JSON.stringify(inspect.body)).toBe(200);
+    expect(inspect.body.steps[0]).toEqual({ step: "current_password", done: false });
+    // No second reset and no invitation link while the re-enrolment is open.
+    expect(await actionsOf(bvAdmin, target.userId)).toMatchObject({
+      mfaReset: false,
+      enrolmentLink: false,
+    });
+    const ev = await lastAudit("iam.mfa_reset", target.userId);
+    expect(ev).toMatchObject({ actorUserId: bvAdmin.userId, outcome: "SUCCESS", siteId: BV });
+    expect(ev?.metadata).toMatchObject({ verificationMethod: "video_call" });
+  });
+
+  it("deactivation: platform administrators only, e-mail confirmation, terminal; the records stay", async () => {
+    const target = await staff("dp427-deact", [{ role: "content_editor", site: BV }], root.userId);
+    const body = { ...reason, confirmEmail: "dp427-deact@staff.dp.test" };
+    expectError(
+      await bvAdmin.admin("POST", `/users/${target.userId}/deactivate`, body),
+      403,
+      "FORBIDDEN",
+    );
+    expectError(
+      await admin.admin("POST", `/users/${target.userId}/deactivate`, {
+        ...reason,
+        confirmEmail: "someone-else@staff.dp.test",
+      }),
+      422,
+      "CONFIRMATION_MISMATCH",
+    );
+    expect((await owner.user.findUniqueOrThrow({ where: { id: target.userId } })).status).toBe(
+      "ACTIVE",
+    );
+    const r = await admin.admin("POST", `/users/${target.userId}/deactivate`, body);
+    expect(r.status, JSON.stringify(r.body)).toBe(204);
+    expectError(await auth("/session", undefined, target), 401, "AUTH_SESSION_REQUIRED");
+    const user = await owner.user.findUniqueOrThrow({ where: { id: target.userId } });
+    expect(user.status).toBe("DEACTIVATED");
+    expect(user.email).toBe("dp427-deact@staff.dp.test");
+    expect(
+      await owner.roleAssignment.count({ where: { userId: target.userId, revokedAt: null } }),
+    ).toBe(0);
+    expect(await owner.roleAssignment.count({ where: { userId: target.userId } })).toBe(1);
+    expect(
+      await owner.membership.findMany({
+        where: { userId: target.userId },
+        select: { status: true },
+      }),
+    ).toEqual([{ status: "REVOKED" }]);
+    expect(await actionsOf(admin, target.userId)).toEqual(NONE);
+    expectError(
+      await admin.admin("POST", `/users/${target.userId}/deactivate`, body),
+      409,
+      "CONFLICT_STATE",
+    );
+    expect((await lastAudit("iam.user_deactivated", target.userId))?.outcome).toBe("DENIED");
+    const ok = await owner.auditEvent.findFirst({
+      where: { action: "iam.user_deactivated", resourceId: target.userId, outcome: "SUCCESS" },
+    });
+    expect(ok?.actorUserId).toBe(admin.userId);
   });
 });

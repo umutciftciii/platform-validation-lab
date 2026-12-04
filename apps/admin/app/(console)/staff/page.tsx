@@ -133,7 +133,12 @@ export default async function StaffPage() {
                   </p>
                 ) : null}
                 {p.id !== viewerId ? (
-                  <AccountActions userId={p.id} name={p.displayName} actions={p.actions} />
+                  <AccountActions
+                    userId={p.id}
+                    name={p.displayName}
+                    email={p.email}
+                    actions={p.actions}
+                  />
                 ) : null}
               </div>
               <div>

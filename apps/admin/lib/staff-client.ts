@@ -7,7 +7,12 @@
  * lib/cms-client.ts and lib/redirects-client.ts); request paths, bodies and every API code are
  * unchanged. Used by Staff, the owner console (lib/owner-client.ts) and the lead workflow.
  */
-import { DEFAULT_ERROR_MESSAGES, ErrorBodySchema } from "@dream/contracts";
+import {
+  DEFAULT_ERROR_MESSAGES,
+  ErrorBodySchema,
+  type EnrolmentLinkResponse,
+  type MfaResetResponse,
+} from "@dream/contracts";
 import { browserAdminLocale } from "./i18n/config";
 import { createTranslator } from "./i18n/translate";
 import type { Translate } from "./i18n/types";
@@ -121,10 +126,30 @@ export const inviteStaff = (body: {
   siteId: string;
   roleKey?: string;
 }) => postJson<{ userId: string; enrolmentLink: string }>("/api/v1/admin/users/invite", body);
-/** DP-317: account actions on a staff user (each needs a reason and a fresh step-up). */
-export type AccountAction = "suspend" | "reactivate" | "unlock";
+/**
+ * DP-317, DP-427: account actions on a staff user that take only a reason (each needs a fresh
+ * step-up): suspend, reactivate, unlock and ending every session of the person.
+ */
+export type AccountAction = "suspend" | "reactivate" | "unlock" | "revokeSessions";
+const ACTION_PATH: Readonly<Record<AccountAction, string>> = {
+  suspend: "suspend",
+  reactivate: "reactivate",
+  unlock: "unlock",
+  revokeSessions: "sessions/revoke",
+};
+const userPath = (userId: string, action: string) =>
+  `/api/v1/admin/users/${encodeURIComponent(userId)}/${action}`;
 export const accountAction = (userId: string, action: AccountAction, reason: string) =>
-  postJson(`/api/v1/admin/users/${encodeURIComponent(userId)}/${action}`, { reason });
+  postJson<undefined>(userPath(userId, ACTION_PATH[action]), { reason });
+/** DP-427: removes the person's authenticator; answers a one-time re-enrolment link. */
+export const resetMfa = (userId: string, reason: string, verificationMethod: string) =>
+  postJson<MfaResetResponse>(userPath(userId, "mfa-reset"), { reason, verificationMethod });
+/** DP-427: a new link for an invitation that was never activated; the old link stops working. */
+export const reissueEnrolmentLink = (userId: string) =>
+  postJson<EnrolmentLinkResponse>(userPath(userId, "enrolment-link"));
+/** DP-427: closes the account for good; `confirmEmail` must be the person's e-mail. */
+export const deactivateStaff = (userId: string, reason: string, confirmEmail: string) =>
+  postJson<undefined>(userPath(userId, "deactivate"), { reason, confirmEmail });
 export const stepUp = (code: string) => postJson("/api/v1/auth/staff/step-up", { code });
 
 /** End of the chosen day in Amsterdam is close enough for an optional end date: 23:59 UTC. */
