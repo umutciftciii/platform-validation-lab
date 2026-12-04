@@ -159,6 +159,8 @@ export const editor: Messages["content"]["editor"] = {
     hrefHint: "İsteğe bağlı. /page, #section, https://…, mailto: veya tel:",
     assetChosen: "{width} × {height} px · kayıtlı site dosyası",
     assetChosenLibrary: "{width} × {height} px · medya kütüphanesi",
+    newerVersion: "Bu dosyanın daha yeni bir sürümü kütüphanede (sürüm {version}).",
+    useNewerVersion: "Sürüm {version}'i kullan",
     assetChoose: "Kayıtlı bir site dosyası veya sitenin medya kütüphanesinden bir dosya seçin.",
     noImage: "Görsel yok",
     choose: "Seçin…",

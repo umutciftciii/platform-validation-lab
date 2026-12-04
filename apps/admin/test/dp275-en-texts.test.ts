@@ -21,6 +21,7 @@ import { CRMR4_CHANGED } from "./support/crmr4-texts";
 import { ADM1_CHANGED, adm1Added, adm1Removed } from "./support/adm1-texts";
 import { DP342_CHANGED } from "./support/dp342-texts";
 import { DP016_CHANGED, dp016Added } from "./support/dp016-texts";
+import { mediaFinalAdded } from "./support/media-final-texts";
 import { en } from "../lib/i18n/messages/en";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -335,7 +336,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !mlAdminB(k) &&
           !cookie1(k) &&
           !adm1Added(k) &&
-          !dp016Added(k),
+          !dp016Added(k) &&
+          !mediaFinalAdded(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

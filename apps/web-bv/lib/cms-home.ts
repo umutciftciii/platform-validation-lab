@@ -33,6 +33,7 @@ import {
   type CmsLink,
   type CmsPublicArticle,
   type CmsPublicPage,
+  withPreviewMedia,
 } from "@dream/contracts";
 
 import type { ApplicationScene, ApplicationsCopy } from "@/content/applications-showcase";
@@ -787,8 +788,11 @@ export async function newsPreview(view: NewsIndexView): Promise<Read<NewsView>> 
 const TOKEN = /^v1\.[0-9a-f-]{36}\.(BV|CORPORATE)\.\d{10,13}\.[0-9a-f]{64}$/;
 
 /** The draft a preview link shows (the API checks the signature, expiry and site). */
-export function getPreview(token: string): Promise<PageRead<AnyPageView>> {
-  if (!TOKEN.test(token)) return Promise.resolve({ ok: false, reason: "not_found" });
+export async function getPreview(token: string): Promise<PageRead<AnyPageView>> {
+  if (!TOKEN.test(token)) return { ok: false, reason: "not_found" };
   // ML-3/DP-250: a preview has no language in its address; it renders in its draft's language.
-  return read(`/preview/${token}`, "draft");
+  const res = await read(`/preview/${token}`, "draft");
+  // DP-452 (ADR-036 D8): library files of the preview through its token (drafts' files are not
+  // public); the content was validated with the public addresses first.
+  return res.ok ? { ok: true, data: withPreviewMedia(res.data, token) } : res;
 }

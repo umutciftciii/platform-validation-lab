@@ -28,6 +28,23 @@ describe("paragraphsOf", () => {
 });
 
 describe("corporateImage", () => {
+  it("DP-452: shows a corporate library image at its public and its preview address only", () => {
+    const id = "0b6f0c52-3d1e-4f6a-9b7c-2a1d4e5f6a7b";
+    const src = `/cms-media/corporate/${id}/1600x900.webp`;
+    const token = `v1.${id}.CORPORATE.1765000000000.${"ab".repeat(32)}`;
+    assert.deepEqual(corporateImage(src), {
+      site: "CORPORATE",
+      src,
+      kind: "image",
+      width: 1600,
+      height: 900,
+    });
+    assert.equal(corporateImage(`/preview/${token}${src}`)?.width, 1600);
+    assert.equal(corporateImage(`/preview/${token}${src}`)?.src, `/preview/${token}${src}`);
+    assert.equal(corporateImage(`/cms-media/bv/${id}/1600x900.webp`), null);
+    assert.equal(corporateImage(`/cms-media/corporate/${id}/600x400.gif`), null);
+  });
+
   it("never shows a file of the BV site, an unknown path or no image", () => {
     const bv = CMS_STATIC_ASSETS.find((a) => a.site === "BV" && a.kind === "image");
     assert.ok(bv, "the BV site has registered images");

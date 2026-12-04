@@ -20,7 +20,7 @@ import { Field, FIELD, TEXTAREA } from "../catalog/parts";
 import { useAdminLocale, useT } from "../i18n/locale-provider";
 import { Icon } from "../icons";
 import { buttonStyles, cx } from "../ui";
-import { ChosenMediaPreview, MediaPickerButton } from "./media-picker";
+import { ChosenMediaPreview, MediaPickerButton, NewerVersionNotice } from "./media-picker";
 
 export type Value = string | LinkValue | ItemValue[] | ItemValue | null;
 export interface LinkValue {
@@ -242,6 +242,13 @@ export function Fields({
                 ))}
               </select>
               {libraryChosen ? <ChosenMediaPreview src={libraryChosen.src} /> : null}
+              {libraryChosen ? (
+                <NewerVersionNotice
+                  src={libraryChosen.src}
+                  disabled={readOnly}
+                  onUse={(src) => set(f.key, src)}
+                />
+              ) : null}
               <MediaPickerButton
                 kinds={f.kinds}
                 value={v}

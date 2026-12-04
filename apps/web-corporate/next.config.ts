@@ -14,6 +14,9 @@ const nextConfig: NextConfig = {
     turbopackFileSystemCacheForDev: false,
     reactDebugChannel: false,
   },
+  // DP-452 (ADR-036 D8): the site renders pictures without the image optimiser; it may serve only
+  // the static files, never a CMS library file (its cache would outlive a taken-back page).
+  images: { localPatterns: [{ pathname: "/media/**" }] },
   // COM-2a (DP-321): preview links carry a signed token: never cached, never sent on as a
   // referrer, never indexed (as web-bv).
   headers() {

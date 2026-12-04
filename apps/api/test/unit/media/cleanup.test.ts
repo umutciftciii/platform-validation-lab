@@ -4,10 +4,16 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { applyCleanup, planCleanup, referencedKeys } from "../../../src/media/cleanup.js";
+import {
+  applyCleanup,
+  CMS_SCOPE,
+  planCleanup,
+  referencedCmsDirs,
+  referencedKeys,
+} from "../../../src/media/cleanup.js";
 import { FilesystemStorage } from "../../../src/media/filesystem.js";
 import { parseListObjects } from "../../../src/media/s3.js";
-import { newImageKeys } from "../../../src/media/storage.js";
+import { newCmsMediaKeys, newImageKeys } from "../../../src/media/storage.js";
 
 const root = mkdtempSync(path.join(tmpdir(), "dp-media-cleanup-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -43,7 +49,7 @@ describe("media orphan clean-up", () => {
     expect(plan.young).toBe(1);
     expect(plan.unknown).toEqual(["products/README.txt"]);
     expect(plan.orphans.map((o) => o.kind).sort()).toEqual(["orphan", "orphan", "orphan", "stray"]);
-    expect(await applyCleanup(storage, plan)).toEqual({ deleted: 4, failed: 0 });
+    expect(await applyCleanup(storage, plan)).toEqual({ deleted: 4, failed: 0, skipped: 0 });
     expect(await storage.pruneEmptyDirs()).toBe(1);
     const left = readdirSync(path.join(root, "products")).sort();
     expect(left).toEqual(
@@ -51,6 +57,54 @@ describe("media orphan clean-up", () => {
     );
     const again = await planCleanup(storage, referenced, new Date(), 24);
     expect(again.orphans).toEqual([]);
+  });
+
+  it("DP-453: cleans cms/ only where no item owns the directory; products/ untouched", async () => {
+    const item = newCmsMediaKeys(); // an image: three files
+    const gifItem = newCmsMediaKeys(); // an animation: original and thumbnail
+    const orphan = newCmsMediaKeys();
+    for (const k of Object.values(item)) put(k, 3 * DAY);
+    put(gifItem.original, 3 * DAY);
+    put(gifItem.thumb, 3 * DAY);
+    // A left-over display file in an animation's directory is still the item's (never deleted).
+    put(gifItem.display, 3 * DAY);
+    put(orphan.original, 3 * DAY);
+    put(orphan.thumb, 3 * DAY);
+    put(`${orphan.display}.0123456789ab.tmp`, 3 * DAY);
+    put("cms/notes.txt", 3 * DAY);
+    const productKeys = newImageKeys();
+    put(productKeys.original, 3 * DAY); // an unreferenced product file: not this scope's business
+    const storage = new FilesystemStorage(root);
+    const referenced = referencedCmsDirs([
+      { storageKey: item.original, displayKey: item.display, thumbKey: item.thumb },
+      { storageKey: gifItem.original, displayKey: gifItem.original, thumbKey: gifItem.thumb },
+    ]);
+    const plan = await planCleanup(storage, referenced, new Date(), 24, CMS_SCOPE);
+    expect(plan.scanned).toBe(10);
+    expect(plan.referenced).toBe(6);
+    expect(plan.unknown).toEqual(["cms/notes.txt"]);
+    expect(plan.orphans.map((o) => `${o.kind}:${o.key}`).sort()).toEqual(
+      [
+        `orphan:${orphan.original}`,
+        `orphan:${orphan.thumb}`,
+        `stray:${orphan.display}.0123456789ab.tmp`,
+      ].sort(),
+    );
+    // The last check per object decides: refused objects are kept.
+    const checked: string[] = [];
+    const result = await applyCleanup(storage, plan, async (key) => {
+      checked.push(key);
+      return key !== orphan.thumb;
+    });
+    expect(result).toEqual({ deleted: 2, failed: 0, skipped: 1 });
+    expect(checked).toHaveLength(3);
+    expect(await storage.get(orphan.thumb)).not.toBeNull();
+    expect(await storage.get(orphan.original)).toBeNull();
+    for (const k of [item.original, item.display, item.thumb, gifItem.original, gifItem.display]) {
+      expect(await storage.get(k), k).not.toBeNull();
+    }
+    expect(await storage.get(productKeys.original)).not.toBeNull();
+    expect(await storage.pruneEmptyDirs("cms/")).toBe(0);
   });
 
   it("refuses to delete a stray name that is not the adapter's own temporary file", async () => {

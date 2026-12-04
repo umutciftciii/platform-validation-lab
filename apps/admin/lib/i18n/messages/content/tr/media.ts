@@ -57,6 +57,22 @@ export const media: Messages["content"]["media"] = {
       "Bir sayfa veya makale tarafından kullanılıyor (taslak, yayındaki sürüm ya da geri yükleme için saklanan eski bir sürüm), bu yüzden silinemez. Önce oradaki dosyayı değiştirin.",
     deleted: "“{title}” silindi.",
     notManage: "Bunu yalnız bu sitenin içerik editörleri ve site yöneticileri değiştirebilir.",
+    public: "Sitede",
+    publicYes: "Sunuluyor — yayındaki içerik kullanıyor",
+    publicNo: "Sunulmuyor — yayındaki hiçbir içerik kullanmıyor",
+    fileVersion: "Dosya sürümü",
+    fileVersionOf: "Sürüm {version} / {latest}",
+    versions: "Sürümler",
+    versionLabel: "Sürüm {version}",
+    versionNewest: "En yeni",
+    versionUsageNone: "Kullanılmıyor",
+    newVersion: "Yeni sürüm yükle",
+    newVersionBusy: "{name} yükleniyor…",
+    newVersionHint:
+      "Yeni sürüm kendi adresini alır. Yayındaki sayfalar kullandıkları sürümü, bir editör taslakta yenisini seçip yayınlayana kadar korur. Bir sayfanın veya saklanan bir revizyonunun kullandığı sürüm silinemez.",
+    newVersionDone: "Sürüm {version} yüklendi.",
+    olderVersion:
+      "Bu sürüm {version}; kütüphane sürüm {latest} gösteriyor. Bu sürümü kullanan sayfalar değiştirilene kadar onu korur.",
   },
   errors: {
     duplicate: "Bu dosya bu sitenin kütüphanesinde zaten var.",
@@ -72,6 +88,7 @@ export const media: Messages["content"]["media"] = {
     forbidden: "Bu sitenin medyasını değiştirme yetkiniz yok.",
     stale: "Bu dosyayı başka biri değiştirdi. Sayfayı yenileyip tekrar deneyin.",
     generic: "Değişiklik kaydedilemedi. Tekrar deneyin.",
+    kindMismatch: "Yeni sürüm aynı türde olmalı (görsel ya da GIF animasyon).",
     storage: "Dosya deposu şu an kullanılamıyor. Daha sonra tekrar deneyin.",
   },
   picker: {

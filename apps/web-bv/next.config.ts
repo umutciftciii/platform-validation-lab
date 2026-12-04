@@ -35,6 +35,17 @@ const nextConfig: NextConfig = {
   redirects() {
     return [{ source: "/demo/:path*", destination: "/en", permanent: false }];
   },
+  // DP-452 (ADR-036 D8): the image optimiser serves only these local files. Its cache keys on the
+  // URL alone (at least `minimumCacheTTL`, 4 h, then stale-while-revalidate), so a CMS library
+  // file (`/cms-media/…`, a preview's `/preview/<token>/cms-media/…`) never goes through it: such a
+  // file is public only while live content uses it and is rendered `unoptimized`.
+  images: {
+    localPatterns: [
+      { pathname: "/media/**" },
+      { pathname: "/product-images/**" },
+      { pathname: "/preview/catalog/**" },
+    ],
+  },
   // Preview links carry a signed token: never cached, never sent on as a referrer.
   headers() {
     return [
