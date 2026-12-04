@@ -47,6 +47,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
       canonicalPath: seo.canonicalPath,
       ogTitle: seo.ogTitle,
       ogDescription: seo.ogDescription,
+      ogImage: seo.ogImage,
       alternates,
     },
     await siteSeo(locale),

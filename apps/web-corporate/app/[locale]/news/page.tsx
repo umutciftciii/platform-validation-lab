@@ -59,6 +59,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
       canonicalPath: first ? seo.canonicalPath : null,
       ogTitle: seo.ogTitle,
       ogDescription: seo.ogDescription,
+      ogImage: seo.ogImage,
       alternates: first ? res.data.alternates : [],
     },
     site,

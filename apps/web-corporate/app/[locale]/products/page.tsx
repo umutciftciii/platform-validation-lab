@@ -50,6 +50,7 @@ export async function generateMetadata({
       canonicalPath: seo.canonicalPath,
       ogTitle: seo.ogTitle,
       ogDescription: seo.ogDescription,
+      ogImage: seo.ogImage,
       alternates,
     },
     site,

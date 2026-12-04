@@ -29,6 +29,7 @@ import {
 
 import { apiGet } from "@/lib/api";
 import { hreflangMap, type HreflangAlternate } from "@/lib/hreflang";
+import { ogImages } from "@/lib/og-image";
 import { publicDefaultLocale } from "@/lib/public-locales";
 import {
   DEFAULT_LOCALE,
@@ -81,6 +82,11 @@ export interface PageSeo {
   canonicalPath?: string | null;
   ogTitle?: string | null;
   ogDescription?: string | null;
+  /**
+   * DP-457: the page's link-preview image (`seo.ogImage` of the published revision). Used when it
+   * is an image of this site (lib/og-image.ts); otherwise the site default applies.
+   */
+  ogImage?: string | null;
   /** Published counterparts in the other public languages (CMS read `alternates`). */
   alternates?: readonly HreflangAlternate[];
   /**
@@ -127,16 +133,7 @@ export function pageMetadata(
         .filter((l): l is RouteLocale => isRouteLocale(l) && l !== page.locale)
         .map(ogLocale)
     : [];
-  const image =
-    origin && site.defaultOgImage
-      ? [
-          {
-            url: site.defaultOgImage.startsWith("/")
-              ? canonicalUrl(origin, site.defaultOgImage)
-              : site.defaultOgImage,
-          },
-        ]
-      : null;
+  const image = ogImages(page.ogImage, site.defaultOgImage, origin);
   return {
     title: page.title,
     ...(description ? { description } : {}),
