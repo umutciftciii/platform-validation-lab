@@ -9850,4 +9850,57 @@ describe("33. DP-016: the CMS media library", () => {
     );
     await rejectsDb(row({ path: "/cms-media" }), /CmsPage_template_path/);
   });
+
+  it("DP-457: the corporate site reads the published link-preview image only (never a later draft's, none once unpublished)", async () => {
+    const comPublisher = await staff(
+      "com-dp457-publisher",
+      [{ role: "content_publisher", site: COM }],
+      root.userId,
+    );
+    const created = await comEditor.post(`/sites/${COM}/pages`, {
+      title: "Preview image",
+      slug: "dp457-preview",
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const p = CmsPageResponseSchema.parse(created.body).page;
+    const draft = (version: number, ogImage: string | null) =>
+      comEditor.post(`/pages/${p.id}/draft`, {
+        version,
+        title: "Preview image",
+        slug: "dp457-preview",
+        seo: { ...NO_SEO, ogImage },
+        content: { sections: [] },
+      });
+    const first = await draft(p.version, corporateImage.src);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const v1 = CmsPageResponseSchema.parse(first.body).page.version;
+    // Not published yet: the site reads nothing, so no preview image can leak from the draft.
+    expectError(await pub("/page?path=/dp457-preview", TEST_KEYS.webCorporate), 404, "NOT_FOUND");
+    expect((await comPublisher.post(`/pages/${p.id}/publish`, { version: v1 })).status).toBe(200);
+    const live = () =>
+      pub("/page?path=/dp457-preview", TEST_KEYS.webCorporate).then(
+        (r) => CmsPublicBundleSchema.parse(r.body).page.seo.ogImage,
+      );
+    expect(await live()).toBe(corporateImage.src);
+    // A later draft with a static corporate image: the site keeps the published revision's image.
+    const second = await draft(v1, "/media/visual-pack-v1/hero-logistics-supply.webp");
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(await live()).toBe(corporateImage.src);
+    // The BV site never reads the corporate page (nor its image).
+    expectError(await pub("/page?path=/dp457-preview"), 404, "NOT_FOUND");
+    const published = CmsPageResponseSchema.parse(
+      (await comEditor.get(`/pages/${p.id}`)).body,
+    ).page;
+    expect(
+      (
+        await comPublisher.post(`/pages/${p.id}/unpublish`, {
+          publicationVersion: published.publication!.version,
+        })
+      ).status,
+    ).toBe(200);
+    expectError(await pub("/page?path=/dp457-preview", TEST_KEYS.webCorporate), 404, "NOT_FOUND", {
+      path: "path",
+      rule: "unpublished",
+    });
+  });
 });

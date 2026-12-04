@@ -47,6 +47,7 @@ export async function generateMetadata({ params }: PageProps<"/[locale]">): Prom
       canonicalPath: seo.canonicalPath,
       ogTitle: seo.ogTitle,
       ogDescription: seo.ogDescription,
+      ogImage: seo.ogImage,
       alternates,
     },
     site,
