@@ -682,6 +682,11 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "leads_rls_staff_site_ids", owner: "dp_owner", lead: false },
       { f: "leads_rls_staff_user_id", owner: "dp_owner", lead: false },
       { f: "leads_rls_user_lead_sites", owner: "dp_owner", lead: false },
+      // DP-039 (ADR-037): the sites where the staff session's user reads / decides customer
+      // memberships, and their internal permission check (site ids only, no customer table).
+      { f: "members_rls_staff_manage_site_ids", owner: "dp_owner", lead: false },
+      { f: "members_rls_staff_read_site_ids", owner: "dp_owner", lead: false },
+      { f: "members_rls_user_sites", owner: "dp_owner", lead: false },
       // DP-404 (ADR-034): the notification center — the maker (no EXECUTE for anyone), the
       // triggers on the source records (they make the notifications of real events only) and the
       // scheduled reminder round (dp_app, the worker).
@@ -744,6 +749,36 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "leads_rls_user_lead_sites", who: null },
     ]);
   });
+  it("DP-039: grants EXECUTE on the member context functions to dp_app only", async () => {
+    const rows = await su.$queryRawUnsafe<{ f: string; who: string | null }[]>(
+      `SELECT p.proname::text AS f,
+              string_agg(r.rolname, ',' ORDER BY r.rolname) FILTER (
+                WHERE has_function_privilege(r.oid, p.oid, 'EXECUTE')) AS who
+       FROM pg_proc p CROSS JOIN pg_roles r
+       WHERE p.pronamespace = 'public'::regnamespace
+         AND p.proname ~ '^members_rls_'
+         AND r.rolname IN ('dp_app', 'dp_iam_bootstrap', 'dp_iam_system', 'dp_lead_retention',
+                           'dp_migrator')
+       GROUP BY p.proname ORDER BY 1`,
+    );
+    const app = "dp_app";
+    expect(rows).toEqual([
+      { f: "members_rls_context_live", who: app },
+      { f: "members_rls_member_session", who: app },
+      { f: "members_rls_member_site_id", who: app },
+      { f: "members_rls_member_user_id", who: app },
+      { f: "members_rls_no_staff_context", who: app },
+      { f: "members_rls_public_site_id", who: app },
+      { f: "members_rls_public_user_id", who: app },
+      { f: "members_rls_set_member_context", who: app },
+      { f: "members_rls_set_public_context", who: app },
+      { f: "members_rls_staff_manage_site_ids", who: app },
+      { f: "members_rls_staff_read_site_ids", who: app },
+      // Internal: only the SECURITY DEFINER functions above call it.
+      { f: "members_rls_user_sites", who: null },
+    ]);
+  });
+
   it("DP-125: grants EXECUTE on the IAM row-level security functions to no one but their callers", async () => {
     const rows = await su.$queryRawUnsafe<{ f: string; who: string | null }[]>(
       `SELECT p.proname::text AS f,

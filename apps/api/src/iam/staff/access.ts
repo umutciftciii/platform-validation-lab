@@ -38,6 +38,7 @@ import { boundedTransaction, type TransactionLimits } from "../bounded-transacti
 import { ApiError } from "../http/api-error.js";
 import { Clock } from "../http/clock.js";
 import type { RequestContext } from "../http/request-context.js";
+import { inMemberContext } from "../member-data.js";
 import { loadAuthorizationSnapshot } from "../repository.js";
 import { withSiteScope, type SiteScope, type SiteScopedClient } from "../site-scope.js";
 import { writeAudit } from "./audit-writer.js";
@@ -218,6 +219,14 @@ export class StaffAccess {
       { kind: "staff", sessionToken: this.sessionToken },
       fn,
     );
+  }
+
+  /**
+   * DP-039 (ADR-037): customer-membership reads and writes in this admin session's database
+   * context; the database opens the sites where it finds membership:read / membership:manage.
+   */
+  memberData<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return inMemberContext(this.prisma, { kind: "staff", sessionToken: this.sessionToken }, fn);
   }
 
   /** CRM-1: staff who may own the companies of each site (crm:manage there), sorted by name. */

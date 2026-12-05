@@ -31,6 +31,8 @@ import {
   type PublicCrossReferenceListResponse,
   type PublicDocument,
   type PublicDocumentListResponse,
+  type MemberDocument,
+  type MemberDocumentListResponse,
 } from "@dream/contracts";
 import { ApiError } from "../iam/http/api-error.js";
 import type { RequestContext } from "../iam/http/request-context.js";
@@ -53,6 +55,8 @@ import { PUBLIC_RATE_LIMITS, PublicRateLimitService, ipSubject } from "../iam/pu
 import { DocumentGrantsService, type GrantForDownload } from "../leads/document-grants.service.js";
 import type { MediaStorage } from "../media/storage.js";
 import { siteLocalesOf } from "../cms/site-locales.js";
+import { MemberAccessService, type MemberDocumentScope } from "../iam/member/member-access.js";
+import { memberSessionRequired } from "../iam/member/sessions.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -67,6 +71,7 @@ export class PublicCatalogService {
     @Inject(PublicRateLimitService) private readonly limits: PublicRateLimitService,
     @Inject(DocumentGrantsService) private readonly grants: DocumentGrantsService,
     @Inject(ImageProcessingGate) private readonly gate: ImageProcessingGate,
+    @Inject(MemberAccessService) private readonly members: MemberAccessService,
   ) {}
 
   /** Publications of the site that are live (published, listing visible, master not archived). */
@@ -467,7 +472,10 @@ export class PublicCatalogService {
    *  - LEAD_REQUIRED (DP-043, ADR-016 D5): only with a valid download grant of a lead request on
    *    this site; the revision recorded in the request, stamped for its recipient. The grant is
    *    counted and the download recorded (one transaction) before the bytes leave.
-   *  - MEMBERS_ONLY / INTERNAL: never (DP-039 / ADR-014).
+   *  - MEMBERS_ONLY (DP-040, ADR-037 D8): only with a member session of this site whose ACTIVE
+   *    membership opens the document (all member documents or a live access row); the pinned
+   *    revision, stamped for the member; the download is audited.
+   *  - INTERNAL: never (ADR-014).
    *
    * In every case the document must be shown on this site, ACTIVE, in a language public here
    * (ML-9) and its product live here at download time. Downloads are rate limited per client IP prefix (ADR-016 D7, R-18).
@@ -503,12 +511,20 @@ export class PublicCatalogService {
 
     let revision: { id: string; revisionNumber: number; storageKey: string; sha256: string | null };
     let grant: GrantForDownload | null = null;
+    let member: MemberDocumentScope | null = null;
     if (access.requires === "nothing") {
       revision = shown.revision;
     } else if (access.requires === "lead_grant") {
       grant = await this.grants.find(site, grantToken, doc.id);
       if (!grant) throw new ApiError("NOT_FOUND");
       revision = { ...grant.revision, sha256: null };
+    } else if (access.requires === "member_session") {
+      const scope = await this.members.scope(ctx, site.siteId);
+      if (typeof scope === "string" || !MemberAccessService.opens(scope, doc.id)) {
+        throw new ApiError("NOT_FOUND");
+      }
+      member = scope;
+      revision = shown.revision;
     } else {
       throw new ApiError("NOT_FOUND");
     }
@@ -540,7 +556,16 @@ export class PublicCatalogService {
               issuedAt: grant.issuedAt,
             },
           }
-        : {}),
+        : member
+          ? {
+              grant: {
+                id: member.membershipId,
+                reference: member.reference,
+                recipientLabel: member.recipientLabel,
+                issuedAt: new Date(),
+              },
+            }
+          : {}),
       requestId: ctx.requestId,
       deliveredAt: new Date(),
     };
@@ -549,9 +574,10 @@ export class PublicCatalogService {
       const stamper = this.stampers.for(doc.accessPolicy);
       const bytes = data;
       // A watermark re-serialises the PDF: one heavy job at a time (shared processing gate).
-      out = grant
-        ? await this.gate.run(() => stamper.stamp(bytes, delivery))
-        : await stamper.stamp(bytes, delivery);
+      out =
+        grant || member
+          ? await this.gate.run(() => stamper.stamp(bytes, delivery))
+          : await stamper.stamp(bytes, delivery);
     } catch (e) {
       if (e instanceof StamperMissing) throw new ApiError("NOT_FOUND");
       if (e instanceof ImageGateBusy) {
@@ -563,11 +589,82 @@ export class PublicCatalogService {
     if (grant && !(await this.grants.consume(site, grant, out, ctx))) {
       throw new ApiError("NOT_FOUND");
     }
+    if (member) {
+      await this.members.recordDownload(ctx, site.siteId, member, {
+        documentId: doc.id,
+        revisionId: revision.id,
+        revisionNumber: revision.revisionNumber,
+      });
+    }
     const type = doc.type.toLowerCase();
     return {
       data: out,
       filename: `${snapshot.slug}-${type}-rev${revision.revisionNumber}.pdf`,
-      sha256: grant ? null : revision.sha256,
+      sha256: grant || member ? null : revision.sha256,
     };
+  }
+
+  /**
+   * DP-040 (ADR-037 D8): the MEMBERS_ONLY documents the member of this request may open on the
+   * site: shown here (pinned revision), ACTIVE, in a language public here, their product live
+   * here. 401 without a member session; an empty list while the membership is not ACTIVE.
+   */
+  async memberDocuments(
+    ctx: RequestContext,
+    rawLocale?: string,
+  ): Promise<MemberDocumentListResponse> {
+    const site = await this.sites.begin(ctx);
+    const locale = await PublicCatalogService.locale(site, rawLocale);
+    const scope = await this.members.scope(ctx, site.siteId);
+    if (scope === "no_session") throw memberSessionRequired();
+    if (scope === "inactive") return { items: [] };
+    if (!scope.all && scope.documentIds.length === 0) return { items: [] };
+    const languages = (await publicDocumentLanguages(site)).languages;
+    const docs = await site.db.productDocument.findMany({
+      where: {
+        status: "ACTIVE",
+        accessPolicy: "MEMBERS_ONLY",
+        language: { in: [...languages] },
+        ...(scope.all ? {} : { id: { in: [...scope.documentIds] } }),
+      },
+      orderBy: [{ title: "asc" }],
+      take: 500,
+    });
+    if (docs.length === 0) return { items: [] };
+    const shown = await site.db.productDocumentSite.findMany({
+      where: { siteId: site.siteId, documentId: { in: docs.map((d) => d.id) } },
+      select: { documentId: true, revision: true },
+    });
+    const pinned = new Map(shown.map((r) => [r.documentId, r.revision]));
+    const live = await PublicCatalogService.live(site, {
+      productId: { in: [...new Set(docs.map((d) => d.productId))] },
+    });
+    const products = new Map<string, { slug: string; name: string }>();
+    for (const row of live) {
+      const snap = readSnapshot(row.snapshot, locale);
+      if (snap) products.set(row.productId, { slug: snap.slug, name: snap.name });
+    }
+    const items: MemberDocument[] = [];
+    for (const d of docs) {
+      const rev = pinned.get(d.id);
+      const product = products.get(d.productId);
+      if (!rev || !product) continue;
+      items.push({
+        id: d.id,
+        type: d.type,
+        title: d.title,
+        language: d.language,
+        productSlug: product.slug,
+        productName: product.name,
+        revisionNumber: rev.revisionNumber,
+        byteSize: rev.byteSize,
+        updatedAt: rev.createdAt.toISOString(),
+      });
+    }
+    items.sort(
+      (a, b) =>
+        compareProductNames(a.productName, b.productName, locale) || a.title.localeCompare(b.title),
+    );
+    return { items };
   }
 }

@@ -102,6 +102,9 @@ import {
   AdminOverviewResponseSchema,
   AdminSitesResponseSchema,
   AuditListResponseSchema,
+  AdminMemberDetailSchema,
+  AdminMemberListResponseSchema,
+  MemberDocumentListResponseSchema,
   type ProductDocument,
   LEAD_EXPORT_BATCH_SIZE,
   LEAD_EXPORT_COLUMNS,
@@ -16015,5 +16018,627 @@ describe("DP-427 staff account management: MFA reset, new enrolment link, sessio
       where: { action: "iam.user_deactivated", resourceId: target.userId, outcome: "SUCCESS" },
     });
     expect(ok?.actorUserId).toBe(admin.userId);
+  });
+});
+
+describe("DP-039/DP-040 customer membership: registration, sign-in, admin decisions, member documents (ADR-037)", () => {
+  interface Mail {
+    to: string[];
+    subject: string;
+    text: string;
+  }
+  interface Capture {
+    captured(): readonly Mail[];
+    clear(): void;
+  }
+  const mailbox = () => app.get("DP_MAIL_SENDER") as Capture;
+  const PHRASE = "Correct-horse-battery-staple-42";
+  const NEW_PHRASE = "Another-long-member-passphrase-7";
+
+  /** A request of the BV (or Corporate) site server to the member API. */
+  const member = async (
+    p: string,
+    opts: {
+      method?: string;
+      body?: unknown;
+      cookie?: string;
+      site?: "bv" | "com";
+      ip?: string;
+    } = {},
+  ): Promise<Res & { cookie: string | null }> => {
+    const site = opts.site ?? "bv";
+    const method = opts.method ?? (opts.body === undefined ? "GET" : "POST");
+    const headers: Record<string, string> = {
+      "x-dp-proxy-key": KEY[site],
+      "x-dp-client-ip": opts.ip ?? freshIp(),
+    };
+    if (method !== "GET") {
+      headers["origin"] = site === "bv" ? BV_ORIGIN : COM_ORIGIN;
+      headers["content-type"] = "application/json";
+    }
+    if (opts.cookie) headers["cookie"] = `__Host-dp_member_session=${opts.cookie}`;
+    const res = await fetch(`${base}/api/v1/auth/member${p}`, {
+      method,
+      headers,
+      body: method === "GET" ? undefined : JSON.stringify(opts.body ?? {}),
+    });
+    const set = res.headers.get("set-cookie") ?? "";
+    const m = /__Host-dp_member_session=([^;]*)/.exec(set);
+    return { ...(await parse(res)), cookie: m ? (m[1] as string) : null };
+  };
+  const memberFile = async (id: string, cookie?: string, site: "bv" | "com" = "bv") => {
+    const headers: Record<string, string> = {
+      "x-dp-proxy-key": KEY[site],
+      "x-dp-client-ip": freshIp(),
+    };
+    if (cookie) headers["cookie"] = `__Host-dp_member_session=${cookie}`;
+    const res = await fetch(`${base}/api/v1/public/catalog/documents/${id}/file`, { headers });
+    return { status: res.status, headers: res.headers, body: Buffer.from(await res.arrayBuffer()) };
+  };
+  const adminMembers = async (who: Staff, method: string, p: string, body?: unknown) =>
+    parse(
+      await fetch(`${base}/api/v1/admin/members${p}`, {
+        method,
+        headers: {
+          "x-dp-proxy-key": TEST_KEYS.admin,
+          "x-dp-client-ip": "10.20.30.42",
+          cookie: `__Host-dp_admin_session=${who.token}`,
+          ...(method === "GET" ? {} : { origin: ADMIN_ORIGIN, "content-type": "application/json" }),
+        },
+        body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+      }),
+    );
+  const register = (
+    email: string,
+    extra: Record<string, unknown> = {},
+    site: "bv" | "com" = "bv",
+  ) =>
+    member("/register", {
+      site,
+      body: {
+        email,
+        password: PHRASE,
+        displayName: "Grace Hopper",
+        company: "Compilers BV",
+        jobTitle: "Engineer",
+        country: "NL",
+        locale: "en",
+        privacyNoticeAccepted: true,
+        privacyNoticeVersion: LEAD_PRIVACY_NOTICE.version,
+        ...extra,
+      },
+    });
+  const lastMailTo = (email: string) =>
+    [...mailbox().captured()].reverse().find((m) => m.to.includes(email));
+  const tokenIn = (mail: Mail | undefined) => /#t=([A-Za-z0-9_-]{43})/.exec(mail?.text ?? "")?.[1];
+  const membershipOf = async (email: string, siteId = BV) => {
+    const u = await owner.user.findUniqueOrThrow({ where: { emailNormalized: email } });
+    return owner.customerMembership.findUniqueOrThrow({
+      where: { userId_siteId: { userId: u.id, siteId } },
+    });
+  };
+  const lastAuditOf = (action: string, resourceId?: string) =>
+    owner.auditEvent.findFirst({
+      where: { action, ...(resourceId ? { resourceId } : {}) },
+      orderBy: { occurredAt: "desc" },
+    });
+
+  const EMAIL = "grace@compilers.example";
+  let cookie: string;
+  let membershipId: string;
+  let salesReader: Staff; // sales_crm_user @ BV: membership:read, never membership:manage
+  let staleAdmin: Staff; // platform_super_admin whose step-up is older than 10 minutes
+
+  beforeAll(async () => {
+    mailbox().clear();
+    salesReader = await staff("dp039-sales-bv", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(salesReader, "sales_crm_user", BV);
+    staleAdmin = await staff(
+      "dp039-stale-admin",
+      [{ role: "platform_super_admin" }],
+      root.userId,
+      undefined,
+      { mfaVerifiedAt: new Date(Date.now() - 60 * 60_000) },
+    );
+  });
+
+  it("registers a customer: 202, a verification e-mail, a pending membership, never a staff role", async () => {
+    const res = await register(EMAIL);
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    expect(res.body).toEqual({ accepted: true });
+    const user = await owner.user.findUniqueOrThrow({ where: { emailNormalized: EMAIL } });
+    expect(user).toMatchObject({ kind: "CUSTOMER", status: "PENDING", emailVerifiedAt: null });
+    const m = await membershipOf(EMAIL);
+    expect(m).toMatchObject({
+      status: "PENDING_VERIFICATION",
+      company: "Compilers BV",
+      country: "NL",
+    });
+    membershipId = m.id;
+    // Customer registration never creates a staff account, role or staff membership.
+    expect(await owner.roleAssignment.count({ where: { userId: user.id } })).toBe(0);
+    expect(await owner.membership.count({ where: { userId: user.id } })).toBe(0);
+    const mail = lastMailTo(EMAIL);
+    expect(mail?.subject).toMatch(/Confirm your e-mail/);
+    expect(mail?.text).toMatch(/https:\/\/[^/]+\/en\/account\/verify#t=/);
+    // The password and token never reach the audit log.
+    const audit = await lastAuditOf("member.registered", membershipId);
+    expect(audit).toMatchObject({ actorType: "SYSTEM", siteId: BV, outcome: "SUCCESS" });
+    expect(JSON.stringify(audit)).not.toMatch(new RegExp(`${PHRASE}|${tokenIn(mail)}|grace@`));
+  });
+
+  it("answers the same 202 for a staff address and sends nothing (no enumeration, no staff link)", async () => {
+    mailbox().clear();
+    const res = await register("bv-publisher@staff.dp.test");
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({ accepted: true });
+    expect(mailbox().captured()).toHaveLength(0);
+    const staffUser = await owner.user.findUniqueOrThrow({
+      where: { emailNormalized: "bv-publisher@staff.dp.test" },
+    });
+    expect(staffUser.kind).toBe("STAFF");
+    expect(await owner.customerMembership.count({ where: { userId: staffUser.id } })).toBe(0);
+    // A second registration of a pending address resends the link and keeps the password.
+    const again = await register(EMAIL, { password: "Something-else-entirely-99" });
+    expect(again.status).toBe(202);
+    expect(tokenIn(lastMailTo(EMAIL))).toBeDefined();
+  });
+
+  it("validates the form without echoing values and refuses a weak password", async () => {
+    const bad = await register("bad@example.test", { privacyNoticeAccepted: false, country: "XX" });
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).not.toMatch(/bad@example/);
+    const weak = await register("weak@example.test", { password: "short" });
+    expectError(weak, 422, "AUTH_PASSWORD_POLICY");
+    expect(await owner.user.count({ where: { emailNormalized: "weak@example.test" } })).toBe(0);
+  });
+
+  it("refuses sign-in before verification (409 unverified only with the right password)", async () => {
+    const wrong = await member("/login", {
+      body: { email: EMAIL, password: "Wrong-password-wrong-1" },
+    });
+    expectError(wrong, 401, "AUTH_INVALID_CREDENTIALS");
+    const early = await member("/login", { body: { email: EMAIL, password: PHRASE } });
+    expectError(early, 409, "CONFLICT_STATE", { path: "email", rule: "unverified" });
+    expect(early.cookie).toBeNull();
+  });
+
+  it("verifies the e-mail with the link (single use, site-bound) and waits for approval", async () => {
+    const token = tokenIn(lastMailTo(EMAIL))!;
+    // A Corporate link check of a BV token fails: links are bound to their site.
+    expectError(
+      await member("/verify", { site: "com", body: { token } }),
+      400,
+      "AUTH_TOKEN_INVALID",
+    );
+    const ok = await member("/verify", { body: { token } });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(204);
+    expectError(await member("/verify", { body: { token } }), 400, "AUTH_TOKEN_INVALID");
+    const user = await owner.user.findUniqueOrThrow({ where: { emailNormalized: EMAIL } });
+    expect(user.status).toBe("ACTIVE");
+    expect(user.emailVerifiedAt).not.toBeNull();
+    const m = await membershipOf(EMAIL);
+    expect(m.status).toBe("PENDING_APPROVAL");
+    expect(m.verifiedAt).not.toBeNull();
+    expect(await lastAuditOf("member.email_verified", membershipId)).toBeTruthy();
+  });
+
+  it("signs in and out; a pending member sees the status but no member document", async () => {
+    const res = await member("/login", { body: { email: EMAIL, password: PHRASE } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.cookie).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    cookie = res.cookie!;
+    expect(res.body).toMatchObject({
+      member: { email: EMAIL, status: "PENDING_APPROVAL", locale: "en" },
+      access: false,
+    });
+    const session = await member("/session", { cookie });
+    expect(session.status).toBe(200);
+    expect(session.body.member.company).toBe("Compilers BV");
+    const docs = await member("/documents", { cookie });
+    expect(docs.status, JSON.stringify(docs.body)).toBe(200);
+    expect(docs.body).toEqual({ items: [] });
+    expect((await memberFile(membersDoc, cookie)).status).toBe(404);
+    // Without a cookie: 401 on the member API, 404 on the file.
+    expectError(await member("/session"), 401, "AUTH_SESSION_REQUIRED");
+    expectError(await member("/documents"), 401, "AUTH_SESSION_REQUIRED");
+    expect((await memberFile(membersDoc)).status).toBe(404);
+    // The BV session is no session of the Corporate site.
+    expectError(await member("/session", { site: "com", cookie }), 401, "AUTH_SESSION_REQUIRED");
+    // Logout ends the session (the cookie is cleared); sign in again for the rest.
+    const out = await member("/logout", { method: "POST", cookie });
+    expect(out.status).toBe(204);
+    expect(out.cookie).toBe("");
+    expectError(await member("/session", { cookie }), 401, "AUTH_SESSION_REQUIRED");
+    cookie = (await member("/login", { body: { email: EMAIL, password: PHRASE } })).cookie!;
+  });
+
+  it("keeps staff and customer sessions apart", async () => {
+    // A member session token is no admin session, whatever the cookie name.
+    const asAdmin = await parse(
+      await fetch(`${base}/api/v1/admin/members`, {
+        headers: {
+          "x-dp-proxy-key": TEST_KEYS.admin,
+          cookie: `__Host-dp_admin_session=${cookie}`,
+        },
+      }),
+    );
+    expectError(asAdmin, 401, "AUTH_SESSION_REQUIRED");
+    // A site key never reaches the admin API; the admin key never reaches the member API.
+    const siteToAdmin = await parse(
+      await fetch(`${base}/api/v1/admin/members`, { headers: { "x-dp-proxy-key": KEY.bv } }),
+    );
+    expect(siteToAdmin.status).toBe(404);
+    const adminToMember = await parse(
+      await fetch(`${base}/api/v1/auth/member/session`, {
+        headers: {
+          "x-dp-proxy-key": TEST_KEYS.admin,
+          cookie: `__Host-dp_member_session=${cookie}`,
+        },
+      }),
+    );
+    expect(adminToMember.status).toBe(404);
+    // A staff password does not open a member session.
+    const staffLogin = await member("/login", {
+      body: { email: "bv-publisher@staff.dp.test", password: PHRASE },
+    });
+    expectError(staffLogin, 401, "AUTH_INVALID_CREDENTIALS");
+  });
+
+  it("lists and shows members to membership:read; only membership:manage decides (with a fresh step-up)", async () => {
+    const list = await adminMembers(salesReader, "GET", `?status=PENDING_APPROVAL&q=compilers`);
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    const parsed = AdminMemberListResponseSchema.parse(list.body);
+    expect(parsed.items.map((i) => i.id)).toContain(membershipId);
+    expect(parsed.canManage).toBe(false);
+    expect(parsed.counts.PENDING_APPROVAL).toBeGreaterThanOrEqual(1);
+    const detail = await adminMembers(salesReader, "GET", `/${membershipId}`);
+    expect(detail.status, JSON.stringify(detail.body)).toBe(200);
+    expect(AdminMemberDetailSchema.parse(detail.body)).toMatchObject({
+      email: EMAIL,
+      status: "PENDING_APPROVAL",
+      actions: { activate: false, suspend: false, reopen: false, manageDocuments: false },
+    });
+    // sales_crm_user also reads the CRM and leads of its site: the panels are present.
+    expect(detail.body.crm).not.toBeNull();
+    expect(detail.body.leads).not.toBeNull();
+    expect(await lastAuditOf("member.viewed", membershipId)).toMatchObject({
+      actorUserId: salesReader.userId,
+      siteId: BV,
+    });
+    // Reading is not deciding.
+    const refused = await adminMembers(salesReader, "POST", `/${membershipId}/activate`, {
+      version: detail.body.version,
+    });
+    expectError(refused, 403, "FORBIDDEN");
+    // A Corporate reader sees no BV membership (an unknown id).
+    const corpReader = await staff("dp039-sales-com", [], root.userId, undefined, {
+      memberships: [COM],
+    });
+    await assignRole(corpReader, "sales_crm_user", COM);
+    expectError(await adminMembers(corpReader, "GET", `/${membershipId}`), 404, "NOT_FOUND");
+    const corpList = AdminMemberListResponseSchema.parse(
+      (await adminMembers(corpReader, "GET", "")).body,
+    );
+    expect(corpList.items.map((i) => i.id)).not.toContain(membershipId);
+    // Staff without membership:read: 403.
+    expectError(await adminMembers(bvPublisher, "GET", ""), 403, "FORBIDDEN");
+    // The super admin with a stale step-up must step up first.
+    const stale = await adminMembers(staleAdmin, "POST", `/${membershipId}/activate`, {
+      version: detail.body.version,
+    });
+    expectError(stale, 403, "AUTH_STEP_UP_REQUIRED");
+  });
+
+  it("activates with optimistic concurrency and audits the decision", async () => {
+    const m = await membershipOf(EMAIL);
+    const old = await adminMembers(root, "POST", `/${membershipId}/activate`, {
+      version: m.version + 5,
+    });
+    expectError(old, 409, "CONFLICT_STATE", { path: "version", rule: "stale" });
+    const res = await adminMembers(root, "POST", `/${membershipId}/activate`, {
+      version: m.version,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(AdminMemberDetailSchema.parse(res.body)).toMatchObject({
+      status: "ACTIVE",
+      decidedBy: "Root",
+      actions: { activate: false, suspend: true, reopen: false, manageDocuments: true },
+    });
+    const row = await membershipOf(EMAIL);
+    expect(row).toMatchObject({ status: "ACTIVE", decidedById: root.userId });
+    expect(row.activatedAt).not.toBeNull();
+    expect(await lastAuditOf("member.activated", membershipId)).toMatchObject({
+      actorType: "USER",
+      actorUserId: root.userId,
+      siteId: BV,
+      outcome: "SUCCESS",
+    });
+    // An active member without any opened document still downloads nothing.
+    const s = await member("/session", { cookie });
+    expect(s.body).toMatchObject({ member: { status: "ACTIVE" }, access: true });
+    expect((await member("/documents", { cookie })).body).toEqual({ items: [] });
+    expect((await memberFile(membersDoc, cookie)).status).toBe(404);
+  });
+
+  it("opens a member document to the member: listed, downloadable, stamped and audited", async () => {
+    const options = await adminMembers(root, "GET", `/${membershipId}/document-options`);
+    expect(options.status, JSON.stringify(options.body)).toBe(200);
+    expect(options.body.items.map((i: { id: string }) => i.id)).toContain(membersDoc);
+    // Only MEMBERS_ONLY documents can be opened.
+    expectError(
+      await adminMembers(root, "POST", `/${membershipId}/documents`, { documentId: leadDoc }),
+      400,
+      "VALIDATION_FAILED",
+      { path: "documentId", rule: "not_members_only" },
+    );
+    const granted = await adminMembers(root, "POST", `/${membershipId}/documents`, {
+      documentId: membersDoc,
+    });
+    expect(granted.status, JSON.stringify(granted.body)).toBe(200);
+    const detail = AdminMemberDetailSchema.parse(granted.body);
+    expect(detail.documents).toEqual([
+      expect.objectContaining({ documentId: membersDoc, effective: true, grantedBy: "Root" }),
+    ]);
+    // Granting twice keeps one live row.
+    await adminMembers(root, "POST", `/${membershipId}/documents`, { documentId: membersDoc });
+    expect(
+      await owner.memberDocumentAccess.count({ where: { membershipId, revokedAt: null } }),
+    ).toBe(1);
+    expect(await lastAuditOf("member.document_granted", membershipId)).toMatchObject({
+      actorUserId: root.userId,
+    });
+    const docs = MemberDocumentListResponseSchema.parse(
+      (await member("/documents", { cookie })).body,
+    );
+    expect(docs.items).toEqual([
+      expect.objectContaining({ id: membersDoc, productSlug: slug, type: "SDS" }),
+    ]);
+    const file = await memberFile(membersDoc, cookie);
+    expect(file.status).toBe(200);
+    expect(file.headers.get("content-type")).toBe("application/pdf");
+    expect(file.headers.get("cache-control")).toBe("no-store");
+    const pdf = await PDFDocument.load(file.body);
+    const ref = `M-${membershipId.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+    expect(pdf.getKeywords()).toContain(`ref:${ref}`);
+    expect(pdf.getSubject()).toBe("Prepared for Grace Hopper (Compilers BV)");
+    const audit = await lastAuditOf("catalog.document_member_download", membersDoc);
+    expect(audit).toMatchObject({ actorType: "SYSTEM", siteId: BV, outcome: "SUCCESS" });
+    expect(audit?.metadata).toMatchObject({ membershipId, reference: ref });
+    // Another site cannot serve it, with or without the cookie; no lead grant can either.
+    expect((await memberFile(membersDoc, cookie, "com")).status).toBe(404);
+    expect((await download("bv", membersDoc, randomBytes(32).toString("base64url"))).status).toBe(
+      404,
+    );
+  });
+
+  it("all member documents of the site, then withdrawal: the scope decides per request", async () => {
+    let row = await membershipOf(EMAIL);
+    const accessId = (
+      await owner.memberDocumentAccess.findFirstOrThrow({
+        where: { membershipId, revokedAt: null },
+      })
+    ).id;
+    const revoked = await adminMembers(root, "DELETE", `/${membershipId}/documents/${accessId}`);
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+    expect(revoked.body.documents).toEqual([]);
+    expect((await memberFile(membersDoc, cookie)).status).toBe(404);
+    expect(await owner.memberDocumentAccess.count({ where: { id: accessId } })).toBe(1);
+    expect(await lastAuditOf("member.document_revoked", membershipId)).toBeTruthy();
+    row = await membershipOf(EMAIL);
+    const all = await adminMembers(root, "POST", `/${membershipId}/document-scope`, {
+      allMemberDocuments: true,
+      version: row.version,
+    });
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    expect(all.body.allMemberDocuments).toBe(true);
+    expect((await memberFile(membersDoc, cookie)).status).toBe(200);
+    expect(await lastAuditOf("member.document_scope_changed", membershipId)).toBeTruthy();
+  });
+
+  it("a suspended member keeps the sign-in but no member content; reopening restores it", async () => {
+    let row = await membershipOf(EMAIL);
+    expectError(
+      await adminMembers(root, "POST", `/${membershipId}/suspend`, { version: row.version }),
+      400,
+      "VALIDATION_FAILED",
+      { path: "reason", rule: "required" },
+    );
+    const suspended = await adminMembers(root, "POST", `/${membershipId}/suspend`, {
+      version: row.version,
+      reason: "Payment terms not agreed",
+    });
+    expect(suspended.status, JSON.stringify(suspended.body)).toBe(200);
+    expect(suspended.body).toMatchObject({
+      status: "SUSPENDED",
+      statusReason: "Payment terms not agreed",
+    });
+    expect((await memberFile(membersDoc, cookie)).status).toBe(404);
+    expect((await member("/documents", { cookie })).body).toEqual({ items: [] });
+    expect((await member("/session", { cookie })).body).toMatchObject({
+      member: { status: "SUSPENDED" },
+      access: false,
+    });
+    expect(await lastAuditOf("member.suspended", membershipId)).toBeTruthy();
+    // Suspended → activate is not a transition; reopen is.
+    row = await membershipOf(EMAIL);
+    expectError(
+      await adminMembers(root, "POST", `/${membershipId}/activate`, { version: row.version }),
+      409,
+      "CONFLICT_STATE",
+      { path: "status", rule: "transition" },
+    );
+    const reopened = await adminMembers(root, "POST", `/${membershipId}/reopen`, {
+      version: row.version,
+      reason: "Terms agreed",
+    });
+    expect(reopened.status, JSON.stringify(reopened.body)).toBe(200);
+    expect(reopened.body.status).toBe("ACTIVE");
+    expect((await memberFile(membersDoc, cookie)).status).toBe(200);
+    expect(await lastAuditOf("member.reopened", membershipId)).toBeTruthy();
+  });
+
+  it("updates the member's own profile and changes the password (session rotation)", async () => {
+    const upd = await member("/profile", {
+      method: "PATCH",
+      cookie,
+      body: {
+        displayName: "Grace B. Hopper",
+        company: "Compilers BV",
+        jobTitle: "Rear Admiral",
+        phone: "+31 20 123 4567",
+        country: "NL",
+        locale: "nl",
+      },
+    });
+    expect(upd.status, JSON.stringify(upd.body)).toBe(200);
+    expect(upd.body.member).toMatchObject({ displayName: "Grace B. Hopper", locale: "nl" });
+    expect(await lastAuditOf("member.profile_updated", membershipId)).toBeTruthy();
+    const wrong = await member("/password/change", {
+      cookie,
+      body: { currentPassword: "Wrong-password-wrong-1", newPassword: NEW_PHRASE },
+    });
+    expectError(wrong, 401, "AUTH_INVALID_CREDENTIALS");
+    const changed = await member("/password/change", {
+      cookie,
+      body: { currentPassword: PHRASE, newPassword: NEW_PHRASE },
+    });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(204);
+    expect(changed.cookie).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expectError(await member("/session", { cookie }), 401, "AUTH_SESSION_REQUIRED");
+    cookie = changed.cookie!;
+    expect((await member("/session", { cookie })).status).toBe(200);
+  });
+
+  it("resets a forgotten password with a 30-minute link; every session ends", async () => {
+    mailbox().clear();
+    const unknown = await member("/password/forgot", {
+      body: { email: "nobody@nowhere.example", locale: "en" },
+    });
+    expect(unknown.status).toBe(202);
+    expect(mailbox().captured()).toHaveLength(0);
+    const res = await member("/password/forgot", { body: { email: EMAIL, locale: "nl" } });
+    expect(res.status).toBe(202);
+    const mail = lastMailTo(EMAIL);
+    expect(mail?.subject).toMatch(/wachtwoord/);
+    expect(mail?.text).toMatch(/\/nl\/account\/reset#t=/);
+    const token = tokenIn(mail)!;
+    expectError(
+      await member("/password/reset", { body: { token, password: "short" } }),
+      422,
+      "AUTH_PASSWORD_POLICY",
+    );
+    const done = await member("/password/reset", { body: { token, password: PHRASE } });
+    expect(done.status, JSON.stringify(done.body)).toBe(204);
+    expectError(
+      await member("/password/reset", { body: { token, password: PHRASE } }),
+      400,
+      "AUTH_TOKEN_INVALID",
+    );
+    expectError(await member("/session", { cookie }), 401, "AUTH_SESSION_REQUIRED");
+    expectError(
+      await member("/login", { body: { email: EMAIL, password: NEW_PHRASE } }),
+      401,
+      "AUTH_INVALID_CREDENTIALS",
+    );
+    const again = await member("/login", { body: { email: EMAIL, password: PHRASE } });
+    expect(again.status).toBe(200);
+    cookie = again.cookie!;
+    expect(await lastAuditOf("member.password_reset")).toBeTruthy();
+  });
+
+  it("a registration on Corporate is a membership of its own; BV access does not carry over", async () => {
+    mailbox().clear();
+    expect((await register(EMAIL, {}, "com")).status).toBe(202);
+    const token = tokenIn(lastMailTo(EMAIL))!;
+    expect((await member("/verify", { site: "com", body: { token } })).status).toBe(204);
+    const com = await membershipOf(EMAIL, COM);
+    expect(com.status).toBe("PENDING_APPROVAL");
+    const comLogin = await member("/login", {
+      site: "com",
+      body: { email: EMAIL, password: PHRASE },
+    });
+    expect(comLogin.status).toBe(200);
+    expect(comLogin.body.access).toBe(false);
+  });
+
+  it("enforces the rules in the database for dp_app (row-level security, guards)", async () => {
+    // No context: nothing is visible or writable.
+    expect(await asApp.customerMembership.count()).toBe(0);
+    expect(await asApp.memberDocumentAccess.count()).toBe(0);
+    // Member context: the member's own row only, never a decision.
+    const own = await asApp.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT members_rls_set_member_context(${cookie})`;
+      return tx.customerMembership.findMany({ select: { id: true } });
+    });
+    expect(own).toEqual([{ id: membershipId }]);
+    await rejectsDb(
+      asApp.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT members_rls_set_member_context(${cookie})`;
+        await tx.customerMembership.update({
+          where: { id: membershipId },
+          // A decision field always differs from the stored one (the scope may be on or off here).
+          data: { decidedAt: new Date("2001-01-01T00:00:00Z") },
+        });
+      }),
+      /only staff decide a membership/,
+    );
+    await rejectsDb(
+      asApp.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT members_rls_set_member_context(${cookie})`;
+        await tx.customerMembership.update({
+          where: { id: membershipId },
+          data: { status: "SUSPENDED" },
+        });
+      }),
+      /only staff decide|cannot become/,
+    );
+    // A forged token opens nothing.
+    const forged = await asApp.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT members_rls_set_member_context(${randomBytes(32).toString("base64url")})`;
+      return tx.customerMembership.count();
+    });
+    expect(forged).toBe(0);
+    // Public context: only a pending registration can be inserted.
+    const otherUser = await owner.user.create({
+      data: {
+        email: "probe@members.example",
+        emailNormalized: "probe@members.example",
+        kind: "CUSTOMER",
+        status: "PENDING",
+      },
+    });
+    await rejectsDb(
+      asApp.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT members_rls_set_public_context(${BV}::uuid, ${"probe@members.example"})`;
+        await tx.customerMembership.create({
+          data: { userId: otherUser.id, siteId: BV, status: "ACTIVE" },
+        });
+      }),
+      /row-level security|pending registration/,
+    );
+    // Staff context of a reader: visible, but no decision; no delete for anyone.
+    const readerSees = await appIn({ staff: salesReader.token }, (tx) =>
+      tx.customerMembership.count({ where: { id: membershipId } }),
+    );
+    expect(readerSees).toBe(1);
+    const readerUpdate = await appIn({ staff: salesReader.token }, (tx) =>
+      tx.customerMembership.updateMany({
+        where: { id: membershipId },
+        data: { statusReason: "x" },
+      }),
+    );
+    expect(readerUpdate.count).toBe(0);
+    await rejectsDb(
+      appIn({ staff: root.token }, (tx) =>
+        tx.customerMembership.deleteMany({ where: { id: membershipId } }),
+      ),
+      /permission denied|never deleted/,
+    );
+    // A staff account can never hold a customer membership.
+    await rejectsDb(
+      owner.customerMembership.create({ data: { userId: salesReader.userId, siteId: BV } }),
+      /belongs to a customer account/,
+    );
   });
 });

@@ -2,6 +2,8 @@ export * from "./health.js";
 export * from "./errors.js";
 export * from "./auth/common.js";
 export * from "./auth/staff.js";
+export * from "./auth/member.js";
+export * from "./admin/members.js";
 export * from "./admin/users.js";
 export * from "./admin/catalog.js";
 export * from "./admin/catalog-specs.js";

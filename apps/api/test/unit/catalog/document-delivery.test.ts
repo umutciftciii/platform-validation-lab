@@ -24,15 +24,18 @@ const ctx: DeliveryContext = {
 };
 
 describe("decideDocumentAccess", () => {
-  it("ships with lead grants on (DP-042, DP-043) and membership off (DP-039)", () => {
-    expect(DOCUMENT_ACCESS_CAPABILITIES).toEqual({ memberAccounts: false, leadGrants: true });
+  it("ships with lead grants (DP-042, DP-043) and member accounts (DP-039) on", () => {
+    expect(DOCUMENT_ACCESS_CAPABILITIES).toEqual({ memberAccounts: true, leadGrants: true });
   });
-  it("opens PUBLIC freely and LEAD_REQUIRED with a grant; MEMBERS_ONLY stays closed", () => {
+  it("opens PUBLIC freely, LEAD_REQUIRED with a grant and MEMBERS_ONLY with a member session", () => {
     expect(decideDocumentAccess("PUBLIC")).toEqual({ downloadable: true, requires: "nothing" });
     expect(decideDocumentAccess("MEMBERS_ONLY")).toEqual({
-      downloadable: false,
-      reason: "awaiting_membership",
+      downloadable: true,
+      requires: "member_session",
     });
+    expect(
+      decideDocumentAccess("MEMBERS_ONLY", { memberAccounts: false, leadGrants: true }),
+    ).toEqual({ downloadable: false, reason: "awaiting_membership" });
     expect(decideDocumentAccess("LEAD_REQUIRED")).toEqual({
       downloadable: true,
       requires: "lead_grant",
@@ -77,7 +80,7 @@ describe("siteState", () => {
     expect(siteState({ ...base, hasActiveRevision: false })).toBe("no_file");
     expect(siteState({ ...base, enabled: false })).toBe("hidden");
     expect(siteState({ ...base, productLive: false })).toBe("product_not_live");
-    expect(siteState({ ...base, accessPolicy: "MEMBERS_ONLY" })).toBe("awaiting_membership");
+    expect(siteState({ ...base, accessPolicy: "MEMBERS_ONLY" })).toBe("served_to_members");
     expect(siteState({ ...base, accessPolicy: "LEAD_REQUIRED" })).toBe("served_on_request");
   });
   it("ML-9: waits for the document's language to be public; earlier reasons come first", () => {

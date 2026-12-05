@@ -28,6 +28,7 @@ import { menus as contentMenus } from "./content/en/menus";
 import { media as contentMedia } from "./content/en/media";
 import { seo } from "./seo/en";
 import { leads } from "./leads/en";
+import { members } from "./members/en";
 import { crm } from "./crm/en";
 import { crmEmail } from "./crm-email/en";
 import { crmMeetings } from "./crm-meetings/en";
@@ -117,6 +118,11 @@ export const en = {
         label: "Leads",
         summary:
           "Contact-form messages and document requests from the public sites (customer data, audited).",
+      },
+      members: {
+        label: "Members",
+        summary:
+          "Customer member accounts of the public sites: approvals, suspensions and member documents (audited).",
       },
       crm: {
         label: "CRM",
@@ -424,6 +430,7 @@ export const en = {
   seo,
   /** ML-12e (DP-243): Leads, Staff and access, the owner console and the overview. */
   leads,
+  members,
   /** CRM-1 (ADR-032): CRM 360° — companies and account owners (./crm/). */
   crm,
   /** CRM-6 (ADR-032 D15): the optional e-mail integration (./crm-email/). */

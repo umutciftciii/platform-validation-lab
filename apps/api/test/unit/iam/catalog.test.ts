@@ -320,7 +320,8 @@ describe("RBAC-1a admin screens", () => {
       "seo",
       "companyReview",
     ]);
-    expect(opens("sales_crm_user")).toEqual(["leads", "crm"]);
+    // DP-039: sales staff see the members of their site (membership:read), never decide them.
+    expect(opens("sales_crm_user")).toEqual(["leads", "members", "crm"]);
     // RBAC-1a (PR #240): the company review needs product_proposal:review or product:edit;
     // product:read alone (read_only, content_editor, product_publisher) does not open it.
     expect(opens("product_editor")).toContain("companyReview");

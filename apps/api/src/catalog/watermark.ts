@@ -134,3 +134,12 @@ export const LEAD_WATERMARK_STAMPER: DocumentStamper = {
     return Buffer.from(await doc.save({ useObjectStreams: false }));
   },
 };
+
+/**
+ * DP-040 (ADR-037 D8): member downloads of MEMBERS_ONLY documents carry the same footer, naming
+ * the member and the membership reference ("M-…") instead of a lead request.
+ */
+export const MEMBER_WATERMARK_STAMPER: DocumentStamper = {
+  name: "member-watermark",
+  stamp: (pdf, ctx) => LEAD_WATERMARK_STAMPER.stamp(pdf, ctx),
+};

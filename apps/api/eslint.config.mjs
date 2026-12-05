@@ -87,6 +87,8 @@ const RAW_SQL_ALLOWED = [
   // DP-103 (ADR-012B): the transaction-local row-level security context of the lead tables
   // (SELECT leads_rls_set_*_context(...)); parameterised tagged templates only, no table access.
   "src/iam/lead-data.ts",
+  // DP-039 (ADR-037): the database context of customer memberships.
+  "src/iam/member-data.ts",
   // DP-125 (ADR-012B part 2): the staff context of the IAM tables and the calls of the narrow
   // SECURITY DEFINER functions (counts, ancestry, admin target, operator state, /enrol, lead
   // assignees, legacy sweep); parameterised tagged templates only, no table access.

@@ -3,14 +3,16 @@
  *
  * 1. Access decision (`decideDocumentAccess`): fail-closed. A policy is downloadable only when
  *    the infrastructure it depends on exists. PUBLIC needs nothing; LEAD_REQUIRED needs a
- *    download grant of a lead request (DP-042, DP-043; ADR-016); MEMBERS_ONLY waits for the
- *    member accounts (DP-039). INTERNAL never leaves the admin. The switches are code constants
+ *    download grant of a lead request (DP-042, DP-043; ADR-016); MEMBERS_ONLY needs a member
+ *    session whose ACTIVE membership opens the document (DP-039/DP-040; ADR-037). INTERNAL never
+ *    leaves the admin. The switches are code constants
  *    on purpose: turning one on is a reviewed change together with the feature it depends on,
  *    never configuration.
  *
  * 2. Stamping (`DocumentStamper`): every public download goes through the stamper chosen for its
  *    policy. PUBLIC uses the identity stamper (the published file as uploaded). LEAD_REQUIRED uses
- *    the watermark stamper (watermark.ts, DP-043). A policy without a registered stamper refuses
+ *    the watermark stamper (watermark.ts, DP-043); MEMBERS_ONLY the member watermark stamper
+ *    (DP-040, reference of the membership). A policy without a registered stamper refuses
  *    to deliver, so a gated document can never leave unstamped by mistake.
  */
 import type { DocumentAccessPolicy } from "@dream/contracts";
@@ -18,7 +20,7 @@ import type { DocumentAccessPolicy } from "@dream/contracts";
 /** Infrastructure a gated policy depends on. Flip only with the feature (see the header). */
 export const DOCUMENT_ACCESS_CAPABILITIES = {
   /** DP-039: member registration, verification and member sessions on the public sites. */
-  memberAccounts: false,
+  memberAccounts: true,
   /** DP-042 + DP-043: lead form, consent evidence and short-lived download grants (ADR-016). */
   leadGrants: true,
 } as const;
@@ -34,7 +36,8 @@ export type DocumentAccess =
 /**
  * Whether a site may hand out a document of this policy at all. A `requires` other than
  * "nothing" must still be proven per request: `lead_grant` by a valid download grant of a lead
- * request (ADR-016 D4); `member_session` cannot be proven yet (DP-039) and is refused.
+ * request (ADR-016 D4); `member_session` by a member session whose ACTIVE membership opens the
+ * document (ADR-037 D8).
  */
 export function decideDocumentAccess(
   policy: DocumentAccessPolicy,
@@ -58,8 +61,8 @@ export function decideDocumentAccess(
 
 /**
  * DP-163: whether a visitor of the site can obtain a document of this policy: download it freely
- * or request it with the short form (ADR-016). MEMBERS_ONLY stays closed until DP-039 brings
- * member sessions; INTERNAL never qualifies. Drives the "Documents" indicator of the list.
+ * or request it with the short form (ADR-016). MEMBERS_ONLY is not offered to visitors (only to
+ * signed-in members it was opened to, ADR-037); INTERNAL never qualifies. Drives the "Documents" indicator of the list.
  */
 export function offeredToVisitors(
   policy: DocumentAccessPolicy,
@@ -76,7 +79,10 @@ export interface DeliveryContext {
   revisionNumber: number;
   siteId: string;
   policy: DocumentAccessPolicy;
-  /** DP-043: the download grant, its request reference and recipient. Absent for PUBLIC. */
+  /**
+   * DP-043: the download grant, its request reference and recipient. DP-040: for a member
+   * download the membership (id, "M-…" reference, member name and company). Absent for PUBLIC.
+   */
   grant?: { id: string; reference: string; recipientLabel: string; issuedAt: Date };
   requestId: string;
   deliveredAt: Date;
@@ -100,8 +106,8 @@ export class StamperMissing extends Error {
 
 /**
  * The stamper of each policy. The catalogue module registers the watermark stamper for
- * LEAD_REQUIRED (DP-043); MEMBERS_ONLY has none until DP-039, so asking for it fails (and the
- * access decision above already refuses it, so this is the second line).
+ * LEAD_REQUIRED (DP-043) and the member watermark stamper for MEMBERS_ONLY (DP-040). A policy
+ * without a stamper fails the delivery (second line behind the access decision).
  */
 export class DocumentStampers {
   private readonly byPolicy = new Map<DocumentAccessPolicy, DocumentStamper>([

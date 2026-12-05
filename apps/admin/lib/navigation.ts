@@ -22,7 +22,8 @@ export type IconName =
   | "settings"
   | "translate"
   | "ai"
-  | "building";
+  | "building"
+  | "key";
 
 export type NavItemId = keyof typeof en.nav.items;
 export type NavGroupId = keyof typeof en.nav.groups;
@@ -153,6 +154,16 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         label: en.nav.items.leads.label,
         icon: "inbox",
         summary: en.nav.items.leads.summary,
+        ready: true,
+      },
+      {
+        // DP-039 (ADR-037): customer memberships of the public sites (membership:read).
+        id: "members",
+        slug: "members",
+        href: "/members",
+        label: en.nav.items.members.label,
+        icon: "key",
+        summary: en.nav.items.members.summary,
         ready: true,
       },
       {

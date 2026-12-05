@@ -62,6 +62,7 @@ export function policyText(
 const SITE_STATE_TONE: Readonly<Record<DocumentSiteState, PillTone>> = {
   served: "success",
   served_on_request: "success",
+  served_to_members: "success",
   hidden: "neutral",
   internal: "neutral",
   archived: "neutral",

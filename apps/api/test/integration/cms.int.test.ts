@@ -429,6 +429,7 @@ describe("1. schema", () => {
     await rejectsDb(row({ path: "/a/b" }), /CmsPage_path_format/);
     await rejectsDb(row({ path: "/" }), /CmsPage_template_path/);
     await rejectsDb(row({ path: "/products" }), /CmsPage_template_path/);
+    await rejectsDb(row({ path: "/account" }), /CmsPage_template_path/); // DP-039
     await rejectsDb(row({ path: "/en" }), /CmsPage_template_path/);
     await rejectsDb(row({ templateKey: "bv.home" }), /CmsPage_template_path/);
     await rejectsDb(row({ kind: "FRAGMENT", templateKey: "bv.site-nav" }), /CmsPage_fragment_path/);

@@ -11,6 +11,7 @@ import { ApiExceptionFilter } from "./iam/http/api-error.js";
 import { IamModule } from "./iam/iam.module.js";
 import { LegalModule } from "./legal/legal.module.js";
 import { MediaModule } from "./media/media.module.js";
+import { MembersModule } from "./iam/member/members.module.js";
 import { PrismaModule } from "./prisma/prisma.module.js";
 import { SeoModule } from "./seo/seo.module.js";
 import { TranslationPackagesModule } from "./translation-packages/translation-packages.module.js";
@@ -22,6 +23,7 @@ import { TranslationPackagesModule } from "./translation-packages/translation-pa
   imports: [
     PrismaModule,
     IamModule,
+    MembersModule,
     MediaModule,
     CatalogModule,
     CmsModule,

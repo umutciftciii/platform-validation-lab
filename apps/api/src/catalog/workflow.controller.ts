@@ -18,6 +18,7 @@ import {
 } from "@nestjs/common";
 import type { ServerResponse } from "node:http";
 import type {
+  MemberDocumentListResponse,
   ProductWorkflowResponse,
   PublicCrossReferenceListResponse,
   PublicDocumentListResponse,
@@ -166,7 +167,8 @@ export class PublicCatalogController {
 
   /**
    * PM-5: the pinned revision of a PUBLIC document, as an attachment. DP-043: a LEAD_REQUIRED
-   * document with the site server's download grant header, stamped for its recipient.
+   * document with the site server's download grant header, stamped for its recipient. DP-040: a
+   * MEMBERS_ONLY document with the member session cookie, stamped for the member.
    */
   @Get("documents/:id/file")
   async documentFile(
@@ -184,5 +186,23 @@ export class PublicCatalogController {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Cross-Origin-Resource-Policy", "same-site");
     res.end(file.data);
+  }
+}
+
+/**
+ * DP-040 (ADR-037 D8): the member-only documents the signed-in member of the site may open
+ * (site proxy keys only; 401 without a member session, an empty list while the membership is not
+ * ACTIVE). The files themselves come from `GET /api/v1/public/catalog/documents/:id/file`.
+ */
+@Controller("api/v1/auth/member")
+export class MemberDocumentsController {
+  constructor(@Inject(PublicCatalogService) private readonly catalog: PublicCatalogService) {}
+
+  @Get("documents")
+  documents(
+    @Ctx() ctx: RequestContext,
+    @Query("locale") locale?: string,
+  ): Promise<MemberDocumentListResponse> {
+    return this.catalog.memberDocuments(ctx, locale);
   }
 }

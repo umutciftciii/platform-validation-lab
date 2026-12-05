@@ -419,6 +419,51 @@ body {
   font-size: 1.0625rem;
 }
 
+/* DP-039: the member area link — quiet text in the bar (wide screens), a full row in the menu. */
+.site-nav-member {
+  display: none;
+  height: 40px;
+  align-items: center;
+  padding-inline: 0.7rem;
+  border-radius: 5px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.site-nav-member:hover,
+.site-nav-member:focus-visible {
+  text-decoration: underline;
+  text-decoration-color: var(--color-amber);
+  text-underline-offset: 0.3em;
+}
+
+.site-nav-member-wide {
+  display: flex;
+  width: 100%;
+  height: 48px;
+  justify-content: center;
+  font-size: 1rem;
+}
+
+/* DP-039: the same link in the minimal catalogue header (no published navigation), every width. */
+.site-nav-member-minimal {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.site-nav-member-minimal:hover,
+.site-nav-member-minimal:focus-visible {
+  text-decoration: underline;
+  text-decoration-color: var(--color-amber);
+  text-underline-offset: 0.3em;
+}
+
 @media (hover: hover) {
   .site-nav-link:hover::after,
   .site-menu-link:hover::after {
@@ -902,6 +947,10 @@ button.site-nav-link {
   }
 
   .site-nav-end > .site-nav-contact {
+    display: inline-flex;
+  }
+
+  .site-nav-end > .site-nav-member {
     display: inline-flex;
   }
 
@@ -3879,4 +3928,112 @@ select.tp-contact-input {
   .dp-cookie-actions {
     grid-template-columns: repeat(3, auto);
   }
+}
+
+/* DP-039 (ADR-037): the member area — the contact form's fields and notes, one column for the
+   short forms (sign in, forgot, reset), and the account page's sections. */
+.member-page {
+  max-width: 46rem;
+  margin-inline: auto;
+  padding-top: clamp(1.5rem, 4vw, 2.5rem);
+}
+
+.member-page-title {
+  font-size: clamp(1.75rem, 4vw, 2.75rem);
+  font-weight: 500;
+  font-stretch: 115%;
+  line-height: 1.08;
+}
+
+.member-page-intro {
+  margin-top: 0.9rem;
+  margin-bottom: 1.75rem;
+  color: var(--color-steel);
+  line-height: 1.55;
+}
+
+@media (min-width: 560px) {
+  .member-fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.member-hint {
+  color: rgb(163 178 193 / 0.85);
+  font-size: var(--type-small);
+  line-height: 1.45;
+}
+
+.member-error {
+  margin-top: 1rem;
+}
+
+.member-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin-top: 1.25rem;
+  color: var(--color-steel);
+  font-size: var(--type-small);
+}
+
+.member-check {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  color: var(--color-glass);
+}
+
+.member-check input {
+  margin-top: 0.2rem;
+  accent-color: var(--color-amber);
+}
+
+.member-section {
+  margin-top: 2rem;
+}
+
+.member-section-title {
+  margin-bottom: 0.25rem;
+  font-size: var(--type-subtitle);
+  font-weight: 500;
+}
+
+.member-status {
+  display: inline-flex;
+  margin-top: 0.5rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgb(237 243 247 / 0.25);
+  font-size: var(--type-small);
+}
+
+.member-status[data-status="ACTIVE"] {
+  box-shadow: inset 0 0 0 1px rgb(74 222 128 / 0.6);
+}
+
+.member-status[data-status="SUSPENDED"] {
+  box-shadow: inset 0 0 0 1px rgb(248 113 113 / 0.6);
+}
+
+.member-documents {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.member-documents li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgb(237 243 247 / 0.1);
+  list-style: none;
+}
+
+.member-signout {
+  margin-top: 2rem;
 }
