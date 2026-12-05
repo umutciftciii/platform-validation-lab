@@ -145,6 +145,10 @@ export const taxonomy: Messages["catalog"]["taxonomy"] = {
     unitLabel: "{label} birimi",
     testMethodLabel: "{label} test yöntemi",
     testMethodPlaceholder: "Test yöntemi",
+    // DP-464 (ADR-038)
+    membersOnly: "Yalnız üyeler",
+    membersOnlyHint:
+      "Public sitede yalnızca üyeliği aktif olan, giriş yapmış üyelere gösterilir; ziyaretçiler yalnızca başka değerler olduğunu görür. Bir sonraki yayınla geçerli olur.",
     removeTypical: "Tipik değeri kaldır: {name}",
     removeValue: "Değeri kaldır: {name}",
   },

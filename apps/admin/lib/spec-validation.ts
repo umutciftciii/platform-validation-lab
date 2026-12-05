@@ -45,6 +45,8 @@ export interface Draft {
   bool: "" | "true" | "false";
   unit: string;
   testMethod: string;
+  /** DP-464 (ADR-038): shown on the public site only to members with an ACTIVE membership. */
+  membersOnly: boolean;
 }
 
 /** The value a draft stands for, or a client-side shape problem (empty / not a number). */

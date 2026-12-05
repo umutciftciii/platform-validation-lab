@@ -231,6 +231,7 @@ export const specs = (empty = false) => ({
           value: { type: "RANGE", min: 5.5, max: 7.25, minExclusive: false, maxExclusive: true },
           unit: "mm²/s",
           testMethod: "ASTM D445",
+          membersOnly: false,
           updatedAt: AT,
         },
         {
@@ -239,6 +240,7 @@ export const specs = (empty = false) => ({
           value: { type: "NUMBER", number: 1234.5 },
           unit: "mm²/s",
           testMethod: null,
+          membersOnly: false,
           updatedAt: AT,
         },
         {
@@ -247,6 +249,7 @@ export const specs = (empty = false) => ({
           value: { type: "BOOLEAN", boolean: false },
           unit: null,
           testMethod: null,
+          membersOnly: false,
           updatedAt: AT,
         },
       ],

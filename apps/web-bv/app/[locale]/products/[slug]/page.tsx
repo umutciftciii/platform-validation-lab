@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { connection } from "next/server";
 import { cache, Suspense } from "react";
 
@@ -15,6 +16,7 @@ import { catalogLocale } from "@/lib/catalog-locale";
 import { dictionary, formatDate, formatNumber, interpolate, plural } from "@/lib/i18n";
 import { documentLang, documentLanguageName, showsDocumentLanguage } from "@/lib/document-language";
 import { localizeHref, type RouteLocale } from "@/lib/locale-routing";
+import { memberTokenFrom } from "@/lib/member-paths";
 import { noindexMetadata, pageMetadata, siteSeo } from "@/lib/seo";
 import {
   documentHref,
@@ -27,8 +29,14 @@ import {
 } from "@/lib/catalog-api";
 import type { PublicCrossReference, PublicDocument } from "@dream/contracts";
 
-/** ML-8c: one read per request and language (metadata and page share it). */
-const product = cache((slug: string, locale: RouteLocale) => getProduct(slug, locale));
+/**
+ * ML-8c: one read per request and language (metadata and page share it). DP-464: with the
+ * visitor's own member session cookie, so an ACTIVE member gets the members-only values (the API
+ * decides; the page is rendered per request and never cached).
+ */
+const product = cache(async (slug: string, locale: RouteLocale) =>
+  getProduct(slug, locale, undefined, memberTokenFrom((await headers()).get("cookie"))),
+);
 const alternates = cache((locale: RouteLocale, slug: string) => productAlternates(locale, slug));
 
 /**
@@ -160,6 +168,10 @@ async function ProductDetail({ params }: { params: PageProps<"/[locale]/products
         related={related}
         links={links}
         locale={locale}
+        memberLinks={{
+          signIn: `/${locale}/account/sign-in?next=${encodeURIComponent(`/${locale}/products/${p.slug}`)}`,
+          register: `/${locale}/account/register`,
+        }}
         extras={
           <>
             {docs.ok && docs.data.length ? <Documents slug={slug} locale={locale} items={docs.data} /> : null}

@@ -16562,6 +16562,138 @@ describe("DP-039/DP-040 customer membership: registration, sign-in, admin decisi
     expect(comLogin.body.access).toBe(false);
   });
 
+  it("DP-464: members-only specification values reach only an ACTIVE member of the site (ADR-038)", async () => {
+    /** The public product of a site server, with or without a member session cookie. */
+    const productAs = async (
+      pslug: string,
+      opts: { cookie?: string; site?: "bv" | "com" } = {},
+    ) => {
+      const headers: Record<string, string> = {
+        "x-dp-proxy-key": KEY[opts.site ?? "bv"],
+        "x-dp-client-ip": freshIp(),
+      };
+      if (opts.cookie) headers["cookie"] = `__Host-dp_member_session=${opts.cookie}`;
+      const res = await fetch(`${base}/api/v1/public/catalog/products/${pslug}`, { headers });
+      const text = await res.text();
+      return {
+        status: res.status,
+        cacheControl: res.headers.get("cache-control"),
+        text,
+        body: JSON.parse(text),
+      };
+    };
+    const id = await completeProduct("p464", "MEMB-464");
+    const saved = await pm.post(`/products/${id}/specs`, {
+      version: await version(id),
+      values: [
+        {
+          definitionId: kvDef,
+          value: { type: "NUMBER", number: 6.12 },
+          unit: "mm²/s",
+          testMethod: "ASTM D445",
+        },
+        {
+          definitionId: kvDef,
+          basis: "TYPICAL",
+          value: { type: "NUMBER", number: 6.43 },
+          unit: "mm²/s",
+          testMethod: "ASTM D445",
+          membersOnly: true,
+        },
+      ],
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(
+      saved.body.values
+        .map((v: { basis: string; membersOnly: boolean }) => [v.basis, v.membersOnly])
+        .sort(),
+    ).toEqual([
+      ["SPECIFICATION", false],
+      ["TYPICAL", true],
+    ]);
+    const audit = await lastAuditOf("catalog.spec_values_saved", id);
+    expect((audit?.metadata as { membersOnly: string[] }).membersOnly).toEqual(["kv100:typical"]);
+    await publishOn(id, BV, bvPublisher);
+    await publishOn(id, COM, comPublisher);
+    // The snapshot flags only the members-only value; a public one keeps its pre-DP-464 shape.
+    const pub = await owner.productPublication.findUniqueOrThrow({
+      where: { productId_siteId: { productId: id, siteId: BV } },
+    });
+    const specs = (pub.snapshot as { specs: Record<string, unknown>[] }).specs;
+    expect(specs.find((x) => x["basis"] === "SPECIFICATION")).not.toHaveProperty("membersOnly");
+    expect(specs.find((x) => x["basis"] === "TYPICAL")).toMatchObject({ membersOnly: true });
+
+    // A visitor: the public value only, a count of the others, never the value or the flag.
+    const visitor = await productAs("memb-464");
+    expect(visitor.status).toBe(200);
+    expect(visitor.cacheControl).toBe("no-store");
+    expect(visitor.body.product.specs).toHaveLength(1);
+    expect(visitor.body.product.specs[0]).toMatchObject({ basis: "SPECIFICATION" });
+    expect(visitor.body.product.membersOnlySpecs).toBe(1);
+    expect(visitor.text).not.toContain("6.43");
+    expect(visitor.text).not.toContain('"membersOnly":true');
+    // The list never carries values; the product still has technical data.
+    const list = await fetch(`${base}/api/v1/public/catalog/products`, {
+      headers: { "x-dp-proxy-key": KEY.bv, "x-dp-client-ip": freshIp() },
+    });
+    const listText = await list.text();
+    expect(listText).not.toContain("6.43");
+    expect(
+      JSON.parse(listText).items.find((x: { slug: string }) => x.slug === "memb-464"),
+    ).toMatchObject({ hasTechnicalData: true });
+
+    // The ACTIVE member of BV: every value, the members-only one flagged.
+    expect((await membershipOf(EMAIL)).status).toBe("ACTIVE");
+    const active = await productAs("memb-464", { cookie });
+    expect(active.cacheControl).toBe("no-store");
+    expect(active.body.product.membersOnlySpecs).toBe(0);
+    expect(active.body.product.specs).toHaveLength(2);
+    expect(
+      active.body.product.specs.find((x: { basis: string }) => x.basis === "TYPICAL"),
+    ).toMatchObject({ membersOnly: true, value: { type: "NUMBER", number: 6.43 } });
+
+    // The same session on Corporate (its membership waits) and a forged session: nothing.
+    const onCom = await productAs("memb-464", { cookie, site: "com" });
+    expect(onCom.status).toBe(200);
+    expect(onCom.text).not.toContain("6.43");
+    expect(onCom.body.product.membersOnlySpecs).toBe(1);
+    const forged = await productAs("memb-464", { cookie: randomBytes(32).toString("base64url") });
+    expect(forged.text).not.toContain("6.43");
+
+    // Suspended: nothing; reopened: every value again.
+    let row = await membershipOf(EMAIL);
+    expect(
+      (
+        await adminMembers(root, "POST", `/${membershipId}/suspend`, {
+          version: row.version,
+          reason: "DP-464 check",
+        })
+      ).status,
+    ).toBe(200);
+    const suspended = await productAs("memb-464", { cookie });
+    expect(suspended.text).not.toContain("6.43");
+    expect(suspended.body.product.membersOnlySpecs).toBe(1);
+    row = await membershipOf(EMAIL);
+    expect(
+      (
+        await adminMembers(root, "POST", `/${membershipId}/reopen`, {
+          version: row.version,
+          reason: "DP-464 check done",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await productAs("memb-464", { cookie })).body.product.specs).toHaveLength(2);
+
+    // Existing products stay public: no flag in their snapshot, nothing hidden.
+    const older = await owner.productPublication.findUniqueOrThrow({
+      where: { productId_siteId: { productId: P["p1"] as string, siteId: BV } },
+    });
+    expect(JSON.stringify(older.snapshot)).not.toContain("membersOnly");
+    const leadA = await productAs(slug);
+    expect(leadA.body.product.membersOnlySpecs).toBe(0);
+    expect(leadA.body.product.specs).toHaveLength(1);
+  });
+
   it("enforces the rules in the database for dp_app (row-level security, guards)", async () => {
     // No context: nothing is visible or writable.
     expect(await asApp.customerMembership.count()).toBe(0);

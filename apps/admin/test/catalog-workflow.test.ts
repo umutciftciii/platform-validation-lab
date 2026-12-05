@@ -45,6 +45,7 @@ const blank: Draft = {
   bool: "",
   unit: "mm²/s",
   testMethod: "",
+  membersOnly: false,
 };
 const server: ProductValidation = {
   ok: false,
@@ -117,6 +118,15 @@ describe("live specification validation (unsaved values)", () => {
       "required_missing@spec:kv100",
       "too_precise@spec:kv100:typical",
     ]);
+  });
+
+  it("DP-464: switching a value to members only is an unsaved change; it never blocks a save", () => {
+    const a = { "d-kv": { ...blank, on: true, number: "6.1" } };
+    const b = { "d-kv": { ...blank, on: true, number: "6.1", membersOnly: true } };
+    expect(draftsDiffer(a, b)).toBe(true);
+    expect(liveValidation([KV], b, { ok: true, blocking: [], warnings: [] }).blocking).toEqual(
+      liveValidation([KV], a, { ok: true, blocking: [], warnings: [] }).blocking,
+    );
   });
 
   it("knows when the form differs from the saved values", () => {
