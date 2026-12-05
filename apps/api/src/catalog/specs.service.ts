@@ -308,6 +308,7 @@ export class SpecsService {
         value: valueData(v),
         unit: v.unit,
         testMethod: v.testMethod,
+        membersOnly: v.membersOnly,
         updatedAt: v.updatedAt.toISOString(),
       })),
       validation: validateProductData({ definitions: defs.map(toRule), values: checks, images }),
@@ -385,12 +386,22 @@ export class SpecsService {
         };
         const changed: string[] = [];
         for (const v of input.values) {
-          const cols = { ...columnsOf(v.value), unit: v.unit, testMethod: v.testMethod };
+          const cols = {
+            ...columnsOf(v.value),
+            unit: v.unit,
+            testMethod: v.testMethod,
+            membersOnly: v.membersOnly,
+          };
           const prev = had.get(slot(v.definitionId, v.basis));
+          // DP-464: the members-only flag is part of the value (a change is a change).
           const same =
             prev &&
-            JSON.stringify({ ...valueData(prev), u: prev.unit, t: prev.testMethod }) ===
-              JSON.stringify({ ...v.value, u: v.unit, t: v.testMethod });
+            JSON.stringify({
+              ...valueData(prev),
+              u: prev.unit,
+              t: prev.testMethod,
+              m: prev.membersOnly,
+            }) === JSON.stringify({ ...v.value, u: v.unit, t: v.testMethod, m: v.membersOnly });
           if (same) continue;
           changed.push(label(v.definitionId, v.basis));
           await tx.productSpecValue.upsert({
@@ -414,6 +425,10 @@ export class SpecsService {
           metadata: {
             changed,
             removed: removed.map((v) => label(v.definitionId, v.basis)),
+            // DP-464: which values are members only after the save (labels, never the values).
+            membersOnly: input.values
+              .filter((v) => v.membersOnly)
+              .map((v) => label(v.definitionId, v.basis)),
             version: input.version + 1,
           },
         });

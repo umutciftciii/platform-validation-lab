@@ -172,6 +172,11 @@ export const SpecValueInputSchema = z.strictObject({
   value: SpecValueDataSchema,
   unit: UnitSchema.nullable().default(null),
   testMethod: TestMethodSchema.nullable().default(null),
+  /**
+   * DP-464 (ADR-038): shown only to signed-in members whose membership on the site is ACTIVE;
+   * visitors never receive the value (API, HTML, metadata). Default: public.
+   */
+  membersOnly: z.boolean().default(false),
 });
 export type SpecValueInput = z.input<typeof SpecValueInputSchema>;
 
@@ -193,6 +198,8 @@ export const SpecValueSchema = z.strictObject({
   value: SpecValueDataSchema,
   unit: z.string().nullable(),
   testMethod: z.string().nullable(),
+  /** DP-464: members only (ADR-038). */
+  membersOnly: z.boolean(),
   updatedAt: IsoDate,
 });
 export type SpecValue = z.infer<typeof SpecValueSchema>;

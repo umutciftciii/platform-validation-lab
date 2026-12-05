@@ -263,7 +263,13 @@ export class PublicCatalogService {
     });
     const s = row ? this.parse(row, locale) : null;
     if (!row || !s) throw new ApiError("NOT_FOUND");
-    return { product: toPublicProduct(s, row.publishedAt.toISOString()) };
+    // DP-464 (ADR-038): members-only values only for a member session of this site whose
+    // membership is ACTIVE; asked only when the snapshot holds such a value. Every response of
+    // the API is `Cache-Control: no-store`, so a member's view is never shared.
+    const member = s.specs.some((x) => x.membersOnly)
+      ? await this.members.isActive(ctx, site.siteId)
+      : false;
+    return { product: toPublicProduct(s, row.publishedAt.toISOString(), { member }) };
   }
 
   /** A public image variant: only when a live publication of this site shows the image. */

@@ -168,6 +168,15 @@ export const nl: Dictionary = {
     unavailableTitle: "Dit product is op dit moment niet beschikbaar",
     unavailableText: "Probeer het over een moment opnieuw of ga terug naar {all}.",
     allProducts: "alle producten",
+    // DP-464 (ADR-038): members-only specification values.
+    membersOnlyBadge: "Leden",
+    membersOnlyHidden: {
+      one: "{count} extra technische waarde is beschikbaar voor goedgekeurde leden.",
+      other: "{count} extra technische waarden zijn beschikbaar voor goedgekeurde leden.",
+    },
+    membersOnlySignIn: "Inloggen",
+    membersOnlyRegister: "Lid worden",
+    membersOnlyNote: "Waarden met „Leden” worden alleen gedeeld met goedgekeurde leden.",
   },
 
   spec: {

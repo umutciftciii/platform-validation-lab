@@ -979,6 +979,8 @@ model ProductSpecValue {
   booleanValue      Boolean?
   unit              String?        @db.VarChar(32)
   testMethod        String?        @db.VarChar(64)
+  /// DP-464 (ADR-038): shown only to members whose membership on the site is ACTIVE; false = public.
+  membersOnly       Boolean        @default(false)
   createdAt         DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime       @updatedAt @db.Timestamptz(3)
 

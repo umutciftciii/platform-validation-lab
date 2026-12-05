@@ -450,6 +450,7 @@ export class CatalogTranslationsService {
         value: valueData(v),
         unit: v.unit,
         testMethod: v.testMethod,
+        membersOnly: v.membersOnly,
       })),
       specTexts: textRows.specTexts,
       images: images.map((i) => ({ id: i.id, isCover: i.isCover, ...displaySize(i.variants) })),

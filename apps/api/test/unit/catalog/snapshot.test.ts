@@ -346,3 +346,28 @@ describe("ML-8a buildSnapshotV2", () => {
     }
   });
 });
+
+describe("DP-464 members-only values in the snapshot (ADR-038)", () => {
+  it("an explicit false writes exactly the pre-DP-464 JSON (unchanged products publish the same)", () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      const s = scenario(seed);
+      const plain = buildSnapshotV2(inputOf(s));
+      const withFalse = buildSnapshotV2(
+        inputOf(s, { specs: inputOf(s).specs.map((x) => ({ ...x, membersOnly: false })) }),
+      );
+      expect(JSON.stringify(withFalse), `seed ${seed}`).toBe(JSON.stringify(plain));
+      expect(JSON.stringify(plain)).not.toContain("membersOnly");
+    }
+  });
+
+  it("flags only the members-only value; the language view carries the flag", () => {
+    let s = scenario(1);
+    for (let seed = 2; inputOf(s).specs.length < 2; seed++) s = scenario(seed);
+    const specs = inputOf(s).specs.map((x, i) => ({ ...x, membersOnly: i === 0 }));
+    const snap = buildSnapshotV2(inputOf(s, { specs }));
+    expect(snap.specs.filter((x) => x.membersOnly === true)).toHaveLength(1);
+    expect(snap.specs.filter((x) => !("membersOnly" in x))).toHaveLength(snap.specs.length - 1);
+    const en = localizeSnapshot(snap, "en")!;
+    expect(en.specs.filter((x) => x.membersOnly === true)).toHaveLength(1);
+  });
+});

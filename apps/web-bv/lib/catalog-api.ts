@@ -17,6 +17,7 @@
  *    without its own complete text in the language is a 404, never English under a Dutch address).
  */
 import {
+  MEMBER_SESSION_COOKIE,
   PUBLIC_CATALOG_API,
   PublicCategoryListResponseSchema,
   type PublicCategory,
@@ -113,13 +114,23 @@ export async function listCategories(
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+/**
+ * The live product. DP-464 (ADR-038): `memberToken` (the visitor's own member session, when
+ * present) goes to the API as the member cookie; the API answers the members-only values only for
+ * an ACTIVE membership on this site, so the page never decides access itself.
+ */
 export async function getProduct(
   slug: string,
   locale?: string,
   config = catalogConfig(),
+  memberToken?: string,
 ): Promise<Read<PublicProduct>> {
   if (!SLUG.test(slug) || slug.length > 120) return { ok: false, reason: "not_found" };
-  const res = await get(`/products/${slug}${localeParam(locale)}`, config);
+  const res = await get(
+    `/products/${slug}${localeParam(locale)}`,
+    config,
+    memberToken ? { Cookie: `${MEMBER_SESSION_COOKIE}=${memberToken}` } : {},
+  );
   if (res?.status === 404) return { ok: false, reason: "not_found" };
   if (!res || !res.ok) return { ok: false, reason: "unavailable" };
   const parsed = PublicProductResponseSchema.safeParse(await res.json().catch(() => null));

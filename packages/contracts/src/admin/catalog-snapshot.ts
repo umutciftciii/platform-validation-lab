@@ -54,6 +54,12 @@ export const PublishedSnapshotV1Schema = z.strictObject({
         value: SpecValueDataSchema,
         unit: z.string().nullable(),
         testMethod: z.string().nullable(),
+        /**
+         * DP-464 (ADR-038): present (true) only on a members-only value; absent means public, so
+         * every snapshot taken before DP-464 reads as public and an unchanged product publishes
+         * the same JSON as before.
+         */
+        membersOnly: z.literal(true).optional(),
       }),
     )
     .max(500),
@@ -120,6 +126,8 @@ export const PublishedSnapshotV2Schema = z
           value: SpecValueDataSchema,
           unit: z.string().nullable(),
           testMethod: z.string().nullable(),
+          /** DP-464: true only on a members-only value (absent: public). */
+          membersOnly: z.literal(true).optional(),
         }),
       )
       .max(500),
@@ -267,6 +275,7 @@ export function localizeSnapshot(s: StoredSnapshot, locale: string): PublishedSn
       value: x.value,
       unit: x.unit,
       testMethod: x.testMethod,
+      ...(x.membersOnly ? { membersOnly: true as const } : {}),
     })),
     images: s.images.map((i) => ({
       id: i.id,

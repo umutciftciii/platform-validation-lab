@@ -173,6 +173,15 @@ export const en = {
     unavailableTitle: "This product is not available right now",
     unavailableText: "Please try again in a moment, or go back to {all}.",
     allProducts: "all products",
+    // DP-464 (ADR-038): members-only specification values.
+    membersOnlyBadge: "Members",
+    membersOnlyHidden: {
+      one: "{count} further technical value is available to approved members.",
+      other: "{count} further technical values are available to approved members.",
+    },
+    membersOnlySignIn: "Sign in",
+    membersOnlyRegister: "Become a member",
+    membersOnlyNote: "Values marked “Members” are shared with approved members only.",
   },
 
   /** Specification values (DP-156): words only; numbers, units and signs stay as specified. */

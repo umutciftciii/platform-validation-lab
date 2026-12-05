@@ -50,6 +50,7 @@ function initialDraft(
     bool: val?.type === "BOOLEAN" ? (val.boolean ? "true" : "false") : "",
     unit: v?.unit ?? def.units[0] ?? "",
     testMethod: v?.testMethod ?? "",
+    membersOnly: v?.membersOnly ?? false,
   };
 }
 
@@ -167,7 +168,7 @@ export function SpecEditor({
           );
           return;
         }
-        values.push(v);
+        values.push({ ...v, membersOnly: d.membersOnly });
       }
     }
     setPending(true);
@@ -506,6 +507,22 @@ function ValueEditor({
                 <option key={m} value={m} />
               ))}
             </datalist>
+          </label>
+          <label
+            className="flex h-10 items-center gap-2 text-sm text-ink-2"
+            title={t("catalog.taxonomy.specEditor.membersOnlyHint")}
+          >
+            <input
+              type="checkbox"
+              checked={d.membersOnly}
+              onChange={(e) => onChange({ membersOnly: e.currentTarget.checked })}
+              aria-describedby={`${base}-members-hint`}
+              className="h-4 w-4 accent-petrol"
+            />
+            <span>{t("catalog.taxonomy.specEditor.membersOnly")}</span>
+            <span id={`${base}-members-hint`} className="sr-only">
+              {t("catalog.taxonomy.specEditor.membersOnlyHint")}
+            </span>
           </label>
           {!readOnly ? (
             <button
