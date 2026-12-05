@@ -5,7 +5,8 @@ import { MediaModule } from "../media/media.module.js";
 import { CatalogController } from "./catalog.controller.js";
 import { CatalogService } from "./catalog.service.js";
 import { DocumentStampers } from "./document-delivery.js";
-import { LEAD_WATERMARK_STAMPER } from "./watermark.js";
+import { LEAD_WATERMARK_STAMPER, MEMBER_WATERMARK_STAMPER } from "./watermark.js";
+import { MembersModule } from "../iam/member/members.module.js";
 import { DocumentsController } from "./documents.controller.js";
 import { DocumentsService } from "./documents.service.js";
 import { ImagesService } from "./images.service.js";
@@ -14,7 +15,11 @@ import { SpecsService } from "./specs.service.js";
 import { PublicCatalogService } from "./public-catalog.service.js";
 import { CatalogTranslationsController } from "./translations.controller.js";
 import { CatalogTranslationsService } from "./translations.service.js";
-import { PublicCatalogController, WorkflowController } from "./workflow.controller.js";
+import {
+  MemberDocumentsController,
+  PublicCatalogController,
+  WorkflowController,
+} from "./workflow.controller.js";
 import { WorkflowService } from "./workflow.service.js";
 import { GlobalCatalogService } from "./global-catalog.service.js";
 import { CrossReferencesController } from "./xrefs.controller.js";
@@ -34,12 +39,13 @@ import { ProposalsService } from "./proposals.service.js";
 // audit); files through the MediaModule's storage. This module never holds the unscoped Prisma
 // client.
 @Module({
-  imports: [IamModule, MediaModule, LeadsModule],
+  imports: [IamModule, MediaModule, LeadsModule, MembersModule],
   controllers: [
     CatalogController,
     SpecsImagesController,
     WorkflowController,
     PublicCatalogController,
+    MemberDocumentsController,
     DocumentsController,
     CrossReferencesController,
     ProposalsController,
@@ -65,6 +71,8 @@ import { ProposalsService } from "./proposals.service.js";
       useFactory: () => {
         const stampers = new DocumentStampers();
         stampers.register("LEAD_REQUIRED", LEAD_WATERMARK_STAMPER);
+        // DP-040 (ADR-037 D8): member-only documents, stamped for the member.
+        stampers.register("MEMBERS_ONLY", MEMBER_WATERMARK_STAMPER);
         return stampers;
       },
     },

@@ -5768,6 +5768,7 @@ describe("RBAC-1a: admin screens in the staff session", () => {
       "seo",
       "companyReview",
       "leads",
+      "members",
       "crm",
       "sites",
       "staff",

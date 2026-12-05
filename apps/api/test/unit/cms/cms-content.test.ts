@@ -397,6 +397,7 @@ describe("news articles (DP-020)", () => {
     expect(cmsSlugOfPath("/news/market-update")).toBe("market-update");
     expect(cmsSlugOfPath("/about-us")).toBe("about-us");
     expect(CMS_RESERVED_SLUGS).toContain("news");
+    expect(CmsSlugSchema.safeParse("account").success).toBe(false); // DP-039 member area
     expect(CmsSlugSchema.safeParse("news").success).toBe(false);
     expect(cmsIsArticle({ kind: "TEMPLATE", templateKey: "article" })).toBe(true);
     expect(cmsIsArticle({ kind: "TEMPLATE", templateKey: "standard" })).toBe(false);

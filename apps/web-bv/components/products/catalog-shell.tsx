@@ -166,14 +166,20 @@ function MinimalHeader({
             priority
           />
         </Link>
-        {languages?.length ? (
-          <LanguageSelector
-            options={languages}
-            ui={ui}
-            variant="dropdown"
-            className="site-nav-languages"
-          />
-        ) : null}
+        <div className="flex items-center gap-4">
+          {languages?.length ? (
+            <LanguageSelector
+              options={languages}
+              ui={ui}
+              variant="dropdown"
+              className="site-nav-languages"
+            />
+          ) : null}
+          {/* DP-039: the member area stays reachable while the published navigation is missing. */}
+          <a href={localizeHref(locale, "/account")} className="site-nav-member-minimal">
+            {ui.memberArea}
+          </a>
+        </div>
       </div>
     </header>
   );

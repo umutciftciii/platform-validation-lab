@@ -16,6 +16,8 @@
  *  - `cookies` (COOKIE-1): `/<l>/cookies` where the site's cookie policy may be shown in that
  *    language (published; a draft wording locally and on staging only).
  *  - `document-request` (DP-220): `/<l>/products/<slug>/documents/<uuid>`.
+ *  - `account` (DP-039): `/<l>/account` and its pages (`ACCOUNT_PAGES`): the member area, app
+ *    pages (no CMS page can take the slug `account`).
  *  - `unprefixed`: one of the forms above without a prefix (`/about-us`, `/products/x`,
  *    `/privacy`): one 301 to the same address under `/en` (query kept). Never a database row.
  *  - `legacy` (DP-212): any other address the old site may have used (`/tr/…`, `/index.html`,
@@ -79,6 +81,9 @@ export function privacyLocalesOf(registry: LegalTextRegistry): readonly RouteLoc
   return routeLocales().filter((l) => legalTextsFor(l, registry) !== null);
 }
 
+/** DP-039 (ADR-037): the member area's pages under `/<l>/account/`. */
+export const ACCOUNT_PAGES: readonly string[] = ["sign-in", "register", "verify", "forgot", "reset"];
+
 /** At most this many redirects are followed to find the final address of a chain. */
 export const MAX_HOPS = 4;
 
@@ -91,6 +96,7 @@ export type ProxyRoute =
   | { kind: "cookies"; locale: RouteLocale }
   | { kind: "content"; locale: RouteLocale; rest: string }
   | { kind: "document-request"; locale: RouteLocale; slug: string; id: string }
+  | { kind: "account"; locale: RouteLocale }
   | { kind: "unprefixed"; rest: string }
   | { kind: "legacy"; locale: RouteLocale }
   | { kind: "not-found"; locale: RouteLocale };
@@ -103,12 +109,19 @@ type OwnForm =
   | { kind: "cookies" }
   | { kind: "content" }
   | { kind: "document-request"; slug: string; id: string }
+  | { kind: "account" }
   | { kind: "malformed" }
   | null;
 
 function ownForm(rest: string): OwnForm {
   if (rest === "/") return { kind: "home" };
   const parts = rest.split("/").slice(1);
+  // DP-039: the member area (app pages); any other address below it is none.
+  if (parts[0] === "account") {
+    if (parts.length === 1) return { kind: "account" };
+    if (parts.length === 2 && ACCOUNT_PAGES.includes(parts[1] ?? "")) return { kind: "account" };
+    return { kind: "malformed" };
+  }
   if (parts.length === 1) {
     const [slug = ""] = parts;
     if (slug === "privacy") return { kind: "privacy" };
@@ -164,6 +177,8 @@ export function classifyPath(pathname: string): ProxyRoute {
         return { kind: "content", locale, rest };
       case "document-request":
         return { kind: "document-request", locale, slug: form.slug, id: form.id };
+      case "account":
+        return { kind: "account", locale };
       case "malformed":
         return { kind: "not-found", locale };
     }
@@ -328,6 +343,9 @@ export async function step(
       return (await deps.cookiePolicyPublished(locale))
         ? { action: "next" }
         : { action: "not-found", locale };
+    case "account":
+      // DP-039: the member pages decide themselves (signed in or not); never a CMS lookup.
+      return { action: "next" };
     case "document-request": {
       if (!CATALOGUE_LOCALES().includes(locale)) return { action: "not-found", locale };
       // DP-220: the lead form of a requestable document (metadata read only, no file access).

@@ -41,6 +41,8 @@ export type SiteNavContent = Omit<ReturnType<typeof siteNavUi>, "homeHref"> & {
   /** Shown on phones and tablets only when JavaScript is off: real destinations only. */
   noScriptLinks: (SiteNavItem & { href: string })[];
   pendingNote: string;
+  /** DP-039: the member area of the page's language (sign in, or the account when signed in). */
+  memberHref: string;
   /**
    * ML-7 (ADR-028 D3/D7): the language selector — every language of the site, a language that is
    * not public without a link ("coming soon"). Missing only where no language is known.

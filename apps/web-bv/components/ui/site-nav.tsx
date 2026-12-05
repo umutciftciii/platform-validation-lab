@@ -366,6 +366,11 @@ export default function SiteNav({ content: NAV }: { content: SiteNavContent }) {
         <div className="site-nav-end">
           <Languages content={NAV} variant="dropdown" className="site-nav-languages" />
 
+          {/* DP-039: the member area (sign in, register, account). */}
+          <a href={NAV.memberHref} className="site-nav-member">
+            {NAV.memberArea}
+          </a>
+
           {NAV.contact ? (
             <NavLink
               pendingNote={NAV.pendingNote}
@@ -405,6 +410,11 @@ export default function SiteNav({ content: NAV }: { content: SiteNavContent }) {
                   </a>
                 </li>
               ))}
+            <li>
+              <a href={NAV.memberHref} className="site-nav-link">
+                {NAV.memberArea}
+              </a>
+            </li>
             {NAV.noScriptLinks.map((item) => (
               <li key={item.label}>
                 <a
@@ -469,6 +479,9 @@ export default function SiteNav({ content: NAV }: { content: SiteNavContent }) {
               onPending={showNotice}
             />
           ) : null}
+          <a href={NAV.memberHref} className="site-nav-member site-nav-member-wide" onClick={closeMenu}>
+            {NAV.memberArea}
+          </a>
           <Languages
             content={NAV}
             variant="list"

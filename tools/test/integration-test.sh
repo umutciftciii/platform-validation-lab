@@ -27,7 +27,11 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$ROOT/infra/docker/lib.sh"
 cd "$ROOT"
 
-RUNNER_MEM="${INTEGRATION_RUNNER_MEM:-1536m}"
+# DP-039: the API build (tsc) needs more than 1 GiB of heap since the customer membership models,
+# and the whole suite in one runner outgrew 2.25 GiB (OOM kill, exit 137, after the fourth file):
+# 1280 MiB heap in a 3 GiB container (overridable).
+RUNNER_MEM="${INTEGRATION_RUNNER_MEM:-3072m}"
+RUNNER_HEAP_MB="${INTEGRATION_HEAP_MB:-1280}"
 # DP-404: the test Postgres container is 640 MiB (compose.test.yaml).
 PG_MB=640
 TEST_URL="postgresql://dp_app:test-only-dp-app-password@postgres:5432/dream_platform_test?schema=public"
@@ -129,7 +133,7 @@ app_db() { awk -F= -v k="$1" '$1==k {v=$2} END {print v}' "$ROOT/.env" 2>/dev/nu
 
 info "running validate, drift check and integration tests"
 TOOLBOX_IMAGE="$DEV_IMAGE" TOOLBOX_NETWORK="${TEST_PROJECT}_default" TOOLBOX_ENV_FILE="$ENV_FILE_TMP" \
-  TOOLBOX_MEM="$RUNNER_MEM" TOOLBOX_HEAP_MB=1024 \
+  TOOLBOX_MEM="$RUNNER_MEM" TOOLBOX_HEAP_MB="$RUNNER_HEAP_MB" \
   "$ROOT/infra/docker/toolbox.sh" '
     set -e
     pnpm install --frozen-lockfile >/dev/null

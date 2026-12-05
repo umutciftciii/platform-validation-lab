@@ -114,3 +114,11 @@ export function contactFormUi(locale: string) {
   return { ...d.contactForm, select, sending, website, readPrivacyPolicy };
 }
 export type ContactFormUi = ReturnType<typeof contactFormUi>;
+
+/** DP-039: the words of the member area forms (a client component gets them as one prop). */
+export function memberUi(locale: string) {
+  const d = dictionary(locale);
+  const { select, sending, readPrivacyPolicy } = d.common;
+  return { ...d.member, select, sending, readPrivacyPolicy };
+}
+export type MemberUi = ReturnType<typeof memberUi>;

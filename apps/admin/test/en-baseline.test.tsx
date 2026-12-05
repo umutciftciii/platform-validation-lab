@@ -56,6 +56,8 @@ const TRANSLATIONS_NAV = /<li><a [^>]*href="\/translations">[\s\S]*?<\/a><\/li>/
 const LEGAL_TEXTS_NAV = /<li><a [^>]*href="\/legal-texts">[\s\S]*?<\/a><\/li>/g;
 /** CRM-1 (ADR-032): the CRM entry (companies) added since the recording. */
 const CRM_NAV = /<li><a [^>]*href="\/crm">[\s\S]*?<\/a><\/li>/g;
+/** DP-039 (ADR-037): the Members entry (customer memberships) added since the recording. */
+const MEMBERS_NAV = /<li><a [^>]*href="\/members">[\s\S]*?<\/a><\/li>/g;
 /** A1 (DP-117): Settings is ready now (no "Soon" mark); the entry is compared without it. */
 const SETTINGS_NAV = /<li><a [^>]*href="\/settings">[\s\S]*?<\/a><\/li>/g;
 /**
@@ -88,6 +90,7 @@ export function normalize(html: string): string {
       .replace(TRANSLATIONS_NAV, "")
       .replace(LEGAL_TEXTS_NAV, "")
       .replace(CRM_NAV, "")
+      .replace(MEMBERS_NAV, "")
       .replace(SETTINGS_NAV, "")
       .replace(SITES_NAV, "")
       .replace(AUDIT_NAV, "")

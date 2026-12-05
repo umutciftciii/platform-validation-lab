@@ -374,10 +374,13 @@ describe("Owner console (EN)", () => {
     // DP-391: System administration → E-mail sending, the owner's only.
     expect(hrefs(true)).toContain("/owner/email-sending");
     expect(hrefs(false)).not.toContain("/owner/email-sending");
+    expect(hrefs(true)).toContain("/members");
     const recorded = (owner: boolean) =>
       hrefs(owner).filter(
         (h) =>
           h !== "/translations" &&
+          // DP-039: the Members entry is newer than the recording (both see it).
+          h !== "/members" &&
           h !== "/owner/email-integrations" &&
           h !== "/owner/email-sending",
       );

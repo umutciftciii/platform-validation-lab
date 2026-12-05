@@ -137,6 +137,8 @@ export const DOCUMENT_SITE_STATES = [
   "served",
   /** DP-042 (ADR-016): LEAD_REQUIRED, delivered after the short form with a grant and watermark. */
   "served_on_request",
+  /** DP-040 (ADR-037): MEMBERS_ONLY, delivered to signed-in members it was opened to (watermark). */
+  "served_to_members",
   "hidden",
   "internal",
   "archived",

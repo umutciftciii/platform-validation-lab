@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import {
   COUNTRY_CODES,
   UI_FORM_SECTIONS,
+  UI_TEXT_KEY_PATTERN,
   UI_TEXT_SEED,
   XREF_PUBLIC_LABELS,
   flattenDictionary,
@@ -235,6 +236,14 @@ describe("interface texts as data (ML-ADMIN-B)", () => {
     assert.deepEqual(seed.locales["en"], flattenDictionary(en));
     assert.deepEqual(seed.locales["nl"], flattenDictionary(nl));
     assert.deepEqual(Object.keys(seed.locales).sort(), ["en", "nl"]);
+  });
+
+  it("every key fits the SiteUiText key format (the catalogue sync inserts them all)", () => {
+    // DP-039: "member.status.PENDING_APPROVAL" broke the sync on an empty database (CHECK 23514).
+    for (const locale of ["en", "nl"]) {
+      const bad = Object.keys(UI_TEXT_SEED.BV.locales[locale] ?? {}).filter((k) => !UI_TEXT_KEY_PATTERN.test(k));
+      assert.deepEqual(bad, [], locale);
+    }
   });
 
   it("the form sections are the contract's", () => {

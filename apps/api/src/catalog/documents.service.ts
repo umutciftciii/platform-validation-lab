@@ -146,7 +146,7 @@ export function siteState(input: {
   // DP-042 (ADR-016): a lead-gated document is served after the short form, with a grant.
   if (access.requires === "nothing") return "served";
   if (access.requires === "lead_grant") return "served_on_request";
-  return "awaiting_membership";
+  return "served_to_members";
 }
 
 /** ASCII fallback plus the UTF-8 name (RFC 6266). */

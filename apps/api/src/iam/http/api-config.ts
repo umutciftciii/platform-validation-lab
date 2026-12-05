@@ -12,6 +12,8 @@
  * | DP_API_TLS_CERT_FILE / _KEY_FILE  | PEM files for HTTPS (required with DP_API_REQUIRE_TLS=true)  |
  * | DP_ALLOWED_ORIGINS_{ADMIN,WEB_BV,WEB_CORPORATE} | comma-separated origins for CSRF (D4)      |
  * | DP_ADMIN_BASE_URL                 | origin of the admin app, for enrolment and reset links      |
+ * | DP_WEB_BV_BASE_URL / _CORPORATE_  | DP-039: origin of a public site for member e-mail links      |
+ * |                                   | (default: the first DP_ALLOWED_ORIGINS_<APP> entry)          |
  */
 import { readFileSync } from "node:fs";
 import { loadAuthSecrets, type AuthSecrets } from "../auth/secrets.js";
@@ -35,6 +37,8 @@ export interface ApiConfig {
   tls: TlsConfig | null;
   allowedOrigins: Readonly<Record<AuthAppValue, ReadonlySet<string>>>;
   adminBaseUrl: string;
+  /** DP-039 (ADR-037): origin of each public site, for the member verification and reset links. */
+  siteBaseUrls: Readonly<Record<"WEB_BV" | "WEB_CORPORATE", string>>;
 }
 
 export const DEFAULT_ORIGINS: Readonly<Record<AuthAppValue, readonly string[]>> = {
@@ -162,7 +166,13 @@ export function loadApiConfig(
     "DP_ADMIN_BASE_URL",
     deployEnv,
   );
-  return { deployEnv, proxyKeys, secrets, tls, allowedOrigins, adminBaseUrl };
+  const siteBaseUrls = {} as Record<"WEB_BV" | "WEB_CORPORATE", string>;
+  for (const app of ["WEB_BV", "WEB_CORPORATE"] as const) {
+    const variable = `DP_${app}_BASE_URL`;
+    const first = [...allowedOrigins[app]][0] ?? (DEFAULT_ORIGINS[app][0] as string);
+    siteBaseUrls[app] = parseOrigin(env[variable]?.trim() || first, variable, deployEnv);
+  }
+  return { deployEnv, proxyKeys, secrets, tls, allowedOrigins, adminBaseUrl, siteBaseUrls };
 }
 
 /** Nest injection token of the validated configuration. */

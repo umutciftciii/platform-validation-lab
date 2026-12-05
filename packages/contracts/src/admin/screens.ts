@@ -18,6 +18,7 @@ export const ADMIN_SCREEN_IDS = [
   "seo",
   "companyReview",
   "leads",
+  "members",
   "crm",
   "sites",
   "staff",
@@ -43,6 +44,8 @@ export const ADMIN_SCREENS: Readonly<Record<AdminScreenId, AdminScreenRule>> = {
   // may approve or request changes (product_proposal:review only).
   companyReview: { anyOf: ["product_proposal:review", "product:edit"] },
   leads: { anyOf: ["lead:read"] },
+  // DP-039 (ADR-037): customer memberships of the public sites.
+  members: { anyOf: ["membership:read"] },
   crm: { anyOf: ["crm:read"] },
   sites: { anyOf: ["site:read"] },
   staff: { anyOf: ["user:read", "role_assignment:read"] },

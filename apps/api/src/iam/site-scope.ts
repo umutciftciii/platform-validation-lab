@@ -133,6 +133,10 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   // (siteId null, platform rows) or a site's own.
   SiteUiText: { nullable: false },
   LegalTextVersion: { nullable: true },
+  // DP-039/DP-040 (ADR-037): a customer's membership of one site and the member-only documents
+  // opened to it (customer data, row-level security; reached through member-data.ts only).
+  CustomerMembership: { nullable: false },
+  MemberDocumentAccess: { nullable: false },
 };
 
 export interface RelationDef {
@@ -235,6 +239,12 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     notifications: { model: "Notification", list: true },
     notificationPreferences: { model: "NotificationPreference", list: true },
     notificationQuietPeriods: { model: "NotificationQuietPeriod", list: true },
+    // DP-039/DP-040: the customer's memberships; memberships decided and document access given
+    // or withdrawn by this staff user.
+    customerMemberships: { model: "CustomerMembership", list: true },
+    customerMembershipsDecided: { model: "CustomerMembership", list: true },
+    memberDocumentGrants: { model: "MemberDocumentAccess", list: true },
+    memberDocumentRevocations: { model: "MemberDocumentAccess", list: true },
   },
   SystemOwner: {
     user: { model: "User", list: false },
@@ -245,6 +255,8 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     owner: { model: "SystemOwner", list: false },
   },
   Site: {
+    customerMemberships: { model: "CustomerMembership", list: true },
+    memberDocumentAccess: { model: "MemberDocumentAccess", list: true },
     memberships: { model: "Membership", list: true },
     roleAssignments: { model: "RoleAssignment", list: true },
     moduleConfigurations: { model: "ModuleConfiguration", list: true },
@@ -493,6 +505,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     revisions: { model: "ProductDocumentRevision", list: true },
     sites: { model: "ProductDocumentSite", list: true },
     leadRequests: { model: "LeadDocumentRequest", list: true },
+    memberAccess: { model: "MemberDocumentAccess", list: true },
   },
   ProductDocumentRevision: {
     document: { model: "ProductDocument", list: false },
@@ -854,6 +867,20 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
   // DP-415 (ADR-034 D7): the switches' quiet periods (no API access; written by a trigger).
   NotificationQuietPeriod: {
     user: { model: "User", list: false },
+  },
+  // DP-039/DP-040 (ADR-037).
+  CustomerMembership: {
+    user: { model: "User", list: false },
+    site: { model: "Site", list: false },
+    decidedBy: { model: "User", list: false },
+    documentAccess: { model: "MemberDocumentAccess", list: true },
+  },
+  MemberDocumentAccess: {
+    site: { model: "Site", list: false },
+    membership: { model: "CustomerMembership", list: false },
+    document: { model: "ProductDocument", list: false },
+    grantedBy: { model: "User", list: false },
+    revokedBy: { model: "User", list: false },
   },
 };
 

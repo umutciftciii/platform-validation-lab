@@ -58,6 +58,8 @@ export const CMS_STANDARD_TEMPLATE = "standard";
  * the same list (migration 20261126090000_cms_s1_pages).
  */
 export const CMS_RESERVED_SLUGS: readonly string[] = [
+  // DP-039: the member area of the public sites (/<locale>/account/...).
+  "account",
   "api",
   // DP-016: the media library files of both sites (/cms-media/<site>/<id>/<size>.<ext>).
   "cms-media",

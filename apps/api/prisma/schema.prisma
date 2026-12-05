@@ -210,6 +210,12 @@ model User {
   crmCalendarConnectionsOwned CrmCalendarConnection[]       @relation("CrmCalendarConnectionOwner")
   crmCalendarConnectionsEnded CrmCalendarConnection[]       @relation("CrmCalendarConnectionDisconnectedBy")
   crmCalendarOAuthStates      CrmCalendarOAuthState[]
+  // DP-039 (ADR-037): the customer's own memberships of public sites, and the staff decisions on
+  // customer memberships and member document access.
+  customerMemberships         CustomerMembership[]         @relation("CustomerMembershipUser")
+  customerMembershipsDecided  CustomerMembership[]         @relation("CustomerMembershipDecidedBy")
+  memberDocumentGrants        MemberDocumentAccess[]       @relation("MemberDocumentAccessGrantedBy")
+  memberDocumentRevocations   MemberDocumentAccess[]       @relation("MemberDocumentAccessRevokedBy")
 
   @@index([kind, status])
 }
@@ -297,6 +303,9 @@ model Site {
   crmCalendarConnections       CrmCalendarConnection[]
   crmCalendarEventLinks        CrmCalendarEventLink[]
   legalTexts                 LegalTextVersion[]
+  // DP-039 (ADR-037): customer memberships of this site and the member document access granted.
+  customerMemberships          CustomerMembership[]
+  memberDocumentAccess         MemberDocumentAccess[]
 }
 
 /// A user's relation to one site. Site-scoped role assignments only count while it is ACTIVE.
@@ -1177,6 +1186,8 @@ model ProductDocument {
   sites        ProductDocumentSite[]
   /// DP-042: lead requests for this document.
   leadRequests LeadDocumentRequest[]
+  /// DP-039 (ADR-037): members this MEMBERS_ONLY document was opened to.
+  memberAccess MemberDocumentAccess[]
 
   @@index([productId, status, type])
 }
@@ -3863,4 +3874,85 @@ model SiteUiText {
 
   @@unique([siteId, locale, key])
   @@index([siteId, key])
+}
+
+// ===========================================================================================
+// DP-039 / DP-040 (ADR-037): customer membership of a public site. A customer is a User of kind
+// CUSTOMER (never STAFF: the kind is immutable, F1-001), so a registration can never create a
+// staff account. Customer memberships live in their own table, apart from the staff Membership
+// table and its role assignments: a customer holds no RoleAssignment and no staff permission.
+// Row-level security, the status machine and the column guards are in migration
+// 20270117090000_dp_039_customer_membership, tested in test/integration/members.int.test.ts.
+// ===========================================================================================
+
+/// PENDING_VERIFICATION: registered, e-mail not confirmed yet. PENDING_APPROVAL: e-mail confirmed,
+/// waiting for a staff decision. ACTIVE: member-only content is open (per document access).
+/// SUSPENDED: closed by staff; can be reopened. Transitions are enforced by a trigger.
+enum CustomerMembershipStatus {
+  PENDING_VERIFICATION
+  PENDING_APPROVAL
+  ACTIVE
+  SUSPENDED
+}
+
+/// A customer's membership of one public site, with the profile the customer keeps there.
+model CustomerMembership {
+  id                 String                   @id @default(uuid(7)) @db.Uuid
+  userId             String                   @db.Uuid
+  siteId             String                   @db.Uuid
+  status             CustomerMembershipStatus @default(PENDING_VERIFICATION)
+  /// Profile (written by the member only; trigger).
+  company            String?                  @db.VarChar(200)
+  jobTitle           String?                  @db.VarChar(120)
+  phone              String?                  @db.VarChar(40)
+  /// ISO 3166-1 alpha-2 (CHECK).
+  country            String?                  @db.Char(2)
+  /// Language of the site the customer registered in and gets e-mails in (CHECK: en, nl).
+  locale             String                   @default("en") @db.VarChar(35)
+  /// Every member-only document of the site is open (staff decision), not only the listed ones.
+  allMemberDocuments Boolean                  @default(false)
+  /// Reason of the last staff decision (suspension, reopening), shown in the admin only.
+  statusReason       String?                  @db.VarChar(500)
+  verifiedAt         DateTime?                @db.Timestamptz(3)
+  activatedAt        DateTime?                @db.Timestamptz(3)
+  suspendedAt        DateTime?                @db.Timestamptz(3)
+  /// The staff user of the last status decision (set by the database).
+  decidedById        String?                  @db.Uuid
+  decidedAt          DateTime?                @db.Timestamptz(3)
+  version            Int                      @default(0)
+  createdAt          DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime                 @default(now()) @db.Timestamptz(3)
+
+  user           User                   @relation("CustomerMembershipUser", fields: [userId], references: [id], onDelete: Restrict)
+  site           Site                   @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  decidedBy      User?                  @relation("CustomerMembershipDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+  documentAccess MemberDocumentAccess[]
+
+  @@unique([userId, siteId])
+  /// Target of the document access rows' composite key (same site).
+  @@unique([id, siteId])
+  @@index([siteId, status, createdAt])
+}
+
+/// A MEMBERS_ONLY document opened to one member of a site (staff decision; revocation keeps the
+/// row). At most one live row per member and document (partial unique index).
+model MemberDocumentAccess {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  siteId       String    @db.Uuid
+  membershipId String    @db.Uuid
+  documentId   String    @db.Uuid
+  grantedById  String    @db.Uuid
+  grantedAt    DateTime  @default(now()) @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+  revokedById  String?   @db.Uuid
+
+  site       Site               @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  membership CustomerMembership @relation(fields: [membershipId, siteId], references: [id, siteId], onDelete: Restrict)
+  document   ProductDocument    @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  grantedBy  User               @relation("MemberDocumentAccessGrantedBy", fields: [grantedById], references: [id], onDelete: Restrict)
+  revokedBy  User?              @relation("MemberDocumentAccessRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict)
+
+  @@unique([membershipId, documentId], map: "MemberDocumentAccess_live_key", where: raw("(\"revokedAt\" IS NULL)"))
+  @@index([siteId, documentId])
+  @@index([documentId])
 }

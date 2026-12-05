@@ -26,6 +26,7 @@ import { menus as contentMenus } from "./content/tr/menus";
 import { media as contentMedia } from "./content/tr/media";
 import { seo } from "./seo/tr";
 import { leads } from "./leads/tr";
+import { members } from "./members/tr";
 import { crm } from "./crm/tr";
 import { crmEmail } from "./crm-email/tr";
 import { crmMeetings } from "./crm-meetings/tr";
@@ -122,6 +123,11 @@ export const tr: Messages = {
         label: "Talepler",
         summary:
           "Herkese açık sitelerden gelen iletişim formu mesajları ve belge talepleri (müşteri verisi, denetim kaydı tutulur).",
+      },
+      members: {
+        label: "Üyeler",
+        summary:
+          "Herkese açık sitelerin müşteri üye hesapları: onaylar, askıya almalar ve üye belgeleri (denetim kaydı tutulur).",
       },
       crm: {
         label: "CRM",
@@ -431,6 +437,7 @@ export const tr: Messages = {
   },
   seo,
   leads,
+  members,
   crm,
   /** CRM-6 (ADR-032 D15): the optional e-mail integration (./crm-email/). */
   crmEmail,

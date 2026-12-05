@@ -92,6 +92,17 @@ describe("classifyPath", () => {
       ["/products/iccsyn-10-ctl-technology", "unprefixed"],
       ["/privacy", "unprefixed"],
       ["/cookies", "unprefixed"],
+      // DP-039: the member area (app pages, never a CMS slug)
+      ["/en/account", "account"],
+      ["/nl/account/sign-in", "account"],
+      ["/en/account/register", "account"],
+      ["/en/account/verify", "account"],
+      ["/en/account/forgot", "account"],
+      ["/en/account/reset", "account"],
+      ["/en/account/other", "not-found"],
+      ["/en/account/sign-in/x", "not-found"],
+      ["/account", "unprefixed"],
+      ["/account/sign-in", "unprefixed"],
       // root files and internals
       ["/favicon.ico", "next"],
       ["/robots.txt", "next"],
@@ -482,6 +493,25 @@ describe("decide", () => {
     });
     assert.deepEqual(await decide("/en/about-us", "", deps), { action: "next" });
     assert.deepEqual(await decide("/index.html", "", deps), { action: "not-found", locale: "en" });
+  });
+
+  it("DP-039: opens the member pages without a CMS lookup; nothing else below /account", async () => {
+    for (const p of ["/en/account", "/en/account/sign-in", "/en/account/register", "/en/account/reset"]) {
+      assert.deepEqual(await decide(p, "", fakeDeps({})), { action: "next" }, p);
+    }
+    // A language that is not public keeps its 404; once public, its member pages open.
+    assert.deepEqual(await decide("/nl/account/register", "", fakeDeps({})), {
+      action: "not-found",
+      locale: "nl",
+    });
+    assert.deepEqual(
+      await decide("/nl/account/register", "", fakeDeps({}, { publicLocales: ["en", "nl"] })),
+      { action: "next" },
+    );
+    assert.deepEqual(await decide("/en/account/admin", "", fakeDeps({})), {
+      action: "not-found",
+      locale: "en",
+    });
   });
 
   it("keeps privacy and the document form rules", async () => {

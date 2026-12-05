@@ -22,6 +22,7 @@ import { ADM1_CHANGED, adm1Added, adm1Removed } from "./support/adm1-texts";
 import { DP342_CHANGED } from "./support/dp342-texts";
 import { DP016_CHANGED, dp016Added } from "./support/dp016-texts";
 import { mediaFinalAdded } from "./support/media-final-texts";
+import { dp039Added } from "./support/dp039-texts";
 import { en } from "../lib/i18n/messages/en";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -315,6 +316,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
       k === "content.contract.registry.bvSiteCookies" ||
       k === "content.contract.registry.corporateSiteCookies";
     expect(Object.keys(before).filter(cookie1)).toEqual([]);
+    // DP-039 (ADR-037) adds the Members screen (members.*, nav.items.members.*).
+    expect(Object.keys(before).filter(dp039Added)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -337,7 +340,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !cookie1(k) &&
           !adm1Added(k) &&
           !dp016Added(k) &&
-          !mediaFinalAdded(k),
+          !mediaFinalAdded(k) &&
+          !dp039Added(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

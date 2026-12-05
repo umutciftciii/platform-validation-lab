@@ -35,6 +35,7 @@ export const media = {
     siteState: {
       served: "Downloadable",
       served_on_request: "Downloadable after request form",
+      served_to_members: "Downloadable by authorised members",
       hidden: "Not shown",
       internal: "Internal only",
       archived: "Archived",

@@ -375,6 +375,7 @@ export function toNavProps(
         current: home && l.href === "#top",
       })),
     pendingNote: c.pendingNote,
+    memberHref: localizeHref(locale, "/account"),
   };
 }
 

@@ -1128,7 +1128,7 @@ describe("4. sites and public delivery", () => {
     expect(await owner.productDocumentRevision.count({ where: { documentId: docId } })).toBe(3);
   });
 
-  it("lists MEMBERS_ONLY closed, LEAD_REQUIRED on request only; never INTERNAL (fail-closed)", async () => {
+  it("lists MEMBERS_ONLY for members, LEAD_REQUIRED on request only; never INTERNAL (fail-closed)", async () => {
     const extra: Record<string, string> = {};
     for (const policy of ["MEMBERS_ONLY", "LEAD_REQUIRED", "INTERNAL"] as const) {
       const d = await createDoc(P["d1"]!, {
@@ -1148,7 +1148,7 @@ describe("4. sites and public delivery", () => {
       } else {
         expect(show.status, JSON.stringify(show.body)).toBe(200);
         expect(show.body.document.sites[0].state).toBe(
-          policy === "MEMBERS_ONLY" ? "awaiting_membership" : "served_on_request",
+          policy === "MEMBERS_ONLY" ? "served_to_members" : "served_on_request",
         );
       }
     }
@@ -1162,7 +1162,7 @@ describe("4. sites and public delivery", () => {
         ["PUBLIC", true, false],
       ].sort(),
     );
-    // Without a download grant (DP-043) no gated file leaves, whatever the URL.
+    // Without a download grant (DP-043) or a member session (DP-040) no gated file leaves.
     for (const id of Object.values(extra)) {
       expect((await pubBytes("bv", `/documents/${id}/file`)).status).toBe(404);
     }

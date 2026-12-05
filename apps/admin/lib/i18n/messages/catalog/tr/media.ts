@@ -29,6 +29,7 @@ export const media: Messages["catalog"]["media"] = {
     siteState: {
       served: "İndirilebilir",
       served_on_request: "Talep formundan sonra indirilebilir",
+      served_to_members: "Yetkili üyeler indirebilir",
       hidden: "Gösterilmiyor",
       internal: "Yalnız dahili",
       archived: "Arşivlendi",
