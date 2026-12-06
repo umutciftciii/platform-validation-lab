@@ -43,8 +43,13 @@ resource_check heavy:migration-tests $(( (512 + 384 + 384 + 256) * MiB )) >&2 ||
 docker image inspect "$APP_IMAGE" >/dev/null 2>&1 ||
   die "$APP_IMAGE is missing; build it first (infra/docker/stack.sh prod up)"
 
-cleanup() { test_compose down --remove-orphans >/dev/null 2>&1 || true; rm -rf "$LOCK_DIR"; }
+# DP-472: passing or failing, nothing of the test project is left (containers, network, volumes).
+cleanup() { { test_teardown; docker_disk_summary; } 2>&9; rm -rf "$LOCK_DIR"; }
 trap cleanup EXIT
+# An interrupted run (Ctrl-C, kill, closed terminal) exits through the EXIT trap too, so it cleans up.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 REAL="$ROOT/apps/api/prisma/migrations"
 fresh_db() { # fixture set, or a migrations directory as $2
