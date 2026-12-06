@@ -48,7 +48,14 @@ function site(over: Partial<SitePublication> = {}): SitePublication {
     canShowListing: true,
     canPreview: true,
     proposal: null,
-    addresses: { live: null, next: "/products/fx-g1", keepsOldAddress: true, redirectsHere: [] },
+    addresses: {
+      live: null,
+      next: "/products/fx-g1",
+      keepsOldAddress: true,
+      redirectsHere: [],
+      retiringRedirects: [],
+      canonicalRedirect: null,
+    },
     readiness: {
       ok: true,
       blocking: [],

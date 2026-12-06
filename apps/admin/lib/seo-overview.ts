@@ -8,6 +8,7 @@ import {
   seoCanonicalPathIsValid,
   seoLocalePath,
   type SeoOverviewItem,
+  type SeoRedirectedReference,
 } from "@dream/contracts";
 import type { Translate } from "./i18n/types";
 
@@ -97,4 +98,10 @@ export function seoEditHref(item: SeoOverviewItem, siteParam: string): string {
 
 export function seoKindLabel(kind: SeoOverviewItem["kind"], t: Translate): string {
   return t(`seo.overview.kind.${kind}`);
+}
+
+/** DP-215: the editor of a draft that points at a redirected address (canonical: its SEO panel). */
+export function seoReferenceHref(ref: SeoRedirectedReference, siteParam: string): string {
+  if (ref.source === "product") return `/products/${ref.itemId}?site=${siteParam}&tab=seo`;
+  return ref.kind === "canonical" ? `/content/${ref.itemId}#seo` : `/content/${ref.itemId}`;
 }

@@ -53,6 +53,7 @@ import {
   type CmsPreviewResponse,
   type CmsSeoInput,
   type CmsSite,
+  contentLinkPaths,
 } from "@dream/contracts";
 import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
 import { ApiError, parseBody } from "../iam/http/api-error.js";
@@ -83,6 +84,8 @@ import {
 import { mapCmsDbError, staleVersion } from "./errors.js";
 import {
   applyAddressChange,
+  redirectedReferences,
+  redirectsRetiredAt,
   assertAddressFree,
   keepsOldAddress,
   lockSitePaths,
@@ -229,6 +232,20 @@ export class CmsService {
     const keeps = row.path !== null && keepsOldAddress(a.sites, row.siteId);
     const redirectsHere = keeps ? await redirectsTo(db, row.siteId, "CMS_PAGE", row.id) : [];
     const site = await CmsService.site(a, row.siteId);
+    // DP-216 / DP-215: only a site that applies redirects has any to warn about.
+    const redirectSite = keepsOldAddress(a.sites, row.siteId);
+    const retiringRedirects =
+      redirectSite && row.path
+        ? await redirectsRetiredAt(db, row.siteId, pageAddress(site, row.locale, row.path))
+        : [];
+    const references = redirectSite
+      ? await redirectedReferences(db, row.siteId, [
+          ...(row.canonicalPath
+            ? [{ kind: "canonical" as const, field: null, path: row.canonicalPath }]
+            : []),
+          ...contentLinkPaths(row.content).map((l) => ({ kind: "link" as const, ...l })),
+        ])
+      : [];
     const translations = (await translationsOf(db, site, [row.translationGroupId])).get(
       row.translationGroupId,
     );
@@ -257,6 +274,8 @@ export class CmsService {
         {
           redirectsHere,
           keepsOldAddress: keeps,
+          retiringRedirects,
+          redirectedReferences: references.slice(0, 200),
           structureWarnings,
           menuWarnings: linkWarnings,
         },

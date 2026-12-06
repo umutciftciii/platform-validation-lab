@@ -23,6 +23,7 @@ import {
   type CmsPageDraftRequest,
   type CmsPageResponse,
   type CmsSectionType,
+  type RedirectedReference,
 } from "@dream/contracts";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
@@ -40,6 +41,7 @@ import { useNotice } from "../catalog/notices";
 import { SeoFields, seoValues, type SeoValues } from "../seo/seo-fields";
 import { SeoPreview } from "../seo/seo-preview";
 import { AddressSummary } from "../seo/address-summary";
+import { RedirectedReferences } from "../seo/redirected-references";
 import { previewImageSrc, seoView, type SiteSeoDefaults } from "../../lib/seo-view";
 import { Icon } from "../icons";
 import { buttonStyles, cx, Panel, Spinner } from "../ui";
@@ -318,8 +320,17 @@ export function PageEditor({
                 next={`${article ? "/news/" : "/"}${slug.trim().toLowerCase() || page.slug || ""}`}
                 keepsOldAddress={page.keepsOldAddress}
                 redirectsHere={page.redirectsHere}
+                // DP-216: computed for the saved address; an unsaved new address has its own.
+                retiringRedirects={
+                  slug.trim().toLowerCase() === (page.slug ?? "") ? page.retiringRedirects : []
+                }
               />
             ) : null}
+            {/* DP-215: links of the saved draft that point at a redirected address. */}
+            <RedirectedReferences
+              className="mt-4"
+              references={page.redirectedReferences.filter((r) => r.kind === "link")}
+            />
           </Panel>
 
           {article ? (
@@ -475,6 +486,11 @@ export function PageEditor({
               siteKey={siteKey}
               siteSeo={siteSeo}
               origin={origin}
+              canonicalRedirect={
+                page.redirectedReferences.find(
+                  (r) => r.kind === "canonical" && r.path === seo.canonicalPath.trim(),
+                ) ?? null
+              }
               onChange={(patch) => change(setSeo)({ ...seo, ...patch })}
               onOgImage={change(setOgImage)}
             />
@@ -757,6 +773,7 @@ function PageSeoPanel({
   siteKey,
   siteSeo,
   origin,
+  canonicalRedirect,
   onChange,
   onOgImage,
 }: {
@@ -774,6 +791,8 @@ function PageSeoPanel({
   siteKey: "BV" | "CORPORATE";
   siteSeo: SiteSeoDefaults;
   origin: string | null;
+  /** DP-215: the saved canonical override when it points at a redirected address. */
+  canonicalRedirect: RedirectedReference | null;
   onChange: (patch: Partial<SeoValues>) => void;
   onOgImage: (v: ItemValue) => void;
 }) {
@@ -833,6 +852,11 @@ function PageSeoPanel({
           noindex={values.noindex}
         />
       </div>
+      <RedirectedReferences
+        className="mt-4"
+        references={canonicalRedirect ? [canonicalRedirect] : []}
+        onUseTarget={readOnly ? undefined : (r) => onChange({ canonicalPath: r.target })}
+      />
     </Panel>
   );
 }

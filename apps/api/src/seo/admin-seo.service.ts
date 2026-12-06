@@ -14,7 +14,9 @@ import {
   PublicSiteSeoSettingsSchema,
   cmsIsSiteSeo,
   readSnapshotAddress,
+  contentLinkPaths,
   seoIsSelfCanonical,
+  type RedirectedReferenceKind,
   type SeoOverviewItem,
   type SeoOverviewResponse,
 } from "@dream/contracts";
@@ -24,10 +26,21 @@ import { SEO_SELECT } from "../cms/cms-content.js";
 import { LISTING_TEXT_SELECT } from "../catalog/snapshot.js";
 import { ApiError } from "../iam/http/api-error.js";
 import { kindOf, siteDefaultLocale } from "./public-seo.service.js";
+import { keepsOldAddress, redirectedReferences } from "./redirects.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_SITE = "00000000-0000-0000-0000-000000000000";
 const MAX_ITEMS = 2000;
+const MAX_REFERENCES = 500;
+
+type ReferenceCandidate = {
+  itemId: string;
+  source: "cms" | "product";
+  name: string;
+  kind: RedirectedReferenceKind;
+  field: string | null;
+  path: string;
+};
 
 @Injectable()
 export class AdminSeoService {
@@ -64,6 +77,8 @@ export class AdminSeoService {
     const items: SeoOverviewItem[] = [];
     let settings: SeoOverviewResponse["settings"] = null;
     let liveSettings: SeoOverviewResponse["liveSettings"] = null;
+    // DP-215: drafts whose canonical or links point at an active redirect of the site.
+    const candidates: ReferenceCandidate[] = [];
 
     if (permissions.readPages) {
       const [pages, pubs] = await Promise.all([
@@ -76,6 +91,7 @@ export class AdminSeoService {
             path: true,
             title: true,
             version: true,
+            content: true,
             ...SEO_SELECT,
           },
           orderBy: [{ path: "asc" }, { title: "asc" }],
@@ -124,6 +140,25 @@ export class AdminSeoService {
           continue;
         }
         if (!page.path || part === "settings") continue;
+        if (page.canonicalPath) {
+          candidates.push({
+            itemId: page.id,
+            source: "cms",
+            name: page.title,
+            kind: "canonical",
+            field: null,
+            path: page.canonicalPath,
+          });
+        }
+        for (const link of contentLinkPaths(page.content)) {
+          candidates.push({
+            itemId: page.id,
+            source: "cms",
+            name: page.title,
+            kind: "link",
+            ...link,
+          });
+        }
         items.push({
           id: page.id,
           source: "cms",
@@ -209,6 +244,16 @@ export class AdminSeoService {
         const published = pub ? readSnapshotAddress(pub.snapshot) : null;
         const path = `/products/${published?.slug ?? p.slug}`;
         const text = l.texts[0];
+        if (l.seoCanonicalPath) {
+          candidates.push({
+            itemId: p.id,
+            source: "product",
+            name: text?.title ?? p.name,
+            kind: "canonical",
+            field: null,
+            path: l.seoCanonicalPath,
+          });
+        }
         items.push({
           id: p.id,
           source: "product",
@@ -232,12 +277,19 @@ export class AdminSeoService {
       }
     }
 
+    // Redirects exist only on the sites that keep old addresses (DP-210); the editors warn alike.
+    const references =
+      part === "all" && keepsOldAddress(a.sites, siteId)
+        ? await redirectedReferences(db, siteId, candidates)
+        : [];
+
     return {
       site: { id: site.id, key: site.key, name: site.name },
       permissions,
       settings,
       liveSettings,
       items: items.slice(0, MAX_ITEMS),
+      redirectedReferences: references.slice(0, MAX_REFERENCES),
     };
   }
 }

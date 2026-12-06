@@ -16,6 +16,7 @@
  *    caller sees only the parts it may read). Read only: every row opens the existing editor.
  */
 import { z } from "zod";
+import { SeoRedirectedReferenceSchema } from "./seo-references.js";
 import { UuidSchema } from "../auth/common.js";
 import {
   ProductSeoSchema,
@@ -126,5 +127,11 @@ export const SeoOverviewResponseSchema = z.strictObject({
    */
   liveSettings: PublicSiteSeoSettingsSchema.nullable(),
   items: z.array(SeoOverviewItemSchema).max(2000),
+  /**
+   * DP-215: canonical overrides and content links of the drafts that point at the source of an
+   * active redirect (pages with `content:read`, products with `product:read`). Empty for an older
+   * API.
+   */
+  redirectedReferences: z.array(SeoRedirectedReferenceSchema).max(500).default([]),
 });
 export type SeoOverviewResponse = z.infer<typeof SeoOverviewResponseSchema>;

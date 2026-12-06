@@ -109,6 +109,8 @@ const SAME_IN_TR = new Set([
   "content.editor.translationTabs.menuWarnings.item",
   "content.menus.references.change",
   "content.pages.news.headingAfter",
+  // A1.2 (DP-215): "Canonical" is the technical term in Turkish too.
+  "seo.overview.redirected.canonical",
   // ML-12d: "SEO" and "Noindex" are technical terms; two formats with parameters only.
   "seo.overview.filters.noindex",
   "seo.overview.list.noindex",
