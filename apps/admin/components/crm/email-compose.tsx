@@ -202,7 +202,7 @@ export function ComposeForm({
             </ul>
           ) : null}
         </div>
-        <Link href="/crm/email/settings" className={buttonStyles.secondary}>
+        <Link href="/crm/email/accounts" className={buttonStyles.secondary}>
           <span>{t("crmEmail.client.toSettings")}</span>
         </Link>
       </div>

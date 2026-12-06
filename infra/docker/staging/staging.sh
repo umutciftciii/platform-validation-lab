@@ -149,7 +149,16 @@ SQL
   psql_q -c "SELECT rolname FROM pg_roles WHERE rolname LIKE 'dp\_%' ORDER BY 1" > "$dir/roles.txt"
   docker run --rm --network none -v "${PROJECT}_minio-data:/data:ro" -v "$dir:/out" "$PG_IMAGE" \
     sh -c 'tar -C /data -czf /out/media.tar.gz . && chown '"$(id -u):$(id -g)"' /out/media.tar.gz'
-  (cd "$dir" && shasum -a 256 db.dump media.tar.gz counts.tsv roles.txt > SHA256SUMS)
+  # CRM-EMAIL-UX (ADR-032 D26): the e-mail key file (keys set up or rotated in the panel) belongs
+  # with the dump: it decrypts the mailbox tokens and OAuth client secrets in it. 0600 like the
+  # rest of the directory (umask 077, backups 0700). Nothing is printed from it.
+  local keyring_files=""
+  if docker volume inspect "${PROJECT}_email-keyring" >/dev/null 2>&1; then
+    docker run --rm --network none -v "${PROJECT}_email-keyring:/keyring:ro" -v "$dir:/out" "$PG_IMAGE" \
+      sh -c 'tar -C /keyring -cf /out/email-keyring.tar . && chmod 600 /out/email-keyring.tar && chown '"$(id -u):$(id -g)"' /out/email-keyring.tar'
+    keyring_files="email-keyring.tar"
+  fi
+  (cd "$dir" && shasum -a 256 db.dump media.tar.gz counts.tsv roles.txt $keyring_files > SHA256SUMS)
   printf '{"label":"%s","at":"%s","image":"%s","migrations":%s,"tables":%s}\n' "$label" "$ts" \
     "$DP_STAGING_IMAGE" "$(migration_count)" "$(wc -l < "$dir/counts.tsv" | tr -d ' ')" > "$dir/manifest.json"
   log "backup: $dir ($(du -sh "$dir" | cut -f1))"

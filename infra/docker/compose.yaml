@@ -146,6 +146,9 @@ services:
       DP_EMAIL_SYNC_INTERVAL_SECONDS: ${DP_EMAIL_SYNC_INTERVAL_SECONDS:-}
       DP_EMAIL_INITIAL_DAYS: ${DP_EMAIL_INITIAL_DAYS:-}
       DP_EMAIL_PAGE_SIZE: ${DP_EMAIL_PAGE_SIZE:-}
+      # CRM-EMAIL-UX (ADR-032 D26): the protected key store of the e-mail keyring (keys set up or
+      # rotated from CRM → E-mail → Settings), on its own volume, mounted on the API only.
+      DP_EMAIL_KEYRING_DIR: /run/dp-secrets/email
       # DP-404 (ADR-034): the notification center's reminder worker (seconds; unset = 60, 0 = off).
       NOTIFICATION_REMINDER_INTERVAL_SECONDS: ${NOTIFICATION_REMINDER_INTERVAL_SECONDS:-}
       # PM-2: product images on a persistent named volume (local stack). Hosted environments
@@ -154,6 +157,7 @@ services:
       DP_MEDIA_DIR: /data/media
     volumes:
       - media-data:/data/media
+      - email-keyring:/run/dp-secrets/email
     depends_on:
       postgres:
         condition: service_healthy
@@ -233,3 +237,5 @@ services:
 volumes:
   postgres-data:
   media-data:
+  # CRM-EMAIL-UX: the e-mail key file. Data, not a cache: never removed by a reset or cleanup.
+  email-keyring:

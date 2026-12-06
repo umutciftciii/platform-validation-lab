@@ -567,6 +567,10 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "crm_rls_owner_ok", owner: "dp_owner", lead: false },
       { f: "crm_rls_staff_manage_site_ids", owner: "dp_owner", lead: false },
       { f: "crm_rls_staff_read_site_ids", owner: "dp_owner", lead: false },
+      // CRM-EMAIL-UX (ADR-032 D26): the e-mail keyring's ciphertexts — listed and rewritten
+      // (compare-and-swap) only in the designated system owner's session (email_provider_owner()).
+      { f: "email_keyring_inventory", owner: "dp_owner", lead: false },
+      { f: "email_keyring_rewrite", owner: "dp_owner", lead: false },
       // CRM-6 (ADR-032 D15): the e-mail integration — consent start/take, connect and disconnect
       // (staff session), the session's module sites and three booleans of the row-level
       // security, and the sync worker's claim / tokens / fail / store (the store matches the

@@ -8,6 +8,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ADMIN_CRM_EMAIL_API,
+  EMAIL_INTEGRATIONS_API,
+  EMAIL_KEYRING_API,
   EMAIL_SEND_POLICY_API,
   type CrmEmailFolderResponse,
   type CrmEmailMessageResponse,
@@ -19,7 +21,7 @@ import {
 import { LocaleProvider } from "../components/i18n/locale-provider";
 import type { AdminLocale } from "../lib/i18n/config";
 
-const ui = vi.hoisted(() => ({ locale: "en" as AdminLocale, emailTracking: true }));
+const ui = vi.hoisted(() => ({ locale: "en" as AdminLocale, emailTracking: true, owner: false }));
 const reads = new Map<string, unknown>();
 vi.mock("next/headers", () => ({
   cookies: async () => ({
@@ -37,6 +39,7 @@ vi.mock("../lib/server-api", () => ({
 vi.mock("../lib/server-session", () => ({
   requireStaffSession: async () => ({
     user: { id: ME },
+    isSystemOwner: ui.owner,
     features: { aiCenter: false, emailTracking: ui.emailTracking },
   }),
 }));
@@ -193,8 +196,11 @@ function html(node: ReactElement, locale: AdminLocale = "en"): string {
 const { default: EmailPage } = await import("../app/(console)/crm/email/page");
 const { default: InboxPage } = await import("../app/(console)/crm/email/inbox/page");
 const { default: SentPage } = await import("../app/(console)/crm/email/sent/page");
-const { default: SettingsPage } = await import("../app/(console)/crm/email/settings/page");
-const { default: SendingPage } = await import("../app/(console)/owner/email-sending/page");
+const { default: SettingsPage } = await import("../app/(console)/crm/email/accounts/page");
+const { default: SendingRedirect } = await import("../app/(console)/owner/email-sending/page");
+// CRM-EMAIL-UX (ADR-032 D26): the send policy is on CRM → E-mail → Settings → Sending.
+const { default: ConfigurationPage } =
+  await import("../app/(console)/crm/email/configuration/page");
 const { mailHref, mailQuery } = await import("../components/crm/email-screen");
 const { sourceHintKey } = await import("../components/owner/email-integrations");
 const client = await import("../lib/crm-email-client");
@@ -205,6 +211,7 @@ afterEach(() => {
   reads.clear();
   ui.locale = "en";
   ui.emailTracking = true;
+  ui.owner = false;
   vi.unstubAllGlobals();
 });
 
@@ -245,7 +252,9 @@ describe("DP-391 the mail client", () => {
     }
     expect(out).toContain("1 unread");
     expect(out).toContain("New e-mail");
-    expect(out).toContain('href="/crm/email/settings"');
+    expect(out).toContain('href="/crm/email/accounts"');
+    // CRM-EMAIL-UX: the Settings tab is the system owner's only.
+    expect(out).not.toContain('href="/crm/email/configuration"');
     expect(out).toContain("Refresh");
     // TEST mode is visible to staff, in words (no variable names).
     expect(out).toContain("Test mode");
@@ -340,7 +349,7 @@ describe("DP-391 the mail client", () => {
     reads.set(ADMIN_CRM_EMAIL_API, overview({ mailboxes: [] }));
     const none = html(await InboxPage({ searchParams: Promise.resolve({}) } as never));
     expect(none).toContain("No e-mail account connected");
-    expect(none).toContain('href="/crm/email/settings"');
+    expect(none).toContain('href="/crm/email/accounts"');
     expect(none).not.toContain("New e-mail");
   });
 
@@ -353,7 +362,7 @@ describe("DP-391 the mail client", () => {
       "Gönderim durumu",
       "Yeni e-posta",
       "Yenile",
-      "E-posta ayarları",
+      "Hesaplar",
       "1 okunmamış",
       "Test modu",
       "Okunmadı: ",
@@ -375,13 +384,13 @@ describe("DP-391 E-mail settings", () => {
   it("holds the accounts, connecting and synchronisation, and shows the send mode", async () => {
     reads.set(ADMIN_CRM_EMAIL_API, overview());
     const out = html(await SettingsPage());
-    expect(out).toContain("E-mail settings");
+    expect(out).toContain(">Accounts<");
     expect(out).toContain("Connect with Gmail");
     expect(out).toContain("History period to scan");
     expect(out).toContain("sales@dream.test");
     expect(out).toContain("Test mode — e-mail goes only to addresses the system owner allows.");
     // Staff see the mode, never the owner's page.
-    expect(out).not.toContain('href="/owner/email-sending"');
+    expect(out).not.toContain('href="/crm/email/configuration#sending"');
     reads.set(
       ADMIN_CRM_EMAIL_API,
       overview({
@@ -394,12 +403,42 @@ describe("DP-391 E-mail settings", () => {
       }),
     );
     const owner = html(await SettingsPage());
-    expect(owner).toContain('href="/owner/email-sending"');
+    expect(owner).toContain('href="/crm/email/configuration#sending"');
     expect(owner).toContain("Live — e-mail can go to any valid address.");
   });
 });
 
-describe("DP-391 System administration → E-mail sending", () => {
+describe("DP-391 the send policy (CRM-EMAIL-UX: Settings → Sending)", () => {
+  /** The Settings tab reads the integrations and the keyring as well. */
+  const SendingPage = async () => {
+    ui.owner = true;
+    if (!reads.has(EMAIL_INTEGRATIONS_API)) {
+      reads.set(EMAIL_INTEGRATIONS_API, {
+        transport: "fake",
+        moduleEnabled: true,
+        keyringReady: true,
+        setupProblems: [],
+        redirectUri: "https://admin.dream.test/crm/email/callback",
+        redirectLocalhostHost: null,
+        providers: [],
+      });
+      reads.set(EMAIL_KEYRING_API, {
+        state: "ready",
+        source: "environment",
+        current: 1,
+        versions: [],
+        store: { configured: false, writable: false, present: false, problem: null },
+        records: { total: 0, notCurrent: 0, unknownVersion: 0 },
+        transport: "fake",
+        restartRequired: false,
+        canSetUp: false,
+        canRotate: false,
+        canRollBack: false,
+      });
+    }
+    return ConfigurationPage();
+  };
+
   const POLICY: EmailSendPolicyResponse = {
     mode: "TEST",
     version: 2,
@@ -415,7 +454,7 @@ describe("DP-391 System administration → E-mail sending", () => {
   it("shows the mode, its change history, the saved and the environment's entries", async () => {
     reads.set(EMAIL_SEND_POLICY_API, POLICY);
     const out = html(await SendingPage());
-    expect(out).toContain("E-mail sending");
+    expect(out).toContain('id="sending"');
     expect(out).toContain("Switch to live mode");
     expect(out).toMatch(/<li aria-current="true"[^>]*>[\s\S]*?Test mode/);
     expect(out).toContain("System Owner");
@@ -440,11 +479,15 @@ describe("DP-391 System administration → E-mail sending", () => {
     expect(out).toContain("Never changed (test mode by default).");
     ui.locale = "tr";
     const tr = html(await SendingPage(), "tr");
-    expect(tr).toContain("E-posta gönderimi");
+    expect(tr).toContain("Gönderim");
     expect(tr).toContain("Gerçek gönderime geç");
     expect(tr).toContain("İzinli alıcılar (test modu)");
     reads.clear();
     await expect(SendingPage()).rejects.toThrow("NEXT_NOT_FOUND");
+    // Staff: the page does not exist; the old address leads to the section.
+    ui.owner = false;
+    await expect(ConfigurationPage()).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(() => SendingRedirect()).toThrow("NEXT_REDIRECT /crm/email/configuration#sending");
   });
 
   it("calls the owner's routes and maps their refusals", async () => {

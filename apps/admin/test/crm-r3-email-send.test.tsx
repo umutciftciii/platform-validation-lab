@@ -211,7 +211,7 @@ const VIEWS = {
   sent: (await import("../app/(console)/crm/email/sent/page")).default,
   outbox: (await import("../app/(console)/crm/email/outbox/page")).default,
 };
-const { default: EmailSettingsPage } = await import("../app/(console)/crm/email/settings/page");
+const { default: EmailSettingsPage } = await import("../app/(console)/crm/email/accounts/page");
 const { default: ComposePage } = await import("../app/(console)/crm/email/compose/page");
 const { default: EmailMessagePage } = await import("../app/(console)/crm/email/messages/[id]/page");
 const { TimelineEntry } = await import("../components/crm/timeline");
@@ -303,12 +303,14 @@ describe("CRM R3 the e-mail page", () => {
     expect(out).toContain("configured wrongly");
     expect(out).toContain("Not ready yet");
     expect(out).toContain("DP_EMAIL_ENC_KEYS is not set.");
-    expect(out).toContain("System administration → E-mail integrations");
-    expect(out).toContain('href="/owner/email-integrations"');
+    expect(out).toContain("CRM → E-mail → Settings");
+    expect(out).toContain('href="/crm/email/configuration"');
     expect(out).not.toContain("God Mode");
     expect(out).toContain("https://localhost:3114/crm/email/callback");
-    expect(out).toContain("Test mode: sending only to the allowed recipients");
-    expect(out).toContain('href="/owner/email-sending"');
+    expect(out).toContain(
+      "Test mode: sending only to the allowed recipients (CRM → E-mail → Settings → Sending",
+    );
+    expect(out).toContain('href="/crm/email/configuration#sending"');
   });
 
   it("is translated into Turkish", async () => {

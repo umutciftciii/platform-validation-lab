@@ -158,14 +158,10 @@ export const tr: Messages = {
         label: "Sistem sahibi konsolu",
         summary: "Modül anahtarları ve korumalı denetim kaydı (yalnız sistem sahibi).",
       },
-      emailIntegrations: {
-        label: "E-posta entegrasyonları",
-        summary: "Platformun Google ve Microsoft OAuth uygulamaları (yalnız sistem sahibi).",
-      },
-      emailSending: {
-        label: "E-posta gönderimi",
+      emailSettings: {
+        label: "E-posta ayarları",
         summary:
-          "CRM e-postalarının kime gönderilebileceği: test modu veya gerçek gönderim (yalnız sistem sahibi).",
+          "Şifreleme, Google ve Microsoft uygulamaları, gönderim politikası ve tanılama (yalnız sistem sahibi).",
       },
     },
   },

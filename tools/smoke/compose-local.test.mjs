@@ -88,13 +88,15 @@ test("only the DEV data volumes; the production-mode volumes are never named", (
       .map((l) => /^ {2}([a-z0-9-]+):/.exec(l)?.[1])
       .filter(Boolean)
       .sort(),
-    ["dev-media", "postgres-data-dev", "tls-ca-dev", "tls-config-dev"],
+    // CRM-EMAIL-UX: + the DEV e-mail key file, shared with the dev mode like the DEV database.
+    ["dev-media", "email-keyring-dev", "postgres-data-dev", "tls-ca-dev", "tls-config-dev"],
   );
   assert.doesNotMatch(code, /(^|[^-])postgres-data:|media-data/m);
   assert.ok(
     svc.get("postgres").some((l) => /- postgres-data-dev:\/var\/lib\/postgresql\/data/.test(l)),
   );
   assert.ok(svc.get("api").some((l) => /- dev-media:\/data\/media/.test(l)));
+  assert.ok(svc.get("api").some((l) => /- email-keyring-dev:\/run\/dp-secrets\/email/.test(l)));
   assert.ok(
     svc.get("postgres").some((l) => /com\.dream-petroleum\.platform\.db-env: dev/.test(l)),
     "the Postgres label must name the DEV database (ADR-009)",

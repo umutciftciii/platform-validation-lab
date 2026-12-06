@@ -43,7 +43,15 @@ export const CONSOLE_SEGMENTS: ReadonlySet<string> = new Set([
 ]);
 
 const OWNER_OPEN = new Set(["/owner/confirm"]);
-const EMAIL_TRACKING_PAGES = ["/crm/email/compose", "/crm/email/settings", "/crm/email/messages"];
+const EMAIL_TRACKING_PAGES = [
+  "/crm/email/compose",
+  "/crm/email/settings",
+  "/crm/email/messages",
+  // CRM-EMAIL-UX (ADR-032 D26): the Accounts tab (formerly /crm/email/settings).
+  "/crm/email/accounts",
+];
+/** CRM-EMAIL-UX: the platform's e-mail set-up — the system owner's, also with the module off. */
+const EMAIL_OWNER_PAGES = ["/crm/email/configuration"];
 
 export interface ConsoleViewer {
   isSystemOwner: boolean;
@@ -63,6 +71,7 @@ export function consoleNotFound(pathname: string, viewer: ConsoleViewer): boolea
   }
   if (under(path, "/owner") && !OWNER_OPEN.has(path)) return !viewer.isSystemOwner;
   if (under(path, "/ai")) return viewer.features?.aiCenter !== true;
+  if (EMAIL_OWNER_PAGES.some((p) => under(path, p))) return !viewer.isSystemOwner;
   if (EMAIL_TRACKING_PAGES.some((p) => under(path, p))) {
     return viewer.features?.emailTracking !== true;
   }
