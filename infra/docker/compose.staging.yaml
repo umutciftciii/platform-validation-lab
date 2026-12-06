@@ -223,6 +223,10 @@ services:
     mem_limit: 512m
     memswap_limit: 512m
     cpus: 1.0
+    # The anchor's certificates plus the protected e-mail key store (CRM-EMAIL-UX), the API's only.
+    volumes:
+      - certs:/certs:ro
+      - email-keyring:/run/dp-secrets/email
     environment:
       <<: *node-env
       NODE_OPTIONS: --max-old-space-size=192
@@ -250,8 +254,22 @@ services:
       DP_SMTP_PORT: "1025"
       DP_SMTP_SECURITY: starttls
       # CRM e-mail and external calendars start switched off (no OAuth app, no real mailbox).
-      DP_EMAIL_TRANSPORT: "off"
+      # CRM-EMAIL-UX (ADR-032 D26): only the DP_EMAIL_* names are read — the DEV_ prefix is the
+      # local stack's (compose.dev/local.yaml map DEV_X → X) and means nothing here. The transport
+      # stays off unless .env.staging sets DP_EMAIL_TRANSPORT (an operator decision, applied when
+      # the API container is recreated). The send policy stays in test mode either way: live
+      # sending is the system owner's explicit switch in CRM → E-mail → Settings → Sending.
+      DP_EMAIL_TRANSPORT: ${DP_EMAIL_TRANSPORT:-off}
       DP_EMAIL_ENC_KEYS: ${DP_EMAIL_ENC_KEYS:?set DP_EMAIL_ENC_KEYS}
+      DP_EMAIL_KEYRING_DIR: /run/dp-secrets/email
+      DP_EMAIL_GOOGLE_CLIENT_ID: ${DP_EMAIL_GOOGLE_CLIENT_ID:-}
+      DP_EMAIL_GOOGLE_CLIENT_SECRET: ${DP_EMAIL_GOOGLE_CLIENT_SECRET:-}
+      DP_EMAIL_MICROSOFT_CLIENT_ID: ${DP_EMAIL_MICROSOFT_CLIENT_ID:-}
+      DP_EMAIL_MICROSOFT_CLIENT_SECRET: ${DP_EMAIL_MICROSOFT_CLIENT_SECRET:-}
+      DP_EMAIL_MICROSOFT_TENANT: ${DP_EMAIL_MICROSOFT_TENANT:-}
+      DP_EMAIL_REDIRECT_BASE_URL: ${DP_EMAIL_REDIRECT_BASE_URL:-}
+      DP_EMAIL_SEND_ALLOWLIST: ${DP_EMAIL_SEND_ALLOWLIST:-}
+      DP_EMAIL_SYNC_INTERVAL_SECONDS: ${DP_EMAIL_SYNC_INTERVAL_SECONDS:-}
       DP_CALENDAR_TRANSPORT: "off"
       DP_CALENDAR_ENC_KEYS: ${DP_CALENDAR_ENC_KEYS:?set DP_CALENDAR_ENC_KEYS}
       DP_CALENDAR_INVITES: "off"
@@ -417,3 +435,6 @@ volumes:
   certs:
   edge-data:
   edge-config:
+  # CRM-EMAIL-UX: the e-mail key file (0600, owner node). Data: copied by `staging.sh backup`,
+  # never pruned; removing it makes records encrypted under a panel-made key unreadable.
+  email-keyring:

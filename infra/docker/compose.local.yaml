@@ -84,6 +84,7 @@ services:
       DP_EMAIL_MICROSOFT_CLIENT_SECRET: ${DEV_DP_EMAIL_MICROSOFT_CLIENT_SECRET:-}
       DP_EMAIL_MICROSOFT_TENANT: ${DEV_DP_EMAIL_MICROSOFT_TENANT:-}
       DP_EMAIL_REDIRECT_BASE_URL: ${DEV_DP_EMAIL_REDIRECT_BASE_URL:-}
+      DP_EMAIL_KEYRING_DIR: /run/dp-secrets/email
       DP_EMAIL_SEND_ALLOWLIST: ${DEV_DP_EMAIL_SEND_ALLOWLIST:-}
       DP_EMAIL_SYNC_INTERVAL_SECONDS: ${DEV_DP_EMAIL_SYNC_INTERVAL_SECONDS:-}
       DP_EMAIL_INITIAL_DAYS: ${DEV_DP_EMAIL_INITIAL_DAYS:-}
@@ -91,6 +92,8 @@ services:
     volumes:
       # Replaces media-data (same container path): the DEV product images and documents.
       - dev-media:/data/media
+      # CRM-EMAIL-UX: replaces email-keyring (same path): the DEV key file, with the DEV database.
+      - email-keyring-dev:/run/dp-secrets/email
 
   web-bv:
     <<: *local-image
@@ -150,5 +153,6 @@ services:
 volumes:
   postgres-data-dev:
   dev-media:
+  email-keyring-dev:
   tls-ca-dev:
   tls-config-dev:

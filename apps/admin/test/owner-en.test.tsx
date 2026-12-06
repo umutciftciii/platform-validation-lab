@@ -368,12 +368,10 @@ describe("Owner console (EN)", () => {
       navGroupsFor(owner).flatMap((g) => g.items.map((i) => i.href));
     expect(hrefs(true)).toContain("/translations");
     expect(hrefs(false)).toContain("/translations");
-    // EMAIL-SETUP E1: System administration → E-mail integrations, the owner's only.
-    expect(hrefs(true)).toContain("/owner/email-integrations");
-    expect(hrefs(false)).not.toContain("/owner/email-integrations");
-    // DP-391: System administration → E-mail sending, the owner's only.
-    expect(hrefs(true)).toContain("/owner/email-sending");
-    expect(hrefs(false)).not.toContain("/owner/email-sending");
+    // CRM-EMAIL-UX: E-mail settings (formerly E-mail integrations and E-mail sending), the
+    // owner's only.
+    expect(hrefs(true)).toContain("/crm/email/configuration");
+    expect(hrefs(false)).not.toContain("/crm/email/configuration");
     expect(hrefs(true)).toContain("/members");
     const recorded = (owner: boolean) =>
       hrefs(owner).filter(
@@ -381,8 +379,7 @@ describe("Owner console (EN)", () => {
           h !== "/translations" &&
           // DP-039: the Members entry is newer than the recording (both see it).
           h !== "/members" &&
-          h !== "/owner/email-integrations" &&
-          h !== "/owner/email-sending",
+          h !== "/crm/email/configuration",
       );
     record({ owner: recorded(true), superAdmin: recorded(false) });
   });

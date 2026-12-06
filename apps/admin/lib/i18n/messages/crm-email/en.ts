@@ -59,6 +59,166 @@ export const crmEmail = {
     loadFailed: "The messages could not be loaded.",
   },
   /** DP-391: E-mail settings (accounts, connection, synchronisation) — out of the daily view. */
+  /** CRM-EMAIL-UX (ADR-032 D26): the four tabs of CRM → E-mail. */
+  tabs: {
+    label: "E-mail sections",
+    inbox: "Inbox",
+    sent: "Sent",
+    accounts: "Accounts",
+    settings: "Settings",
+  },
+  /** CRM-EMAIL-UX: the system owner's Settings tab (the platform's e-mail set-up). */
+  configuration: {
+    loadError: "The e-mail settings could not be loaded.",
+    state: {
+      ready: "Ready",
+      missing: "Missing",
+      error: "Faulty",
+      notConnected: "Not connected",
+    },
+    stepsTitle: "Set-up",
+    stepsText: "What the e-mail integration needs, in order. Each step opens its section below.",
+    steps: {
+      encryption: "Encryption key",
+      encryptionText: "Protects stored tokens, passwords and client secrets.",
+      transport: "Connection to the providers (server)",
+      module: "E-mail module",
+      sending: "Send policy",
+    },
+    imapNote:
+      "IMAP / SMTP accounts need no platform application: each staff member enters their own server on the Accounts tab.",
+    encryption: "Encryption",
+    providers: "Providers",
+    notLive:
+      "The server does not connect to Google or Microsoft yet (DP_EMAIL_TRANSPORT is not live). You can enter the applications now; they are used once the server setting is live.",
+    sending: "Sending",
+    diagnostics: "Diagnosis",
+    transportOff:
+      "The connection to the providers is a server setting (DP_EMAIL_TRANSPORT in the deployment's environment) and needs an API restart; it is not changed from this screen.",
+  },
+  /** CRM-EMAIL-UX: Settings → Encryption (DP_EMAIL_ENC_KEYS and the protected key file). */
+  keyring: {
+    summary: {
+      ready: "Version {version} encrypts new secrets ({source}).",
+      missing: "No encryption key is set up yet.",
+      invalid: "DP_EMAIL_ENC_KEYS has an invalid value.",
+      conflict: "The server environment and the key file disagree about a key version.",
+      reused: "The encryption key repeats another key of the platform.",
+    },
+    source: {
+      environment: "server environment",
+      file: "protected key file",
+      both: "server environment + key file",
+      none: "none",
+    },
+    restartRequired:
+      "The key is stored. The API started without a usable key, so connecting and synchronisation start after the API is restarted once (an operator step on the server).",
+    unknownRecords:
+      "{count} encrypted record(s) use a key version that is not available. Restore the original key; do not set up a new one.",
+    store: {
+      notConfigured: "The protected key store is not set up on this server.",
+      notConfiguredText:
+        "Keys can then be managed only in the deployment's environment (DP_EMAIL_ENC_KEYS). To manage them here, the operator mounts the dedicated key volume (DP_EMAIL_KEYRING_DIR) — see the staging runbook.",
+      notWritable: "The protected key store exists but the API cannot write to it.",
+      unreadable: "The protected key file cannot be read.",
+      malformed: "The protected key file is damaged; its keys are not used.",
+    },
+    versions: "Key versions",
+    col: {
+      version: "Version",
+      source: "Kept in",
+      fingerprint: "Fingerprint",
+      records: "Records",
+      state: "Use",
+    },
+    current: "Encrypts",
+    withdrawn: "Withdrawn (decrypts)",
+    decryptOnly: "Decrypts only",
+    fingerprintHint:
+      "The fingerprint is a short hash to compare with your own copy of a key; the key itself is never shown.",
+    check: "Check the key",
+    checkOk: "The keyring works: every stored record can be decrypted.",
+    checkNotOk: "The check found a problem.",
+    checkName: {
+      store: "Key store",
+      keyring: "Keyring",
+      roundtrip: "Encrypt / decrypt",
+      records: "Stored records",
+    },
+    code: {
+      writable: "writable",
+      not_writable: "not writable",
+      not_configured: "not set up (server environment only)",
+      unreadable: "unreadable",
+      malformed: "damaged",
+      environment: "from the server environment",
+      file: "from the key file",
+      both: "from the server environment and the key file",
+      missing: "no key",
+      invalid: "invalid value",
+      conflict: "conflicting versions",
+      reused: "repeats another platform key",
+      ok: "works for every version",
+      failed: "failed",
+      no_keyring: "no keyring",
+      none: "nothing stored yet",
+      all_readable: "all readable",
+    },
+    kind: {
+      mailbox: "Mailbox tokens and passwords",
+      oauth_state: "Connections in progress",
+      provider_secret: "OAuth client secrets",
+    },
+    readable: "{readable} of {total} readable",
+    setUpTitle: "Set up the encryption key",
+    setUpText:
+      "Done once. The key is written to the protected key file on the server and is never shown again.",
+    rotateTitle: "Rotate the key",
+    rotateText:
+      "Adds a new version and re-encrypts every stored record with it. Older versions stay and keep decrypting; nothing is deleted.",
+    mode: "Key",
+    generate: "Create on the server (recommended)",
+    generateHint: "A random 256-bit key; its only copy is the key file and its backups.",
+    import: "Enter my own key",
+    importHint:
+      "32 random bytes in base64url (43 characters). Keep your copy in a password manager.",
+    key: "Key",
+    keyHint: "Sent once over the encrypted connection, then cleared from this form.",
+    setUp: "Set up key",
+    rotate: "Rotate key",
+    rotateConfirm:
+      "A new key version will encrypt everything from now on and every stored record is re-encrypted. Older versions remain available for decryption.",
+    resume: "Re-encrypt remaining records ({count})",
+    rollBack: "Roll back version {version}",
+    rollBackShort: "Roll back",
+    rollBackConfirm:
+      "The rotated version stops encrypting (it is kept and still decrypts) and every record goes back to the previous version.",
+    reasonRequired: "Enter a reason (at least 3 characters).",
+    done: {
+      setup: "Encryption key set up.",
+      rotate: "Key rotated.",
+      reencrypt: "Re-encryption finished.",
+      rollback: "Rotation rolled back.",
+      fingerprint: "Fingerprint: {fingerprint}.",
+      rewrite: "{rewritten} record(s) re-encrypted, {failed} unreadable.",
+    },
+    rules: {
+      store_unavailable:
+        "The protected key store is not set up on this server (DP_EMAIL_KEYRING_DIR).",
+      store_not_writable: "The API cannot write to the protected key store.",
+      store_damaged: "The protected key file is damaged. Restore it from the backup first.",
+      already_configured: "A key already exists; it is kept. Use rotation to change it.",
+      orphaned_records:
+        "Encrypted records exist but no key: restore the original key instead of creating a new one.",
+      not_configured: "No usable encryption key yet.",
+      invalid_key: "Enter 32 random bytes in base64url (43 characters).",
+      key_reused: "This key is already used elsewhere in the platform. Use a different key.",
+      write_failed: "The key file could not be written. Nothing was changed.",
+      rewrite_failed:
+        "Re-encryption stopped and was undone; every record is still readable. Try “Re-encrypt remaining records”.",
+      nothing_to_roll_back: "There is no rotation to roll back.",
+    },
+  },
   settings: {
     title: "E-mail settings",
     description: "Your connected accounts, their connection and synchronisation.",
@@ -379,8 +539,8 @@ export const crmEmail = {
     notReady:
       "Not ready yet: the module is switched on, but the connection to the providers is not set up.",
     ownerManages:
-      "You manage the platform's OAuth applications under System administration → E-mail integrations (stored there, or in the deployment's environment). Staff see none of this.",
-    openSettings: "Open e-mail integrations",
+      "You manage the platform's e-mail set-up (encryption key, OAuth applications, send policy) under CRM → E-mail → Settings. Staff see none of this.",
+    openSettings: "Open e-mail settings",
     /** EMAIL-SETUP E1: for staff (no technical detail). */
     staffNotReady: "Connecting mailboxes is not available yet.",
     staffNotReadyText:
@@ -405,7 +565,7 @@ export const crmEmail = {
     localhostSuggestedHint:
       "Register this address with the OAuth applications and open the admin console on the same origin when connecting a mailbox. Nothing is changed from this screen.",
     restricted:
-      "Test mode: sending only to the allowed recipients (System administration → E-mail sending, plus DP_EMAIL_SEND_ALLOWLIST).",
+      "Test mode: sending only to the allowed recipients (CRM → E-mail → Settings → Sending, plus DP_EMAIL_SEND_ALLOWLIST).",
   },
   folders: {
     label: "Mailbox views",

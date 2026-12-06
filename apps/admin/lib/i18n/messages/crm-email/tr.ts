@@ -59,6 +59,167 @@ export const crmEmail: Messages["crmEmail"] = {
     loadFailed: "İletiler yüklenemedi.",
   },
   /** DP-391: E-posta ayarları (hesaplar, bağlantı, senkronizasyon) — günlük ekranın dışında. */
+  /** CRM-EMAIL-UX (ADR-032 D26): CRM → E-posta'nın dört sekmesi. */
+  tabs: {
+    label: "E-posta bölümleri",
+    inbox: "Gelen kutusu",
+    sent: "Gönderilenler",
+    accounts: "Hesaplar",
+    settings: "Ayarlar",
+  },
+  /** CRM-EMAIL-UX: sistem sahibinin Ayarlar sekmesi (platformun e-posta kurulumu). */
+  configuration: {
+    loadError: "E-posta ayarları yüklenemedi.",
+    state: {
+      ready: "Hazır",
+      missing: "Eksik",
+      error: "Hatalı",
+      notConnected: "Bağlı değil",
+    },
+    stepsTitle: "Kurulum",
+    stepsText:
+      "E-posta entegrasyonunun gerektirdikleri, sırasıyla. Her adım aşağıdaki bölümünü açar.",
+    steps: {
+      encryption: "Şifreleme anahtarı",
+      encryptionText: "Saklanan token, parola ve istemci sırlarını korur.",
+      transport: "Sağlayıcılara bağlantı (sunucu)",
+      module: "E-posta modülü",
+      sending: "Gönderim politikası",
+    },
+    imapNote:
+      "IMAP / SMTP hesapları platform uygulaması gerektirmez: her personel kendi sunucusunu Hesaplar sekmesinde girer.",
+    encryption: "Şifreleme",
+    providers: "Sağlayıcılar",
+    notLive:
+      "Sunucu henüz Google veya Microsoft'a bağlanmıyor (DP_EMAIL_TRANSPORT live değil). Uygulamaları şimdi girebilirsiniz; sunucu ayarı live olduğunda kullanılırlar.",
+    sending: "Gönderim",
+    diagnostics: "Tanılama",
+    transportOff:
+      "Sağlayıcılara bağlantı bir sunucu ayarıdır (kurulum ortamındaki DP_EMAIL_TRANSPORT) ve API'nin yeniden başlatılmasını gerektirir; bu ekrandan değiştirilmez.",
+  },
+  /** CRM-EMAIL-UX: Ayarlar → Şifreleme (DP_EMAIL_ENC_KEYS ve korumalı anahtar dosyası). */
+  keyring: {
+    summary: {
+      ready: "Yeni sırları {version}. sürüm şifreliyor ({source}).",
+      missing: "Henüz şifreleme anahtarı kurulmadı.",
+      invalid: "DP_EMAIL_ENC_KEYS geçersiz bir değer içeriyor.",
+      conflict: "Sunucu ortamı ile anahtar dosyası aynı sürüm için farklı anahtar tanımlıyor.",
+      reused: "Şifreleme anahtarı platformun başka bir anahtarını tekrarlıyor.",
+    },
+    source: {
+      environment: "sunucu ortamı",
+      file: "korumalı anahtar dosyası",
+      both: "sunucu ortamı + anahtar dosyası",
+      none: "yok",
+    },
+    restartRequired:
+      "Anahtar kaydedildi. API kullanılabilir anahtar olmadan başladığı için bağlanma ve senkronizasyon, API bir kez yeniden başlatıldıktan sonra açılır (sunucuda operatör adımı).",
+    unknownRecords:
+      "{count} şifreli kayıt mevcut olmayan bir anahtar sürümünü kullanıyor. Yeni anahtar kurmayın; özgün anahtarı geri yükleyin.",
+    store: {
+      notConfigured: "Bu sunucuda korumalı anahtar deposu kurulu değil.",
+      notConfiguredText:
+        "Anahtarlar bu durumda yalnız kurulum ortamında (DP_EMAIL_ENC_KEYS) yönetilebilir. Buradan yönetmek için operatör ayrılmış anahtar volume'unu (DP_EMAIL_KEYRING_DIR) bağlar — staging runbook'una bakın.",
+      notWritable: "Korumalı anahtar deposu var ama API ona yazamıyor.",
+      unreadable: "Korumalı anahtar dosyası okunamıyor.",
+      malformed: "Korumalı anahtar dosyası bozuk; anahtarları kullanılmıyor.",
+    },
+    versions: "Anahtar sürümleri",
+    col: {
+      version: "Sürüm",
+      source: "Saklandığı yer",
+      fingerprint: "Parmak izi",
+      records: "Kayıt",
+      state: "Kullanım",
+    },
+    current: "Şifreliyor",
+    withdrawn: "Geri çekildi (çözüyor)",
+    decryptOnly: "Yalnız çözüyor",
+    fingerprintHint:
+      "Parmak izi, anahtarın kendi kopyanızla karşılaştırmanız için kısa bir özetidir; anahtarın kendisi asla gösterilmez.",
+    check: "Anahtarı doğrula",
+    checkOk: "Anahtar halkası çalışıyor: saklanan her kayıt çözülebiliyor.",
+    checkNotOk: "Doğrulama bir sorun buldu.",
+    checkName: {
+      store: "Anahtar deposu",
+      keyring: "Anahtar halkası",
+      roundtrip: "Şifrele / çöz",
+      records: "Saklanan kayıtlar",
+    },
+    code: {
+      writable: "yazılabilir",
+      not_writable: "yazılamıyor",
+      not_configured: "kurulu değil (yalnız sunucu ortamı)",
+      unreadable: "okunamıyor",
+      malformed: "bozuk",
+      environment: "sunucu ortamından",
+      file: "anahtar dosyasından",
+      both: "sunucu ortamı ve anahtar dosyasından",
+      missing: "anahtar yok",
+      invalid: "geçersiz değer",
+      conflict: "çakışan sürümler",
+      reused: "başka bir platform anahtarını tekrarlıyor",
+      ok: "her sürüm için çalışıyor",
+      failed: "başarısız",
+      no_keyring: "anahtar halkası yok",
+      none: "henüz saklanan kayıt yok",
+      all_readable: "tümü okunabilir",
+    },
+    kind: {
+      mailbox: "Posta kutusu token ve parolaları",
+      oauth_state: "Süren bağlantılar",
+      provider_secret: "OAuth istemci sırları",
+    },
+    readable: "{total} kayıttan {readable} okunabilir",
+    setUpTitle: "Şifreleme anahtarını kur",
+    setUpText:
+      "Bir kez yapılır. Anahtar sunucudaki korumalı anahtar dosyasına yazılır ve bir daha gösterilmez.",
+    rotateTitle: "Anahtarı yenile",
+    rotateText:
+      "Yeni bir sürüm ekler ve saklanan her kaydı onunla yeniden şifreler. Eski sürümler kalır ve çözmeye devam eder; hiçbir şey silinmez.",
+    mode: "Anahtar",
+    generate: "Sunucuda oluştur (önerilen)",
+    generateHint: "Rastgele 256 bit anahtar; tek kopyası anahtar dosyası ve yedekleridir.",
+    import: "Kendi anahtarımı gir",
+    importHint:
+      "base64url biçiminde 32 rastgele bayt (43 karakter). Kopyanızı bir parola yöneticisinde saklayın.",
+    key: "Anahtar",
+    keyHint: "Şifreli bağlantı üzerinden bir kez gönderilir, ardından formdan silinir.",
+    setUp: "Anahtarı kur",
+    rotate: "Anahtarı yenile",
+    rotateConfirm:
+      "Bundan sonra her şeyi yeni bir anahtar sürümü şifreler ve saklanan tüm kayıtlar yeniden şifrelenir. Eski sürümler çözme için kullanılabilir kalır.",
+    resume: "Kalan kayıtları yeniden şifrele ({count})",
+    rollBack: "{version}. sürümü geri al",
+    rollBackShort: "Geri al",
+    rollBackConfirm:
+      "Yenilenen sürüm şifrelemeyi bırakır (saklanır ve çözmeye devam eder) ve tüm kayıtlar önceki sürüme döner.",
+    reasonRequired: "Bir gerekçe girin (en az 3 karakter).",
+    done: {
+      setup: "Şifreleme anahtarı kuruldu.",
+      rotate: "Anahtar yenilendi.",
+      reencrypt: "Yeniden şifreleme tamamlandı.",
+      rollback: "Yenileme geri alındı.",
+      fingerprint: "Parmak izi: {fingerprint}.",
+      rewrite: "{rewritten} kayıt yeniden şifrelendi, {failed} kayıt okunamadı.",
+    },
+    rules: {
+      store_unavailable: "Bu sunucuda korumalı anahtar deposu kurulu değil (DP_EMAIL_KEYRING_DIR).",
+      store_not_writable: "API korumalı anahtar deposuna yazamıyor.",
+      store_damaged: "Korumalı anahtar dosyası bozuk. Önce yedekten geri yükleyin.",
+      already_configured: "Zaten bir anahtar var; korunuyor. Değiştirmek için yenilemeyi kullanın.",
+      orphaned_records:
+        "Şifreli kayıtlar var ama anahtar yok: yeni anahtar oluşturmak yerine özgün anahtarı geri yükleyin.",
+      not_configured: "Henüz kullanılabilir şifreleme anahtarı yok.",
+      invalid_key: "base64url biçiminde 32 rastgele bayt (43 karakter) girin.",
+      key_reused:
+        "Bu anahtar platformda başka bir yerde kullanılıyor. Farklı bir anahtar kullanın.",
+      write_failed: "Anahtar dosyası yazılamadı. Hiçbir şey değişmedi.",
+      rewrite_failed:
+        "Yeniden şifreleme durdu ve geri alındı; tüm kayıtlar hâlâ okunabilir. “Kalan kayıtları yeniden şifrele”yi deneyin.",
+      nothing_to_roll_back: "Geri alınacak bir yenileme yok.",
+    },
+  },
   settings: {
     title: "E-posta ayarları",
     description: "Bağlı hesaplarınız, bağlantı durumları ve senkronizasyon.",
@@ -372,8 +533,8 @@ export const crmEmail: Messages["crmEmail"] = {
     ready: "Hazır: posta kutuları bağlanabilir.",
     notReady: "Henüz hazır değil: modül açık, ancak sağlayıcılarla bağlantı yapılandırılmadı.",
     ownerManages:
-      "Platformun OAuth uygulamalarını Sistem Yönetimi → E-posta Entegrasyonları'ndan yönetirsiniz (orada ya da kurulumun ortam ayarlarında tanımlı). Personel bunların hiçbirini görmez.",
-    openSettings: "E-posta entegrasyonlarını aç",
+      "Platformun e-posta kurulumunu (şifreleme anahtarı, OAuth uygulamaları, gönderim politikası) CRM → E-posta → Ayarlar'dan yönetirsiniz. Personel bunların hiçbirini görmez.",
+    openSettings: "E-posta ayarlarını aç",
     staffNotReady: "Posta kutusu bağlama henüz kullanılamıyor.",
     staffNotReadyText:
       "Yöneticinizin Gmail veya Microsoft 365 bağlantısını kurması gerekiyor. Sizin herhangi bir Google veya Microsoft geliştirici bilgisine ihtiyacınız yok.",
@@ -398,7 +559,7 @@ export const crmEmail: Messages["crmEmail"] = {
     localhostSuggestedHint:
       "Bu adresi OAuth uygulamalarına kaydedin ve posta kutusu bağlarken yönetim konsolunu aynı adresten açın. Bu ekrandan hiçbir ayar değiştirilmez.",
     restricted:
-      "Test modu: gönderim yalnız izinli alıcılara yapılır (Sistem yönetimi → E-posta gönderimi ve DP_EMAIL_SEND_ALLOWLIST).",
+      "Test modu: gönderim yalnız izinli alıcılara yapılır (CRM → E-posta → Ayarlar → Gönderim ve DP_EMAIL_SEND_ALLOWLIST).",
   },
   folders: {
     label: "Posta kutusu görünümleri",
