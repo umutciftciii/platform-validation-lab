@@ -51,8 +51,10 @@ export const CLEARED_FIELDS = [
   "LeadDocumentRequest.ipPrefixHmac",
   "LeadDocumentRequest.reference (printed on the PDF)",
   "LeadDocumentRequest.requestId",
+  "LeadDocumentRequest.membershipId (member downloads, DP-466)",
   "LeadDocumentDownload.sha256 (of the stamped PDF)",
   "LeadDocumentDownload.httpRequestId",
+  "LeadDocumentDownload.operationKey (DP-468)",
   "LeadContactMessage.fullName, company, phone, subject, message, ipPrefixHmac, requestId (DP-151)",
   "LeadActivity.body (sales notes and contact summaries, DP-041)",
   "CrmPerson.firstName, lastName, email, phone, title, description (own details, DP-343)",
@@ -64,7 +66,7 @@ export const RETAINED_FIELDS = [
   "document, revision and product of each request",
   "time and country of each contact message (DP-151)",
   "notice and consent versions and SHA-256, consent flag",
-  "download size and time; grant expiry and counters",
+  "download size, time and channel (visitor or member); grant expiry and counters",
   "sales status and assignment; activity kind, time, channel and staff actor (DP-041)",
   "CRM person: site, company, account owner, lead links and history entries (DP-343)",
   "CRM notes and logged contacts (CrmActivity text): retention decided with DP-340, not cleared here",
@@ -152,14 +154,15 @@ export async function anonymiseLeads(tx: Db, leadIds: string[], now: Date): Prom
   const ids = eligible.map((r) => r.id);
   if (ids.length === 0) return [];
   await tx.$executeRaw`
-    UPDATE "LeadDocumentDownload" SET "sha256" = NULL, "httpRequestId" = NULL
+    UPDATE "LeadDocumentDownload" SET "sha256" = NULL, "httpRequestId" = NULL, "operationKey" = NULL
     WHERE "requestId" IN (SELECT r."id" FROM "LeadDocumentRequest" r WHERE r."leadId" = ANY(${ids}::uuid[]))`;
   await tx.$executeRaw`
     UPDATE "LeadActivity" SET "body" = NULL, "redactedAt" = ${now}
     WHERE "leadId" = ANY(${ids}::uuid[]) AND "body" IS NOT NULL`;
   await tx.$executeRaw`
     UPDATE "LeadDocumentRequest"
-    SET "fullName" = '', "company" = '', "ipPrefixHmac" = NULL, "reference" = NULL, "requestId" = NULL
+    SET "fullName" = '', "company" = '', "ipPrefixHmac" = NULL, "reference" = NULL, "requestId" = NULL,
+        "membershipId" = NULL
     WHERE "leadId" = ANY(${ids}::uuid[])`;
   // DP-151: before the lead (an anonymised lead never changes again).
   await tx.$executeRaw`

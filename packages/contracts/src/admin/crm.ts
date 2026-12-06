@@ -668,6 +668,8 @@ export const CRM_TIMELINE_TYPES = [
   "NOTE",
   "FORM_MESSAGE",
   "DOCUMENT_REQUEST",
+  /** DP-468 (ADR-039 D5): every successful PDF download, visitor (grant) or member. */
+  "DOCUMENT_DOWNLOAD",
   "STATUS_CHANGE",
   "OWNER_CHANGE",
   "RELATION_CHANGE",
@@ -675,8 +677,23 @@ export const CRM_TIMELINE_TYPES = [
 export const CrmTimelineTypeSchema = z.enum(CRM_TIMELINE_TYPES);
 export type CrmTimelineType = z.infer<typeof CrmTimelineTypeSchema>;
 
-/** Where an entry is stored: CRM history, lead history, contact form, document request. */
-export const CRM_TIMELINE_SOURCES = ["crm", "lead", "form", "document", "mail"] as const;
+/**
+ * Where an entry is stored: CRM history, lead history, contact form, document request, synchronised
+ * e-mail, document download (DP-468).
+ */
+export const CRM_TIMELINE_SOURCES = [
+  "crm",
+  "lead",
+  "form",
+  "document",
+  "mail",
+  "download",
+] as const;
+
+/** DP-468: how a PDF left — a visitor's request grant or a signed-in member (DP-466). */
+export const DOCUMENT_DOWNLOAD_CHANNELS = ["VISITOR", "MEMBER"] as const;
+export const DocumentDownloadChannelSchema = z.enum(DOCUMENT_DOWNLOAD_CHANNELS);
+export type DocumentDownloadChannel = z.infer<typeof DocumentDownloadChannelSchema>;
 
 /**
  * The change an entry records (STATUS_CHANGE, OWNER_CHANGE, RELATION_CHANGE): a company was
@@ -695,6 +712,11 @@ export const CRM_TIMELINE_EVENTS = [
   /** CRM-5: a person entered by hand; a person's own account owner changed. */
   "PERSON_CREATED",
   "PERSON_OWNER",
+  /**
+   * DP-467 (ADR-039 D4): a member's lead linked by the system to the one person of the same site
+   * with the member's verified e-mail address (or to a person created for it). No staff actor.
+   */
+  "LEAD_PERSON_AUTO",
 ] as const;
 
 const LeadRef = z.strictObject({ id: UuidSchema, label: z.string().nullable() });
@@ -729,7 +751,7 @@ export const CrmTimelineItemSchema = z.strictObject({
     .nullable(),
   /** The phone typed into a contact-form message. */
   phone: z.string().nullable(),
-  /** A document request: the document and its product. */
+  /** A document request or download: the document and its product. */
   document: z
     .strictObject({
       title: z.string(),
@@ -761,6 +783,19 @@ export const CrmTimelineItemSchema = z.strictObject({
       possibleDuplicateOf: UuidSchema.nullable(),
       /** CRM R3: written and sent from the CRM (not only found by the sync, not logged by hand). */
       sentFromCrm: z.boolean().optional(),
+    })
+    .nullable()
+    .optional(),
+  /**
+   * DP-468 (ADR-039 D5): a document download (source `download`, type DOCUMENT_DOWNLOAD): the
+   * channel and the reference printed on that copy (the request reference of a visitor, the
+   * member reference "M-…" of a member); null once the lead was anonymised.
+   */
+  download: z
+    .strictObject({
+      channel: DocumentDownloadChannelSchema,
+      reference: z.string().max(20).nullable(),
+      revisionNumber: z.number().int().min(1).nullable(),
     })
     .nullable()
     .optional(),

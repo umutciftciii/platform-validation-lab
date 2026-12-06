@@ -39,6 +39,8 @@ export const MEMBER_ACTIONS: Readonly<Record<string, "POST" | "PATCH">> = {
   "password/change": "POST",
   "password/forgot": "POST",
   "password/reset": "POST",
+  // DP-466 (ADR-039 D3): the member confirms the member privacy notice once.
+  "privacy-notice": "POST",
 };
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {

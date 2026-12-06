@@ -12,7 +12,7 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { ApiError } from "./http/api-error.js";
 import type { RequestContext } from "./http/request-context.js";
 import { catalogPreviewSessionAllowed } from "./iam-context.js";
-import { inLeadContext } from "./lead-data.js";
+import { inLeadContext, type LeadContextTools } from "./lead-data.js";
 import { withSiteScope, type SiteScopedClient } from "./site-scope.js";
 
 export interface PublicLeadKey {
@@ -20,6 +20,8 @@ export interface PublicLeadKey {
   leadEmail?: string | null;
   /** The raw download token the visitor presented (or was just issued). */
   grantToken?: string | null;
+  /** DP-466: the raw member session token of a signed-in member's download (lead-data.ts). */
+  memberSessionToken?: string | null;
 }
 
 export interface PublicSite {
@@ -35,7 +37,10 @@ export interface PublicSite {
    * DP-103: lead-table work in ONE transaction whose database context is this site plus the
    * visitor's own key; row-level security opens only that lead or that grant (lead-data.ts).
    */
-  leadData<T>(key: PublicLeadKey, fn: (db: SiteScopedClient) => Promise<T>): Promise<T>;
+  leadData<T>(
+    key: PublicLeadKey,
+    fn: (db: SiteScopedClient, tools: LeadContextTools) => Promise<T>,
+  ): Promise<T>;
   /**
    * DP-173: whether the staff session named by a catalogue preview link is still live and its
    * user still holds `product_proposal:review` on this site (checked on every preview request).

@@ -267,9 +267,30 @@ export const UI_TEXT_SEED: Readonly<
         "member.optional": "(optional)",
         "member.passwordHint": "At least 15 characters. A passphrase of several words works well.",
         "member.privacyLegend": "Privacy",
-        "member.privacyText":
-          "We use your details to run your member account: to confirm your e-mail address, review your registration and give you access to documents. We do not use them for marketing.",
         "member.privacyAccept": "I have read how my details are used (required).",
+        "member.downloadsTitle": "Document downloads",
+        "member.downloadsReady":
+          "You download documents without a form. Each file is marked with your name, company and member reference, and the download is recorded in our customer records.",
+        "member.downloadsClosed":
+          "Downloads with your member account are not available yet. Please use the request form on the document page.",
+        "member.noticeTitle": "How we use your details for downloads",
+        "member.noticeIntro": "Please confirm this once. We do not ask again for each download.",
+        "member.noticeAccept": "I have read how my details are used for downloads (required).",
+        "member.noticeConfirm": "Confirm",
+        "member.noticeConfirmed": "You confirmed how your details are used for downloads.",
+        "member.profileIncomplete":
+          "Downloads need your full name, company and country. Please complete your profile below.",
+        "member.blockedNotice":
+          "Please confirm how your details are used for downloads, then download the document again.",
+        "member.blockedProfile":
+          "Please complete your full name, company and country in your profile, then download the document again.",
+        "member.documentTitle": "Download as a member",
+        "member.documentIntro":
+          "Signed in as {name} ({company}). The file is marked with your details and member reference; the download is recorded in our customer records.",
+        "member.documentDownload": "Download PDF",
+        "member.documentProfileLink": "Complete your profile",
+        "member.documentInactive":
+          "Your membership is not active, so this document is available through the request form.",
         "member.register": "Register",
         "member.registeredTitle": "Check your inbox",
         "member.registeredText":
@@ -600,9 +621,32 @@ export const UI_TEXT_SEED: Readonly<
         "member.optional": "(optioneel)",
         "member.passwordHint": "Minimaal 15 tekens. Een wachtzin van enkele woorden werkt goed.",
         "member.privacyLegend": "Uw privacy",
-        "member.privacyText":
-          "Wij gebruiken uw gegevens voor uw ledenaccount: om uw e-mailadres te bevestigen, uw registratie te beoordelen en u toegang tot documenten te geven. Wij gebruiken ze niet voor marketing.",
         "member.privacyAccept": "Ik heb gelezen hoe mijn gegevens worden gebruikt (verplicht).",
+        "member.downloadsTitle": "Documenten downloaden",
+        "member.downloadsReady":
+          "U downloadt documenten zonder formulier. Elk bestand wordt gemarkeerd met uw naam, bedrijf en ledenreferentie, en de download wordt vastgelegd in ons klantenbestand.",
+        "member.downloadsClosed":
+          "Downloaden met uw ledenaccount is nog niet beschikbaar. Gebruik het aanvraagformulier op de documentpagina.",
+        "member.noticeTitle": "Hoe we uw gegevens gebruiken bij downloads",
+        "member.noticeIntro":
+          "Bevestig dit eenmalig. We vragen het niet bij elke download opnieuw.",
+        "member.noticeAccept":
+          "Ik heb gelezen hoe mijn gegevens worden gebruikt bij downloads (verplicht).",
+        "member.noticeConfirm": "Bevestigen",
+        "member.noticeConfirmed": "U hebt bevestigd hoe uw gegevens worden gebruikt bij downloads.",
+        "member.profileIncomplete":
+          "Voor downloads zijn uw volledige naam, bedrijf en land nodig. Vul hieronder uw profiel aan.",
+        "member.blockedNotice":
+          "Bevestig hoe uw gegevens worden gebruikt bij downloads en download het document daarna opnieuw.",
+        "member.blockedProfile":
+          "Vul uw volledige naam, bedrijf en land in uw profiel in en download het document daarna opnieuw.",
+        "member.documentTitle": "Downloaden als lid",
+        "member.documentIntro":
+          "Ingelogd als {name} ({company}). Het bestand wordt gemarkeerd met uw gegevens en ledenreferentie; de download wordt vastgelegd in ons klantenbestand.",
+        "member.documentDownload": "PDF downloaden",
+        "member.documentProfileLink": "Profiel aanvullen",
+        "member.documentInactive":
+          "Uw lidmaatschap is niet actief; dit document is beschikbaar via het aanvraagformulier.",
         "member.register": "Registreren",
         "member.registeredTitle": "Kijk in uw inbox",
         "member.registeredText":

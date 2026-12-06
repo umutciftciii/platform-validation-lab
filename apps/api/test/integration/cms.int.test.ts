@@ -4622,7 +4622,11 @@ describe("21. site languages (ML-1, DP-073, ADR-028 D2)", () => {
     await rolledBack(async (tx) => {
       // ML-10 (42) first (lead language foreign keys), then ML-8b (40) (its columns live on
       // ML-8a's tables), then ML-8a, then ML-2: their foreign keys to SiteLocale depend on the table.
-      // ML-ADMIN-B (DP-437) first: SiteUiText references SiteLocale.
+      // DP-466 (ADR-039 D3) first: the member notice evidence names its language on SiteLocale.
+      await tx.$executeRawUnsafe(
+        'ALTER TABLE "MemberNoticeAcknowledgement" DROP CONSTRAINT "MemberNoticeAcknowledgement_siteId_locale_fkey"',
+      );
+      // ML-ADMIN-B (DP-437) next: SiteUiText references SiteLocale.
       const mlAdminB = mlAdminBRollbackStatements();
       expect(mlAdminB).toHaveLength(10);
       for (const stmt of mlAdminB) await tx.$executeRawUnsafe(stmt);

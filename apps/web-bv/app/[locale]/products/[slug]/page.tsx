@@ -6,6 +6,7 @@ import { connection } from "next/server";
 import { cache, Suspense } from "react";
 
 import { CatalogNotice, CatalogShell } from "@/components/products/catalog-shell";
+import { DownloadLink } from "@/components/products/download-link";
 import { ProductDetailView } from "@/components/products/catalog-views";
 import { trail } from "@/components/products/browse";
 import { liveLinks } from "@/components/products/live-links";
@@ -259,14 +260,14 @@ function Documents({
             ) : d.access === "MEMBERS_ONLY" ? (
               // DP-040 (ADR-037): members download it; anyone else is asked to sign in first
               // (app/product-documents/[id]/route.ts sends a refused `?m=` request to the sign-in).
-              <a
+              <DownloadLink
                 href={`${documentHref(d.id)}?m=${locale === "nl" ? "nl" : "en"}`}
                 className="inline-flex items-center gap-2 rounded-full border border-glass/20 px-4 py-1.5 text-sm text-glass transition-colors hover:border-amber hover:text-amber"
               >
                 <span className="text-xs text-steel">{ui.membersOnly}</span>
                 {ui.membersDownload}
                 <span className="sr-only"> {interpolate(ui.fileForScreenReaders, { title: d.title })}</span>
-              </a>
+              </DownloadLink>
             ) : (
               <span className="text-xs text-steel">{ui.notAvailable}</span>
             )}

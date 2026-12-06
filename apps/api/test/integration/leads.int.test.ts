@@ -41,6 +41,7 @@ import {
   CrmPersonResponseSchema,
   CrmTimelineEntryResponseSchema,
   CrmTimelineResponseSchema,
+  DOWNLOAD_OPERATION_HEADER,
   CrmPersonCreatedResponseSchema,
   CrmPersonMatchesResponseSchema,
   CrmEmailCallbackResponseSchema,
@@ -95,6 +96,11 @@ import {
   LeadNotificationSaveResponseSchema,
   LeadNotificationSettingsResponseSchema,
   LeadWorkflowResponseSchema,
+  MEMBER_DOWNLOAD_NOTICE_REQUIRED,
+  MEMBER_DOWNLOAD_PROFILE_INCOMPLETE,
+  MEMBER_PRIVACY_NOTICE_TEXT,
+  MEMBER_PRIVACY_NOTICE_VERSION,
+  MemberSessionResponseSchema,
   ProductDocumentResponseSchema,
   ProductWorkflowResponseSchema,
   PublicDocumentListResponseSchema,
@@ -1403,6 +1409,8 @@ describe("DP-103 row-level security on lead data", () => {
       "Lead:UPDATE",
       "LeadActivity:INSERT",
       "LeadContactMessage:INSERT",
+      "LeadDocumentDownload:INSERT",
+      // DP-466 (ADR-039 D2): the member download of the member session.
       "LeadDocumentDownload:INSERT",
       "LeadDocumentRequest:INSERT",
     ]);
@@ -16104,7 +16112,8 @@ describe("DP-039/DP-040 customer membership: registration, sign-in, admin decisi
         country: "NL",
         locale: "en",
         privacyNoticeAccepted: true,
-        privacyNoticeVersion: LEAD_PRIVACY_NOTICE.version,
+        // DP-466: the current member notice (its evidence is stored with the registration).
+        privacyNoticeVersion: MEMBER_PRIVACY_NOTICE_VERSION,
         ...extra,
       },
     });
@@ -16772,5 +16781,818 @@ describe("DP-039/DP-040 customer membership: registration, sign-in, admin decisi
       owner.customerMembership.create({ data: { userId: salesReader.userId, siteId: BV } }),
       /belongs to a customer account/,
     );
+  });
+
+  // ===========================================================================================
+  // DP-466 / DP-467 / DP-468 (ADR-039): an ACTIVE member downloads lead-gated documents without
+  // the form (details from the profile, stamped for the member), every member download writes
+  // the customer record and links it to the CRM person when that is unambiguous, and every
+  // delivered PDF — visitor or member — is one activity of the CRM timeline. Regression of the
+  // FAIL scenarios 2c, 2d, 3c, 3d and 3e of dp-464/staging/RAPOR-belge-indirme.md.
+  // ===========================================================================================
+  describe("DP-466/467/468 member downloads, CRM link and download activities (ADR-039)", () => {
+    const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
+    const newOp = () => randomBytes(18).toString("base64url");
+    const V = MEMBER_PRIVACY_NOTICE_VERSION;
+    let reader: Staff; // sales_crm_user @ BV (crm:manage), reads the timelines
+    let operator: PrismaClient;
+
+    interface Enrolled {
+      email: string;
+      cookie: string;
+      membershipId: string;
+      userId: string;
+      reference: string;
+    }
+
+    /** A verified, signed-in member of BV in the status asked for. */
+    const enrol = async (
+      email: string,
+      opts: {
+        status?: "ACTIVE" | "PENDING_APPROVAL" | "SUSPENDED";
+        notice?: boolean;
+        locale?: "en" | "nl";
+        displayName?: string;
+        company?: string;
+        country?: string;
+      } = {},
+    ): Promise<Enrolled> => {
+      const locale = opts.locale ?? "en";
+      const reg = await register(email, {
+        displayName: opts.displayName ?? "Member Person",
+        company: opts.company ?? "Member Oils BV",
+        country: opts.country ?? "BE",
+        locale,
+        // An older version (a stale page) is no evidence: the member confirms once later.
+        privacyNoticeVersion: opts.notice === false ? "2026-12-05" : V,
+        privacyNoticeLocale: locale,
+      });
+      expect(reg.status, JSON.stringify(reg.body)).toBe(202);
+      const verified = await member("/verify", { body: { token: tokenIn(lastMailTo(email)) } });
+      expect(verified.status, JSON.stringify(verified.body)).toBe(204);
+      const login = await member("/login", { body: { email, password: PHRASE } });
+      expect(login.status, JSON.stringify(login.body)).toBe(200);
+      const m = await membershipOf(email);
+      const status = opts.status ?? "ACTIVE";
+      if (status !== "PENDING_APPROVAL") {
+        const a = await adminMembers(root, "POST", `/${m.id}/activate`, { version: m.version });
+        expect(a.status, JSON.stringify(a.body)).toBe(200);
+      }
+      if (status === "SUSPENDED") {
+        const row = await membershipOf(email);
+        const s = await adminMembers(root, "POST", `/${m.id}/suspend`, {
+          version: row.version,
+          reason: "DP-466 test suspension",
+        });
+        expect(s.status, JSON.stringify(s.body)).toBe(200);
+      }
+      return {
+        email,
+        cookie: login.cookie!,
+        membershipId: m.id,
+        userId: m.userId,
+        reference: `M-${m.id.replace(/-/g, "").slice(0, 8).toUpperCase()}`,
+      };
+    };
+
+    /** The file route as the site server calls it: member cookie, grant, download operation. */
+    const fetchFile = async (
+      id: string,
+      opts: { cookie?: string; grant?: string; op?: string; site?: "bv" | "com" } = {},
+    ) => {
+      const site = opts.site ?? "bv";
+      const headers: Record<string, string> = {
+        "x-dp-proxy-key": KEY[site],
+        "x-dp-client-ip": freshIp(),
+      };
+      if (opts.cookie) headers["cookie"] = `__Host-dp_member_session=${opts.cookie}`;
+      if (opts.grant) headers["x-dp-download-grant"] = opts.grant;
+      if (opts.op) headers[DOWNLOAD_OPERATION_HEADER] = opts.op;
+      const res = await fetch(`${base}/api/v1/public/catalog/documents/${id}/file`, { headers });
+      const body = Buffer.from(await res.arrayBuffer());
+      const json: unknown =
+        res.headers.get("content-type")?.includes("application/json") === true
+          ? JSON.parse(body.toString("utf8"))
+          : null;
+      return { status: res.status, headers: res.headers, body, json };
+    };
+
+    const memberRows = async (membershipId: string) => {
+      const requests = await owner.leadDocumentRequest.findMany({
+        where: { membershipId },
+        orderBy: { createdAt: "asc" },
+      });
+      const downloads = await owner.leadDocumentDownload.findMany({
+        where: { requestId: { in: requests.map((r) => r.id) } },
+      });
+      return { requests, downloads };
+    };
+    const leadOf = (email: string) =>
+      owner.lead.findFirst({ where: { siteId: BV, email: email.toLowerCase() } });
+    const personOfLead = async (leadId: string) =>
+      (await owner.crmPersonLead.findFirst({ where: { leadId } }))?.personId ?? null;
+    const lastMemberDownloadAudit = (membershipId: string) =>
+      owner.auditEvent.findFirst({
+        where: {
+          action: "catalog.document_member_download",
+          metadata: { path: ["membershipId"], equals: membershipId },
+        },
+        orderBy: { occurredAt: "desc" },
+      });
+    const timeline = async (p: string) => {
+      const r = await reader.admin("GET", `/crm${p}`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return CrmTimelineResponseSchema.parse(r.body);
+    };
+    /** The visitor form with the privacy notice version current now (DP-298 publishes newer ones). */
+    const visitorForm = async (input: FormInput) => {
+      const texts = PublicLegalTextsResponseSchema.parse(
+        (
+          await parse(
+            await fetch(`${base}/api/v1/public/legal-texts`, {
+              headers: { "x-dp-proxy-key": KEY.bv },
+            }),
+          )
+        ).body,
+      );
+      const en = texts.sets.find((t) => t.locale === "en") ?? texts.sets[0]!;
+      return form({ privacyNoticeVersion: en.privacyNotice.version, ...input });
+    };
+    const totals = async () => ({
+      leads: await owner.lead.count(),
+      requests: await owner.leadDocumentRequest.count(),
+      downloads: await owner.leadDocumentDownload.count(),
+      grants: await owner.documentDownloadGrant.count(),
+      people: await owner.crmPerson.count(),
+      companies: await owner.crmCompany.count(),
+      links: await owner.crmPersonLead.count(),
+      notifications: await owner.leadNotification.count(),
+    });
+
+    beforeAll(async () => {
+      reader = await staff("dp466-crm", [], root.userId, undefined, { memberships: [BV] });
+      await assignRole(reader, "sales_crm_user", BV);
+      operator = new PrismaClient({ adapter: new PrismaPg({ connectionString: urls.boot }) });
+    });
+    afterAll(async () => {
+      await operator?.$disconnect();
+    });
+
+    let ada: Enrolled;
+
+    it("2c/2d (EN): an ACTIVE member downloads a lead-gated document without the form; the record comes from the profile", async () => {
+      ada = await enrol("ada.member@dp466.example", {
+        displayName: "Ada Member",
+        company: "Member Oils BV",
+        country: "BE",
+      });
+      // The registration stored the notice evidence once (version, language, text hash).
+      const session = MemberSessionResponseSchema.parse(
+        (await member("/session", { cookie: ada.cookie })).body,
+      );
+      expect(session.downloads).toEqual({
+        open: true,
+        noticeVersion: V,
+        noticeAcknowledged: true,
+        profileComplete: true,
+      });
+      const acks = await owner.memberNoticeAcknowledgement.findMany({
+        where: { membershipId: ada.membershipId },
+      });
+      expect(acks).toEqual([
+        expect.objectContaining({
+          version: `${V}.en`,
+          locale: "en",
+          source: "REGISTRATION",
+          sha256: sha(MEMBER_PRIVACY_NOTICE_TEXT.en),
+        }),
+      ]);
+      const before = await totals();
+      const file = await fetchFile(leadDoc, { cookie: ada.cookie, op: newOp() });
+      expect(file.status, file.body.toString("utf8").slice(0, 200)).toBe(200);
+      expect(file.headers.get("content-type")).toBe("application/pdf");
+      expect(file.headers.get("cache-control")).toBe("no-store");
+      // 2d: the watermark names the member and the member reference (no form was filled in).
+      const pdf = await PDFDocument.load(file.body);
+      expect(pdf.getSubject()).toBe("Prepared for Ada Member (Member Oils BV)");
+      expect(pdf.getKeywords()).toContain(`ref:${ada.reference}`);
+      expect(file.body.toString("latin1")).not.toContain("ada.member@dp466.example");
+      // One lead from the profile, one MEMBER request and its download; no grant, no form
+      // evidence of a visitor, no marketing consent, no staff notification.
+      const lead = await leadOf(ada.email);
+      expect(lead).toMatchObject({
+        fullName: "Ada Member",
+        company: "Member Oils BV",
+        country: "BE",
+        requestCount: 1,
+      });
+      const rows = await memberRows(ada.membershipId);
+      expect(rows.requests).toEqual([
+        expect.objectContaining({
+          channel: "MEMBER",
+          leadId: lead!.id,
+          documentId: leadDoc,
+          marketingConsent: false,
+          privacyNoticeVersion: `${V}.en`,
+          privacyNoticeSha256: sha(MEMBER_PRIVACY_NOTICE_TEXT.en),
+          locale: "en",
+        }),
+      ]);
+      expect(rows.downloads).toEqual([
+        expect.objectContaining({
+          channel: "MEMBER",
+          grantId: null,
+          sha256: sha(file.body),
+          byteSize: file.body.length,
+        }),
+      ]);
+      expect(await totals()).toEqual({
+        ...before,
+        leads: before.leads + 1,
+        requests: before.requests + 1,
+        downloads: before.downloads + 1,
+        // DP-467: no CRM person had the address, so one was created and linked.
+        people: before.people + 1,
+        links: before.links + 1,
+      });
+      const audit = await lastMemberDownloadAudit(ada.membershipId);
+      expect(audit).toMatchObject({ actorType: "SYSTEM", siteId: BV, outcome: "SUCCESS" });
+      expect(audit?.metadata).toMatchObject({
+        policy: "LEAD_REQUIRED",
+        reference: ada.reference,
+        newLead: true,
+        crmLink: "created",
+        privacyNoticeVersion: `${V}.en`,
+      });
+      expect(JSON.stringify(audit)).not.toContain("ada.member@");
+      // The created person carries no company (never merged by company name) and no owner.
+      const person = await owner.crmPerson.findUniqueOrThrow({
+        where: { id: (await personOfLead(lead!.id))! },
+      });
+      expect(person).toMatchObject({ siteId: BV, companyId: null, ownerUserId: null });
+    });
+
+    it("3c (DP-468): every click is one record; a technical repeat of the same click is not; another member's key is refused", async () => {
+      const op = newOp();
+      const first = await fetchFile(leadDoc, { cookie: ada.cookie, op });
+      expect(first.status).toBe(200);
+      const once = await memberRows(ada.membershipId);
+      expect(once.downloads).toHaveLength(2);
+      // The same operation again (a retried request): delivered, nothing new written.
+      const repeat = await fetchFile(leadDoc, { cookie: ada.cookie, op });
+      expect(repeat.status).toBe(200);
+      expect(await memberRows(ada.membershipId)).toEqual(once);
+      // A new click is a new record; without a key (no script) every request is one.
+      expect((await fetchFile(leadDoc, { cookie: ada.cookie, op: newOp() })).status).toBe(200);
+      expect((await fetchFile(leadDoc, { cookie: ada.cookie })).status).toBe(200);
+      const after = await memberRows(ada.membershipId);
+      expect(after.requests).toHaveLength(4);
+      expect(after.downloads).toHaveLength(4);
+      expect(new Set(after.downloads.map((d) => d.operationKey)).size).toBe(4);
+      // Still one lead per site and e-mail; its count follows the downloads.
+      expect(await owner.lead.count({ where: { siteId: BV, email: ada.email } })).toBe(1);
+      expect((await leadOf(ada.email))?.requestCount).toBe(4);
+      // The key of Ada's download used by someone else: refused, nothing written for them.
+      const bob = await enrol("bob.member@dp466.example", { displayName: "Bob Member" });
+      const stolen = await fetchFile(leadDoc, { cookie: bob.cookie, op });
+      expect(stolen.status).toBe(404);
+      expect(await leadOf(bob.email)).toBeNull();
+      expect((await memberRows(bob.membershipId)).requests).toEqual([]);
+      // A malformed key is ignored (recorded as a download without a key).
+      expect((await fetchFile(leadDoc, { cookie: bob.cookie, op: "bad key" })).status).toBe(200);
+      expect((await memberRows(bob.membershipId)).downloads).toEqual([
+        expect.objectContaining({ operationKey: null }),
+      ]);
+    });
+
+    it("DP-466: the member notice is confirmed once (not per download); without it or without a complete profile, 409 and nothing written", async () => {
+      const nina = await enrol("nina.nonotice@dp466.example", { notice: false });
+      expect(
+        await owner.memberNoticeAcknowledgement.count({
+          where: { membershipId: nina.membershipId },
+        }),
+      ).toBe(0);
+      const before = await totals();
+      const refused = await fetchFile(leadDoc, { cookie: nina.cookie, op: newOp() });
+      expect(refused.status).toBe(409);
+      expect(refused.json).toMatchObject({
+        error: { code: "CONFLICT_STATE", details: [MEMBER_DOWNLOAD_NOTICE_REQUIRED] },
+      });
+      expect(await totals()).toEqual(before);
+      // A stale page's version is refused; the current one is stored once (repeat: 204, no row).
+      expectError(
+        await member("/privacy-notice", {
+          cookie: nina.cookie,
+          body: { version: "2026-12-05", locale: "en", source: "ACCOUNT_PAGE" },
+        }),
+        409,
+        "CONFLICT_STATE",
+        { path: "version", rule: "stale" },
+      );
+      for (let i = 0; i < 2; i++) {
+        const ok = await member("/privacy-notice", {
+          cookie: nina.cookie,
+          body: { version: V, locale: "nl", source: "DOCUMENT_PAGE" },
+        });
+        expect(ok.status, JSON.stringify(ok.body)).toBe(204);
+      }
+      expect(
+        await owner.memberNoticeAcknowledgement.findMany({
+          where: { membershipId: nina.membershipId },
+        }),
+      ).toEqual([
+        expect.objectContaining({
+          version: `${V}.nl`,
+          locale: "nl",
+          source: "DOCUMENT_PAGE",
+          sha256: sha(MEMBER_PRIVACY_NOTICE_TEXT.nl),
+        }),
+      ]);
+      expect(
+        await owner.auditEvent.count({
+          where: { action: "member.notice_acknowledged", resourceId: nina.membershipId },
+        }),
+      ).toBe(1);
+      // Signed out: no confirmation.
+      expect(
+        (
+          await member("/privacy-notice", {
+            body: { version: V, locale: "en", source: "ACCOUNT_PAGE" },
+          })
+        ).status,
+      ).toBe(401);
+      // Downloads now work without asking again; the evidence is the confirmed text.
+      for (let i = 0; i < 2; i++) {
+        expect((await fetchFile(leadDoc, { cookie: nina.cookie, op: newOp() })).status).toBe(200);
+      }
+      const rows = await memberRows(nina.membershipId);
+      expect(rows.requests.map((r) => r.privacyNoticeVersion)).toEqual([`${V}.nl`, `${V}.nl`]);
+      expect(
+        await owner.memberNoticeAcknowledgement.count({
+          where: { membershipId: nina.membershipId },
+        }),
+      ).toBe(1);
+
+      // A profile without a company: 409 profile/incomplete until the member completes it.
+      const pia = await enrol("pia.noprofile@dp466.example", { company: "" });
+      expect(
+        MemberSessionResponseSchema.parse((await member("/session", { cookie: pia.cookie })).body)
+          .downloads.profileComplete,
+      ).toBe(false);
+      const incomplete = await fetchFile(leadDoc, { cookie: pia.cookie, op: newOp() });
+      expect(incomplete.status).toBe(409);
+      expect(incomplete.json).toMatchObject({
+        error: { code: "CONFLICT_STATE", details: [MEMBER_DOWNLOAD_PROFILE_INCOMPLETE] },
+      });
+      expect(await leadOf(pia.email)).toBeNull();
+      const saved = await member("/profile", {
+        method: "PATCH",
+        cookie: pia.cookie,
+        body: {
+          displayName: "Pia Profile",
+          company: "Profile Lubes NV",
+          jobTitle: "",
+          phone: "",
+          country: "NL",
+          locale: "en",
+        },
+      });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect(saved.body.downloads.profileComplete).toBe(true);
+      const ok = await fetchFile(leadDoc, { cookie: pia.cookie, op: newOp() });
+      expect(ok.status).toBe(200);
+      expect((await PDFDocument.load(ok.body)).getSubject()).toBe(
+        "Prepared for Pia Profile (Profile Lubes NV)",
+      );
+      expect(await leadOf(pia.email)).toMatchObject({ company: "Profile Lubes NV", country: "NL" });
+    });
+
+    it("NL: a Dutch member downloads with the Dutch notice; the Dutch visitor form stays closed (DP-432)", async () => {
+      const nl = await enrol("noor.nl@dp466.example", {
+        locale: "nl",
+        displayName: "Noor Lid",
+        company: "Smeermiddelen NL BV",
+        country: "NL",
+      });
+      expect(
+        await owner.memberNoticeAcknowledgement.findFirst({
+          where: { membershipId: nl.membershipId },
+        }),
+      ).toMatchObject({
+        version: `${V}.nl`,
+        locale: "nl",
+        sha256: sha(MEMBER_PRIVACY_NOTICE_TEXT.nl),
+      });
+      const file = await fetchFile(leadDoc, { cookie: nl.cookie, op: newOp() });
+      expect(file.status).toBe(200);
+      expect((await PDFDocument.load(file.body)).getSubject()).toBe(
+        "Prepared for Noor Lid (Smeermiddelen NL BV)",
+      );
+      expect((await memberRows(nl.membershipId)).requests).toEqual([
+        expect.objectContaining({ locale: "nl", privacyNoticeVersion: `${V}.nl` }),
+      ]);
+      // The visitor form in Dutch is refused as before (draft Dutch legal texts, DP-432).
+      expectError(
+        await requestLead(
+          "bv",
+          form({ documentId: leadDoc, email: "noor.visitor@dp466.example", locale: "nl" }),
+        ),
+        404,
+        "NOT_FOUND",
+      );
+      expect(await leadOf("noor.visitor@dp466.example")).toBeNull();
+    });
+
+    it("MEMBERS_ONLY downloads are recorded the same way; the access rules of ADR-037 stay", async () => {
+      // Not opened to Ada: 404 and nothing recorded.
+      const before = await memberRows(ada.membershipId);
+      expect((await fetchFile(membersDoc, { cookie: ada.cookie, op: newOp() })).status).toBe(404);
+      expect(await memberRows(ada.membershipId)).toEqual(before);
+      const row = await membershipOf(ada.email);
+      const all = await adminMembers(root, "POST", `/${ada.membershipId}/document-scope`, {
+        allMemberDocuments: true,
+        version: row.version,
+      });
+      expect(all.status, JSON.stringify(all.body)).toBe(200);
+      const file = await fetchFile(membersDoc, { cookie: ada.cookie, op: newOp() });
+      expect(file.status).toBe(200);
+      const after = await memberRows(ada.membershipId);
+      expect(after.requests.at(-1)).toMatchObject({ channel: "MEMBER", documentId: membersDoc });
+      expect((await lastMemberDownloadAudit(ada.membershipId))?.metadata).toMatchObject({
+        policy: "MEMBERS_ONLY",
+        crmLink: "already_linked",
+      });
+      // Another site never serves it; a visitor never gets it.
+      expect((await fetchFile(membersDoc, { cookie: ada.cookie, site: "com" })).status).toBe(404);
+      expect((await fetchFile(membersDoc, { op: newOp() })).status).toBe(404);
+    });
+
+    it("pending and suspended members download nothing as members; the lead-gated document stays behind the form", async () => {
+      const pending = await enrol("pat.pending@dp466.example", { status: "PENDING_APPROVAL" });
+      const suspended = await enrol("sue.suspended@dp466.example", { status: "SUSPENDED" });
+      const before = await totals();
+      for (const m of [pending, suspended]) {
+        const s = MemberSessionResponseSchema.parse(
+          (await member("/session", { cookie: m.cookie })).body,
+        );
+        expect(s.access).toBe(false);
+        expect((await fetchFile(leadDoc, { cookie: m.cookie, op: newOp() })).status).toBe(404);
+        expect((await fetchFile(membersDoc, { cookie: m.cookie, op: newOp() })).status).toBe(404);
+      }
+      expect(await totals()).toEqual(before);
+      // The visitor path is open to them like to anyone: a VISITOR request, never linked
+      // automatically (their e-mail is not verified by the form).
+      const res = await requestLead(
+        "bv",
+        await visitorForm({ documentId: leadDoc, email: pending.email, fullName: "Pat Pending" }),
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const out = LeadDocumentRequestResponseSchema.parse(res.body);
+      expect((await fetchFile(leadDoc, { grant: out.grant.token, op: newOp() })).status).toBe(200);
+      const lead = await leadOf(pending.email);
+      expect(await owner.leadDocumentRequest.findMany({ where: { leadId: lead!.id } })).toEqual([
+        expect.objectContaining({ channel: "VISITOR", membershipId: null }),
+      ]);
+      expect(await personOfLead(lead!.id)).toBeNull();
+    });
+
+    it("3e/3d (DP-467): a member's verified e-mail joins the one existing CRM person; a visitor's never does (the suggestion stays)", async () => {
+      // An existing CRM person with a company and an account owner, entered by staff.
+      const company = await reader.admin("POST", "/crm/companies", {
+        siteId: BV,
+        name: "Bea Lubricants",
+        ownerUserId: reader.userId,
+      });
+      expect(company.status, JSON.stringify(company.body)).toBe(201);
+      const companyId = CrmCompanyResponseSchema.parse(company.body).company.id;
+      const bea = await owner.crmPerson.create({
+        data: {
+          siteId: BV,
+          firstName: "Bea",
+          lastName: "Existing",
+          email: "bea@dp466.example",
+          companyId,
+          ownerUserId: reader.userId,
+          createdById: reader.userId,
+          updatedById: reader.userId,
+        },
+      });
+      // 3e, visitor: the same address through the request form is NOT linked; the person's
+      // candidates still suggest it (same e-mail), as before.
+      const res = await requestLead(
+        "bv",
+        await visitorForm({
+          documentId: leadDoc,
+          email: "bea@dp466.example",
+          fullName: "Bea Visitor",
+        }),
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const out = LeadDocumentRequestResponseSchema.parse(res.body);
+      expect((await fetchFile(leadDoc, { grant: out.grant.token, op: newOp() })).status).toBe(200);
+      const lead = (await leadOf("bea@dp466.example"))!;
+      expect(await personOfLead(lead.id)).toBeNull();
+      const cands = CrmLeadCandidatesResponseSchema.parse(
+        (await reader.admin("GET", `/crm/people/${bea.id}/candidates`)).body,
+      );
+      expect(cands.items).toEqual([
+        expect.objectContaining({ id: lead.id, reason: "same_email", person: null }),
+      ]);
+      // 3d/3e, member: the same address, verified by the membership, joins the one person.
+      const member1 = await enrol("bea@dp466.example", {
+        displayName: "Bea Member",
+        company: "Bea Lubricants",
+      });
+      const peopleBefore = await owner.crmPerson.count();
+      const companiesBefore = await owner.crmCompany.count();
+      expect((await fetchFile(leadDoc, { cookie: member1.cookie, op: newOp() })).status).toBe(200);
+      expect(await personOfLead(lead.id)).toBe(bea.id);
+      expect((await lastMemberDownloadAudit(member1.membershipId))?.metadata).toMatchObject({
+        crmLink: "linked",
+        newLead: false,
+        leadId: lead.id,
+      });
+      // The same lead (one per site and e-mail); the person's company and owner are untouched;
+      // no person and no company was created.
+      expect(await owner.lead.count({ where: { siteId: BV, email: "bea@dp466.example" } })).toBe(1);
+      expect(await owner.crmPerson.findUniqueOrThrow({ where: { id: bea.id } })).toMatchObject({
+        companyId,
+        ownerUserId: reader.userId,
+        email: "bea@dp466.example",
+      });
+      expect(await owner.crmPerson.count()).toBe(peopleBefore);
+      expect(await owner.crmCompany.count()).toBe(companiesBefore);
+      // The link is recorded as the database's automatic one.
+      const link = await owner.crmActivity.findFirst({
+        where: { leadId: lead.id, kind: "LEAD_PERSON_CHANGED" },
+        orderBy: { seq: "desc" },
+      });
+      expect(link).toMatchObject({ toPersonId: bea.id });
+      // A second download changes nothing in the CRM.
+      expect((await fetchFile(leadDoc, { cookie: member1.cookie, op: newOp() })).status).toBe(200);
+      expect((await lastMemberDownloadAudit(member1.membershipId))?.metadata).toMatchObject({
+        crmLink: "already_linked",
+      });
+      expect(await owner.crmPersonLead.count({ where: { leadId: lead.id } })).toBe(1);
+    });
+
+    it("DP-467: an ambiguous address links nothing; an existing link and assignee stay", async () => {
+      for (const last of ["One", "Two"]) {
+        await owner.crmPerson.create({
+          data: {
+            siteId: BV,
+            firstName: "Dup",
+            lastName: last,
+            email: "dup@dp466.example",
+            createdById: reader.userId,
+            updatedById: reader.userId,
+          },
+        });
+      }
+      const dup = await enrol("dup@dp466.example", { displayName: "Dup Member" });
+      const before = await totals();
+      expect((await fetchFile(leadDoc, { cookie: dup.cookie, op: newOp() })).status).toBe(200);
+      const lead = (await leadOf(dup.email))!;
+      expect(await personOfLead(lead.id)).toBeNull();
+      expect((await lastMemberDownloadAudit(dup.membershipId))?.metadata).toMatchObject({
+        crmLink: "ambiguous",
+      });
+      expect(await totals()).toMatchObject({
+        people: before.people,
+        links: before.links,
+        companies: before.companies,
+      });
+
+      // A lead linked and assigned by staff keeps both through member downloads.
+      const kim = await enrol("kim.assigned@dp466.example", { displayName: "Kim Assigned" });
+      expect((await fetchFile(leadDoc, { cookie: kim.cookie, op: newOp() })).status).toBe(200);
+      const kimLead = (await leadOf(kim.email))!;
+      const kimPerson = (await personOfLead(kimLead.id))!;
+      // Assigned through the staff workflow (DP-041; the database allows nothing else).
+      const assign = await root.admin("POST", `/leads/${kimLead.id}/workflow`, {
+        version: kimLead.workflowVersion,
+        assignedToId: root.userId,
+      });
+      expect(assign.status, JSON.stringify(assign.body)).toBe(200);
+      const assigned = await owner.lead.findUniqueOrThrow({ where: { id: kimLead.id } });
+      expect(assigned.assignedToId).toBe(root.userId);
+      expect((await fetchFile(leadDoc, { cookie: kim.cookie, op: newOp() })).status).toBe(200);
+      expect(await personOfLead(kimLead.id)).toBe(kimPerson);
+      expect(await owner.lead.findUniqueOrThrow({ where: { id: kimLead.id } })).toMatchObject({
+        assignedToId: root.userId,
+        status: assigned.status,
+      });
+    });
+
+    it("3c/3d (DP-468): every delivered PDF is one timeline activity with product, document, type, time, channel and reference; failures are not recorded", async () => {
+      // A visitor: three downloads of one grant, then the exhausted grant (404, not recorded).
+      const res = await requestLead(
+        "bv",
+        await visitorForm({
+          documentId: leadDoc,
+          email: "vic.visitor@dp466.example",
+          fullName: "Vic Visitor",
+        }),
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const out = LeadDocumentRequestResponseSchema.parse(res.body);
+      for (let i = 0; i < 3; i++) {
+        expect((await fetchFile(leadDoc, { grant: out.grant.token, op: newOp() })).status).toBe(
+          200,
+        );
+      }
+      expect((await fetchFile(leadDoc, { grant: out.grant.token, op: newOp() })).status).toBe(404);
+      const vicLead = (await leadOf("vic.visitor@dp466.example"))!;
+      const company = await reader.admin("POST", "/crm/companies", {
+        siteId: BV,
+        name: "Vic Trading",
+        ownerUserId: reader.userId,
+      });
+      const vicCompany = CrmCompanyResponseSchema.parse(company.body).company.id;
+      const added = await reader.admin("POST", `/crm/companies/${vicCompany}/people`, {
+        leadId: vicLead.id,
+      });
+      expect(added.status, JSON.stringify(added.body)).toBe(200);
+      const vic = CrmPersonResponseSchema.parse(added.body).person!.id;
+      const vt = await timeline(`/people/${vic}/timeline`);
+      const vicDownloads = vt.items.filter((i) => i.type === "DOCUMENT_DOWNLOAD");
+      expect(vicDownloads).toHaveLength(3);
+      for (const d of vicDownloads) {
+        expect(d).toMatchObject({
+          source: "download",
+          siteKey: "BV",
+          actor: null,
+          lead: { id: vicLead.id },
+          document: {
+            title: "SDS LEAD_REQUIRED",
+            type: "SDS",
+            product: { code: expect.any(String) },
+          },
+          download: { channel: "VISITOR", reference: out.reference, revisionNumber: 1 },
+        });
+      }
+      expect(new Set(vicDownloads.map((d) => d.id)).size).toBe(3);
+      expect(vt.items.filter((i) => i.type === "DOCUMENT_REQUEST")).toHaveLength(1);
+      // The same number as the download rows (CRM and download records agree).
+      expect(
+        await owner.leadDocumentDownload.count({ where: { request: { leadId: vicLead.id } } }),
+      ).toBe(3);
+
+      // A member (Ada): every member download, MEMBER channel and the member reference; no
+      // request entry for a member download (the download is the activity).
+      const adaLead = (await leadOf(ada.email))!;
+      const adaPerson = (await personOfLead(adaLead.id))!;
+      const at = await timeline(`/people/${adaPerson}/timeline`);
+      const adaDownloads = at.items.filter((i) => i.type === "DOCUMENT_DOWNLOAD");
+      const adaRows = await memberRows(ada.membershipId);
+      expect(adaDownloads).toHaveLength(adaRows.downloads.length);
+      expect(adaDownloads.every((d) => d.download?.channel === "MEMBER")).toBe(true);
+      expect(adaDownloads.every((d) => d.download?.reference === ada.reference)).toBe(true);
+      expect(adaDownloads.map((d) => d.document?.title).sort()).toEqual(
+        adaRows.requests
+          .map((r) => (r.documentId === leadDoc ? "SDS LEAD_REQUIRED" : "SDS MEMBERS_ONLY"))
+          .sort(),
+      );
+      expect(at.items.filter((i) => i.type === "DOCUMENT_REQUEST")).toHaveLength(0);
+      // The type filter returns the downloads only.
+      const only = await timeline(`/people/${adaPerson}/timeline?type=document_download`);
+      expect(only.items.length).toBe(adaDownloads.length);
+      expect(only.items.every((i) => i.type === "DOCUMENT_DOWNLOAD")).toBe(true);
+      // The automatic link is in the timeline as such (no staff member, no visitor).
+      const bea = (await leadOf("bea@dp466.example"))!;
+      const bt = await timeline(`/people/${(await personOfLead(bea.id))!}/timeline`);
+      expect(bt.items.find((i) => i.event === "LEAD_PERSON_AUTO")).toMatchObject({
+        type: "RELATION_CHANGE",
+        actor: null,
+      });
+      // A refused member download (409) or a refused key (404) is not in any timeline.
+      const total = await owner.leadDocumentDownload.count();
+      const nobody = await enrol("nora.noprofile@dp466.example", { company: "" });
+      expect((await fetchFile(leadDoc, { cookie: nobody.cookie, op: newOp() })).status).toBe(409);
+      expect(await owner.leadDocumentDownload.count()).toBe(total);
+    });
+
+    it("enforces the member channel in the database for dp_app; retention clears the member link and the key", async () => {
+      const lead = (await leadOf(ada.email))!;
+      const tmpl = (await memberRows(ada.membershipId)).requests[0]!;
+      const memberRequest = {
+        reference: "DP466DB1",
+        leadId: lead.id,
+        siteId: BV,
+        productId: tmpl.productId,
+        documentId: leadDoc,
+        revisionId: tmpl.revisionId,
+        fullName: "Ada Member",
+        company: "Member Oils BV",
+        country: "BE",
+        privacyNoticeVersion: `${V}.en`,
+        privacyNoticeSha256: sha(MEMBER_PRIVACY_NOTICE_TEXT.en),
+        marketingConsent: false,
+        channel: "MEMBER" as const,
+        membershipId: ada.membershipId,
+      };
+      // The lead context of the e-mail alone (no member session): no MEMBER request.
+      await rejectsDb(
+        appIn({ site: BV, email: ada.email }, (tx) =>
+          tx.leadDocumentRequest.create({ data: memberRequest }),
+        ),
+        /member download belongs to the active member|row-level security/,
+      );
+      // Another member's session cannot write Ada's.
+      const bobCookie = (
+        await member("/login", {
+          body: { email: "bob.member@dp466.example", password: PHRASE },
+        })
+      ).cookie!;
+      await rejectsDb(
+        asApp.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT leads_rls_set_public_context(${BV}::uuid, ${ada.email}, ${""})`;
+          await tx.$executeRaw`SELECT members_rls_set_member_context(${bobCookie})`;
+          await tx.leadDocumentRequest.create({ data: memberRequest });
+        }),
+        /member download belongs to the active member|row-level security/,
+      );
+      // The automatic link needs the member session of that e-mail.
+      const refused = await asApp.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT leads_rls_set_public_context(${BV}::uuid, ${ada.email}, ${""})`;
+        return tx.$queryRaw<
+          { r: string }[]
+        >`SELECT crm_member_lead_autolink(${lead.id}::uuid, ${BV}::uuid) AS r`;
+      });
+      expect(refused).toEqual([{ r: "refused" }]);
+      // A MEMBER download never carries a grant; an operation key is unique per site.
+      const dl = (await memberRows(ada.membershipId)).downloads[0]!;
+      const grant = await owner.documentDownloadGrant.findFirstOrThrow({ where: { siteId: BV } });
+      await rejectsDb(
+        owner.leadDocumentDownload.create({
+          data: {
+            requestId: dl.requestId,
+            siteId: BV,
+            grantId: grant.id,
+            channel: "MEMBER",
+            byteSize: 1,
+            sha256: "0".repeat(64),
+          },
+        }),
+        /LeadDocumentDownload_channel_grant|violates check|belong|one download/,
+      );
+      const keyed = (await memberRows(ada.membershipId)).downloads.find((d) => d.operationKey)!;
+      await rejectsDb(
+        owner.leadDocumentDownload.create({
+          data: {
+            requestId: keyed.requestId,
+            siteId: BV,
+            channel: "MEMBER",
+            byteSize: 1,
+            sha256: "0".repeat(64),
+            operationKey: keyed.operationKey,
+          },
+        }),
+        /Unique constraint|duplicate key|one download/,
+      );
+      // Acknowledgements are evidence: dp_app never changes or deletes one.
+      const ack = await owner.memberNoticeAcknowledgement.findFirstOrThrow({
+        where: { membershipId: ada.membershipId },
+      });
+      await rejectsDb(
+        asApp.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT members_rls_set_member_context(${ada.cookie})`;
+          await tx.memberNoticeAcknowledgement.update({
+            where: { id: ack.id },
+            data: { locale: "nl" },
+          });
+        }),
+        /permission denied|append-only|cannot change/,
+      );
+      await rejectsDb(
+        asApp.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT members_rls_set_member_context(${ada.cookie})`;
+          await tx.memberNoticeAcknowledgement.deleteMany({ where: { id: ack.id } });
+        }),
+        /permission denied|append-only|cannot change/,
+      );
+      // The member reads the own evidence only.
+      const own = await asApp.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT members_rls_set_member_context(${ada.cookie})`;
+        return tx.memberNoticeAcknowledgement.findMany({ select: { membershipId: true } });
+      });
+      expect(own).toEqual([{ membershipId: ada.membershipId }]);
+
+      // Erasure on request anonymises the member's lead: the membership link of its requests and
+      // the operation keys of its downloads go with the identity.
+      const erased = await eraseByEmail(
+        operator,
+        { email: ada.email, identityCheck: "DSR-466", apply: true },
+        new Date(),
+      );
+      expect(erased.outcome).toBe("erased");
+      const left = await owner.leadDocumentRequest.findMany({ where: { leadId: lead.id } });
+      expect(left.length).toBeGreaterThan(0);
+      expect(left.every((r) => r.membershipId === null && r.channel === "MEMBER")).toBe(true);
+      const leftDownloads = await owner.leadDocumentDownload.findMany({
+        where: { requestId: { in: left.map((r) => r.id) } },
+      });
+      expect(leftDownloads.every((d) => d.operationKey === null)).toBe(true);
+    });
   });
 });

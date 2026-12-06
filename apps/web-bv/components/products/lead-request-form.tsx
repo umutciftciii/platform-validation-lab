@@ -2,6 +2,9 @@
 
 import { useRef, useState, type FormEvent } from "react";
 
+import { DownloadLink } from "@/components/products/download-link";
+import { newDownloadOp, withDownloadOp } from "@/lib/member-paths";
+
 import {
   LEAD_TEXT_OUTDATED,
   LeadFormTextsSchema,
@@ -155,7 +158,7 @@ export function LeadRequestForm({
       }
       if (res.status === 201 && body?.downloadUrl) {
         setStatus({ kind: "done", result: body });
-        window.location.assign(body.downloadUrl);
+        window.location.assign(withDownloadOp(body.downloadUrl, newDownloadOp()));
         return;
       }
       setStatus({
@@ -190,12 +193,12 @@ export function LeadRequestForm({
         <p className="mt-3 text-sm text-steel">
           <Rich text={ui.doneFallback} values={{ time: until, max: status.result.maxDownloads }} />
         </p>
-        <a
+        <DownloadLink
           href={status.result.downloadUrl}
           className="mt-6 inline-flex items-center gap-2 rounded-full bg-amber px-5 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-amber/90"
         >
           {ui.downloadPdf}
-        </a>
+        </DownloadLink>
       </section>
     );
   }

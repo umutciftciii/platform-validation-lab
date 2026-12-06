@@ -4,9 +4,15 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
-import { COUNTRY_CODES } from "@dream/contracts";
+import { COUNTRY_CODES, MEMBER_PRIVACY_NOTICE_TEXT } from "@dream/contracts";
 import { MemberFallback, MemberFrame, memberMetadata } from "@/components/member/member-frame";
-import { PasswordChangeForm, ProfileForm, SignOutButton } from "@/components/member/member-forms";
+import { DownloadLink } from "@/components/products/download-link";
+import {
+  MemberNoticeForm,
+  PasswordChangeForm,
+  ProfileForm,
+  SignOutButton,
+} from "@/components/member/member-forms";
 import { privacyLocale } from "@/lib/catalog-locale";
 import { countryOptions, dictionary, formatDate, interpolate, memberUi } from "@/lib/i18n";
 import { localizeHref, type RouteLocale } from "@/lib/locale-routing";
@@ -59,14 +65,22 @@ async function Account({
       </p>
     );
   }
-  const { member, access } = session.data;
+  const { member, access, downloads } = session.data;
   const ml = memberLocale(locale);
   const denied = query["denied"] === "1";
+  // DP-466: a member download refused because the notice or the profile is missing.
+  const blocked =
+    query["download"] === "notice" ? ui.blockedNotice : query["download"] === "profile" ? ui.blockedProfile : null;
   return (
     <>
       {denied ? (
         <p className="tp-contact-alert tp-contact-alert-error mb-6" role="alert">
           {ui.denied}
+        </p>
+      ) : null}
+      {blocked ? (
+        <p className="tp-contact-alert tp-contact-alert-error mb-6" role="alert">
+          {blocked}
         </p>
       ) : null}
       <div className="tp-contact-form">
@@ -80,6 +94,38 @@ async function Account({
         </p>
       </div>
 
+      {access ? (
+        <section className="member-section" id="member-downloads" aria-labelledby="member-downloads-title">
+          <h2 id="member-downloads-title" className="member-section-title">
+            {ui.downloadsTitle}
+          </h2>
+          {!downloads.open ? (
+            <p className="member-hint">{ui.downloadsClosed}</p>
+          ) : (
+            <>
+              <p className="member-hint">{ui.downloadsReady}</p>
+              {downloads.noticeAcknowledged ? (
+                <p className="member-hint" data-notice="confirmed">
+                  {ui.noticeConfirmed}
+                </p>
+              ) : (
+                <MemberNoticeForm
+                  ui={ui}
+                  locale={ml}
+                  notice={{ version: downloads.noticeVersion, text: MEMBER_PRIVACY_NOTICE_TEXT[ml] }}
+                  source="ACCOUNT_PAGE"
+                />
+              )}
+              {downloads.profileComplete ? null : (
+                <p className="tp-contact-alert tp-contact-alert-error mt-4" data-profile="incomplete">
+                  {ui.profileIncomplete}
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      ) : null}
+
       <section className="member-section" aria-labelledby="member-documents">
         <h2 id="member-documents" className="member-section-title">
           {ui.documentsTitle}
@@ -92,13 +138,12 @@ async function Account({
           <ul className="member-documents">
             {docs.data.map((d) => (
               <li key={d.id}>
-                <a
+                <DownloadLink
                   href={`/product-documents/${d.id}?m=${ml}`}
                   className="tp-contact-inline-link"
-                  download
                 >
                   {d.title}
-                </a>
+                </DownloadLink>
                 <span className="member-hint">
                   {d.productName} · {d.type} · {d.language.toUpperCase()}
                 </span>

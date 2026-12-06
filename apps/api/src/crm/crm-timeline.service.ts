@@ -8,7 +8,11 @@
  *  - the lead history ("LeadActivity", DP-041): notes, logged contacts, status and assignment
  *    changes of the leads of the company's people / of the person;
  *  - contact-form messages ("LeadContactMessage", BV and Corporate) and document (PDF) requests
- *    ("LeadDocumentRequest") of those leads;
+ *    ("LeadDocumentRequest", the visitor form) of those leads;
+ *  - DP-468 (ADR-039 D5): every successful PDF download of those leads ("LeadDocumentDownload"):
+ *    each download of a visitor's grant and each member download (DP-466) is its own entry, with
+ *    the product, document, type, time, channel and the reference printed on that copy. A member
+ *    download writes a request row too (its evidence); that row is not shown a second time;
  *  - CRM-6 (ADR-032 D15): e-mails synchronised from connected mailboxes ("CrmEmailMessage") that
  *    are linked to the company, its people or the person — only while the e-mail integration is
  *    on and the caller holds email:read on the site (the database refuses them otherwise too).
@@ -46,6 +50,7 @@ import type { SiteScopedClient } from "../iam/site-scope.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
 import { CRM_MANAGE, CRM_READ } from "./crm-companies.service.js";
 import { CrmPeopleService, PERSON_SELECT, type PersonRow } from "./crm-people.service.js";
+import { memberReference } from "../iam/member/member-access.js";
 import { snippet } from "./email/html.js";
 
 /** CRM-6: characters of a synchronised e-mail's text in the timeline (the message page has all). */
@@ -57,7 +62,7 @@ const PAGE = CRM_TIMELINE_PAGE_SIZE;
 const invalid = (path: string, rule = "invalid") =>
   new ApiError("VALIDATION_FAILED", [{ path, rule }]);
 
-type Source = "crm" | "lead" | "form" | "document" | "mail";
+type Source = "crm" | "lead" | "form" | "document" | "mail" | "download";
 type PersonRef = { id: string; displayName: string | null };
 type CrmWhere = NonNullable<
   NonNullable<Parameters<SiteScopedClient["crmActivity"]["findMany"]>[0]>["where"]
@@ -108,7 +113,7 @@ interface Cursor {
   id: string;
 }
 
-const KEY = /^(crm|lead|form|document|mail):([0-9a-f-]{36})$/;
+const KEY = /^(crm|lead|form|document|mail|download):([0-9a-f-]{36})$/;
 
 export function encodeCursor(at: Date, key: string): string {
   return Buffer.from(JSON.stringify({ t: at.toISOString(), k: key })).toString("base64url");
@@ -403,7 +408,17 @@ export class CrmTimelineService {
 
     const read = await access.crmData({ siteIds: [siteId], includePlatform: false }, async (tx) => {
       const none = Promise.resolve([]);
-      const [crmRows, crmContacts, leadRows, leadContacts, messages, requests, mails] =
+      // DP-468: downloads have no lead column; the person's / company's leads give their requests.
+      const downloadRequestIds =
+        anyLeads && !allLeads && wants("DOCUMENT_DOWNLOAD")
+          ? (
+              await tx.leadDocumentRequest.findMany({
+                where: inLeads,
+                select: { id: true },
+              })
+            ).map((r) => r.id)
+          : [];
+      const [crmRows, crmContacts, leadRows, leadContacts, messages, requests, mails, downloads] =
         await Promise.all([
           crmKinds.length
             ? tx.crmActivity.findMany({
@@ -474,7 +489,12 @@ export class CrmTimelineService {
             : none,
           anyLeads && wants("DOCUMENT_REQUEST")
             ? tx.leadDocumentRequest.findMany({
-                where: { ...inLeads, ...olderThan(cursor, "document", "createdAt") },
+                // DP-466: a member download's request is shown as its download (DP-468).
+                where: {
+                  ...inLeads,
+                  channel: "VISITOR",
+                  ...olderThan(cursor, "document", "createdAt"),
+                },
                 orderBy: desc("createdAt"),
                 take,
                 select: {
@@ -515,6 +535,18 @@ export class CrmTimelineService {
                 },
               })
             : Promise.resolve([]),
+          anyLeads && wants("DOCUMENT_DOWNLOAD") && (allLeads || downloadRequestIds.length > 0)
+            ? tx.leadDocumentDownload.findMany({
+                where: {
+                  siteId,
+                  ...(allLeads ? {} : { requestId: { in: downloadRequestIds } }),
+                  ...olderThan(cursor, "download", "deliveredAt"),
+                },
+                orderBy: desc("deliveredAt"),
+                take,
+                select: { id: true, requestId: true, deliveredAt: true, channel: true },
+              })
+            : Promise.resolve([]),
         ]);
 
       // The page: the newest PAGE rows of all sources together.
@@ -550,6 +582,12 @@ export class CrmTimelineService {
           id: r.id,
           key: `mail:${r.id}`,
         })),
+        ...downloads.map((r) => ({
+          source: "download" as const,
+          at: r.deliveredAt,
+          id: r.id,
+          key: `download:${r.id}`,
+        })),
       ].sort((a, b) => b.at.getTime() - a.at.getTime() || (a.key < b.key ? 1 : -1));
       const pageRaws = raws.slice(0, PAGE);
       const more = raws.length > PAGE;
@@ -559,6 +597,22 @@ export class CrmTimelineService {
       const messagePage = messages.filter((r) => keys.has(`form:${r.id}`));
       const requestPage = requests.filter((r) => keys.has(`document:${r.id}`));
       const mailPage = mails.filter((r) => keys.has(`mail:${r.id}`));
+      const downloadPage = downloads.filter((r) => keys.has(`download:${r.id}`));
+      // DP-468: the request of each download on the page (lead, product, document, reference).
+      const downloadRequests = downloadPage.length
+        ? await tx.leadDocumentRequest.findMany({
+            where: { siteId, id: { in: [...new Set(downloadPage.map((d) => d.requestId))] } },
+            select: {
+              id: true,
+              leadId: true,
+              productId: true,
+              documentId: true,
+              revisionId: true,
+              reference: true,
+              membershipId: true,
+            },
+          })
+        : [];
 
       // One event, one entry: a person added to a company with their lead.
       const added = crmPage.filter(
@@ -636,7 +690,9 @@ export class CrmTimelineService {
           [
             ...crmPage.map((r) => r.leadId),
             ...partners.map((p) => p.leadId),
-            ...[...leadPage, ...messagePage, ...requestPage].map((r) => r.leadId),
+            ...[...leadPage, ...messagePage, ...requestPage, ...downloadRequests].map(
+              (r) => r.leadId,
+            ),
           ].filter(Boolean),
         ),
       ] as string[];
@@ -679,6 +735,8 @@ export class CrmTimelineService {
         messages: messagePage,
         requests: requestPage,
         mails: mailPage,
+        downloads: downloadPage,
+        downloadRequests,
         pageRaws,
         more,
         partnerOf,
@@ -691,20 +749,39 @@ export class CrmTimelineService {
 
     // Products and documents of the requests (catalogue data, outside the lead context).
     const db = access.db({ siteIds: [siteId], includePlatform: false });
-    const [products, documents] = await Promise.all([
-      read.requests.length
+    const catalogueOf = [...read.requests, ...read.downloadRequests];
+    const [products, documents, downloadRevisions] = await Promise.all([
+      catalogueOf.length
         ? db.product.findMany({
-            where: { id: { in: [...new Set(read.requests.map((r) => r.productId))] } },
+            where: { id: { in: [...new Set(catalogueOf.map((r) => r.productId))] } },
             select: { id: true, code: true, name: true },
           })
         : Promise.resolve([]),
-      read.requests.length
+      catalogueOf.length
         ? db.productDocument.findMany({
-            where: { id: { in: [...new Set(read.requests.map((r) => r.documentId))] } },
+            where: { id: { in: [...new Set(catalogueOf.map((r) => r.documentId))] } },
             select: { id: true, type: true, title: true },
           })
         : Promise.resolve([]),
+      read.downloadRequests.length
+        ? db.productDocumentRevision.findMany({
+            where: { id: { in: [...new Set(read.downloadRequests.map((r) => r.revisionId))] } },
+            select: { id: true, revisionNumber: true },
+          })
+        : Promise.resolve([]),
     ]);
+    // DP-467: the CRM rows written by the system for a member (actor = the member's customer user).
+    const crmActorIds = [...new Set(read.crmPage.map((r) => r.actorUserId))];
+    const customerActors = new Set(
+      crmActorIds.length
+        ? (
+            await db.user.findMany({
+              where: { id: { in: crmActorIds }, kind: "CUSTOMER" },
+              select: { id: true },
+            })
+          ).map((u) => u.id)
+        : [],
+    );
     const names = await access.staffNames(
       [
         ...read.crmPage.flatMap((r) => [r.actorUserId, r.fromOwnerUserId, r.toOwnerUserId]),
@@ -745,6 +822,7 @@ export class CrmTimelineService {
       toCompany: null,
       fromPerson: null,
       toPerson: null,
+      download: null,
     } satisfies Partial<CrmTimelineItem>;
     // A lead entry: the person of the lead, and the company of the timeline.
     const forLead = (leadId: string) =>
@@ -852,14 +930,17 @@ export class CrmTimelineService {
             read.partnerOf.has(
               read.partnerKey("PERSON_COMPANY_CHANGED", r.personId, r.actorUserId, r.createdAt),
             );
+          // DP-467: linked by the system for a verified member (no staff actor).
+          const automatic = customerActors.has(r.actorUserId);
           built.set(
             key,
             merged
               ? null
               : {
                   ...common,
+                  actor: automatic ? null : common.actor,
                   type: "RELATION_CHANGE",
-                  event: "LEAD_PERSON",
+                  event: automatic ? "LEAD_PERSON_AUTO" : "LEAD_PERSON",
                   fromPerson: personRef(r.fromPersonId),
                   toPerson: personRef(r.toPersonId),
                 },
@@ -944,6 +1025,47 @@ export class CrmTimelineService {
           title: document?.title ?? "",
           type: document?.type ?? "OTHER",
           product: { code: product?.code ?? "", name: product?.name ?? "" },
+        },
+      });
+    }
+
+    // DP-468: one entry per successful download (visitor grant or member).
+    const downloadRequestOf = new Map(read.downloadRequests.map((r) => [r.id, r]));
+    const revisionNumberOf = new Map(downloadRevisions.map((r) => [r.id, r.revisionNumber]));
+    for (const d of read.downloads) {
+      const key = `download:${d.id}`;
+      const q = downloadRequestOf.get(d.requestId);
+      if (!q) {
+        built.set(key, null);
+        continue;
+      }
+      const product = productOf.get(q.productId);
+      const document = documentOf.get(q.documentId);
+      const reference =
+        d.channel === "MEMBER"
+          ? q.membershipId
+            ? memberReference(q.membershipId)
+            : null
+          : q.reference;
+      built.set(key, {
+        ...base,
+        ...forLead(q.leadId),
+        key,
+        source: "download",
+        id: d.id,
+        type: "DOCUMENT_DOWNLOAD",
+        at: d.deliveredAt.toISOString(),
+        actor: null,
+        subject: document?.title ?? null,
+        document: {
+          title: document?.title ?? "",
+          type: document?.type ?? "OTHER",
+          product: { code: product?.code ?? "", name: product?.name ?? "" },
+        },
+        download: {
+          channel: d.channel,
+          reference,
+          revisionNumber: revisionNumberOf.get(q.revisionId) ?? null,
         },
       });
     }

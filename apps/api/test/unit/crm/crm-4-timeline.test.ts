@@ -78,7 +78,7 @@ describe("CRM-4 timeline filter and cursor", () => {
     expect(parseTypes(" ")).toEqual([]);
     expect(parseTypes("email,call, note,CALL")).toEqual(["CALL", "EMAIL", "NOTE"]);
     expect(() => parseTypes("call,lunch")).toThrow();
-    expect(CRM_TIMELINE_TYPES).toHaveLength(10);
+    expect(CRM_TIMELINE_TYPES).toHaveLength(11);
   });
 
   it("round-trips a cursor and refuses a forged one", () => {
