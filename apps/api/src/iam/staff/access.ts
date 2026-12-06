@@ -40,6 +40,7 @@ import { Clock } from "../http/clock.js";
 import type { RequestContext } from "../http/request-context.js";
 import { inMemberContext } from "../member-data.js";
 import { loadAuthorizationSnapshot } from "../repository.js";
+import { loadActorMask, type ActorMask } from "../system-actor.js";
 import { withSiteScope, type SiteScope, type SiteScopedClient } from "../site-scope.js";
 import { writeAudit } from "./audit-writer.js";
 import { StaffSessionService, isStepUpFresh } from "./sessions.js";
@@ -76,6 +77,13 @@ export class StaffAccess {
     /** DP-173: the id of this staff session (never its token), e.g. to bind a preview link. */
     readonly sessionId: string = "",
   ) {}
+
+  private mask: Promise<ActorMask> | undefined;
+
+  /** DP-111: shows the system owner as "System" in actor fields (read once per request). */
+  actorMask(): Promise<ActorMask> {
+    return (this.mask ??= loadActorMask(this.prisma));
+  }
 
   allows(permission: string, target: Target): boolean {
     return decide(this.snapshot, permission, target, this.now).allowed;

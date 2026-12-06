@@ -138,11 +138,21 @@ export const CookieSettingsContentSchema = z
   .superRefine((v, ctx) => {
     const keys = v.categories.map((c) => c.key);
     if (!keys.includes("necessary")) {
-      ctx.addIssue({ code: "custom", path: ["categories"], message: "necessary_required" });
+      ctx.addIssue({
+        code: "custom",
+        path: ["categories"],
+        message: "necessary_required",
+        params: { rule: "necessary_required" },
+      });
     }
     keys.forEach((k, i) => {
       if (keys.indexOf(k) !== i) {
-        ctx.addIssue({ code: "custom", path: ["categories", i, "key"], message: "duplicate" });
+        ctx.addIssue({
+          code: "custom",
+          path: ["categories", i, "key"],
+          message: "duplicate",
+          params: { rule: "duplicate" },
+        });
       }
     });
     const seen = new Set<string>();
@@ -152,11 +162,17 @@ export const CookieSettingsContentSchema = z
           code: "custom",
           path: ["cookies", i, "category"],
           message: "category_missing",
+          params: { rule: "category_missing" },
         });
       }
       const id = `${c.match}:${c.name}`;
       if (seen.has(id)) {
-        ctx.addIssue({ code: "custom", path: ["cookies", i, "name"], message: "duplicate" });
+        ctx.addIssue({
+          code: "custom",
+          path: ["cookies", i, "name"],
+          message: "duplicate",
+          params: { rule: "duplicate" },
+        });
       }
       seen.add(id);
       // The choice cookie is necessary, always (refusing must never remove the refusal).
@@ -165,6 +181,7 @@ export const CookieSettingsContentSchema = z
           code: "custom",
           path: ["cookies", i, "category"],
           message: "consent_cookie_necessary",
+          params: { rule: "consent_cookie_necessary" },
         });
       }
     });

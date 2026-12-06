@@ -36,6 +36,22 @@ export const api = {
       "Use a path of this site, such as /about-us (lower-case words and hyphens, no domain).",
     ogImage: "Choose a registered site image or a WebP image of the site's media library.",
   },
+  /**
+   * DP-448: cookie settings, by the contract's rule; {n} is the row on screen (1 = first). The
+   * rule names stay the API's (`consent_cookie_necessary`, …).
+   */
+  cookieRules: {
+    necessaryRequired: "Keep the Necessary category: the site cannot work without it.",
+    duplicateCategory: "Category {n} is listed twice. Each category may appear only once.",
+    categoryMissing:
+      "Cookie {n} belongs to a category that is not in the list. Add that category or choose another one.",
+    consentNecessary:
+      "Cookie {n} keeps the visitor's cookie choice, so it must stay in the Necessary category.",
+    duplicateCookie:
+      "Cookie {n} is listed twice (same name and match). Remove one of them or change its name.",
+    cookieName:
+      "Cookie {n}: use only letters, digits and the characters _ . - in the name (no spaces).",
+  },
   unknownReference:
     "A menu link points at a page, product or category that no longer exists on this site. Choose another target for the highlighted links.",
   checkFields: "Check these fields: {fields}.",

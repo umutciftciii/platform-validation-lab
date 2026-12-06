@@ -8,7 +8,9 @@
  * DP-103), so the database only ever hands out leads the caller may read.
  *
  * What: the same filters as the list (lead-filters.ts), newest first, at most
- * LEAD_EXPORT_MAX_ROWS leads. Columns: LEAD_EXPORT_COLUMNS. Message text, marketing consent and
+ * LEAD_EXPORT_MAX_ROWS leads. Columns: LEAD_EXPORT_COLUMNS, or with `columns=v2` the same plus
+ * "Language" at the end (DP-261: the newest submission's language tag, empty when not recorded).
+ * Message text, marketing consent and
  * consent evidence are never exported. An anonymised lead keeps its id, dates, source, status and
  * site; its personal fields are empty.
  *
@@ -22,12 +24,16 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   LEAD_EXPORT_BATCH_SIZE,
-  LEAD_EXPORT_COLUMNS,
+  LEAD_EXPORT_COLUMNS_PARAM,
+  LEAD_EXPORT_DEFAULT_COLUMN_SET,
   LEAD_EXPORT_DEFAULT_SEPARATOR,
   LEAD_EXPORT_MAX_DOCUMENTS,
   LEAD_EXPORT_MAX_ROWS,
   LEAD_EXPORT_SEPARATOR_PARAM,
+  LeadExportColumnSetSchema,
   LeadExportSeparatorSchema,
+  leadExportColumns,
+  type LeadExportColumnSet,
   type LeadExportSeparator,
   type LeadExportSummaryResponse,
   type LeadSource,
@@ -56,6 +62,36 @@ export function exportSeparator(raw: unknown): LeadExportSeparator {
     ]);
   }
   return parsed.data;
+}
+
+/**
+ * DP-261: the `columns` query value. Absent: `v1` (the DP-227 columns, unchanged). Present, it
+ * must be exactly `v1` or `v2`; an empty value, a repeated parameter or any other text is a 400.
+ */
+export function exportColumnSet(raw: unknown): LeadExportColumnSet {
+  if (raw === undefined) return LEAD_EXPORT_DEFAULT_COLUMN_SET;
+  const parsed = LeadExportColumnSetSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new ApiError("VALIDATION_FAILED", [{ path: LEAD_EXPORT_COLUMNS_PARAM, rule: "invalid" }]);
+  }
+  return parsed.data;
+}
+
+/**
+ * DP-261: the language of a lead's newest submission, from rows that come newest first per table.
+ * Null when the newest submission did not record one (stored before ML-10).
+ */
+export function newestLocales(
+  messages: readonly { leadId: string; createdAt: Date; locale: string | null }[],
+  requests: readonly { leadId: string; createdAt: Date; locale: string | null }[],
+): Map<string, string | null> {
+  const newest = new Map<string, { at: Date; locale: string | null }>();
+  for (const row of [...messages, ...requests]) {
+    const seen = newest.get(row.leadId);
+    if (!seen || row.createdAt > seen.at)
+      newest.set(row.leadId, { at: row.createdAt, locale: row.locale });
+  }
+  return new Map([...newest].map(([id, v]) => [id, v.locale]));
 }
 
 export interface LeadExport {
@@ -129,10 +165,12 @@ export class LeadExportService {
     ctx: RequestContext,
     query: LeadFilterQuery,
     rawSeparator: unknown,
+    rawColumns?: unknown,
   ): Promise<LeadExport> {
     const access = await this.access.begin(ctx);
     const filter = await resolveLeadFilter(access, query);
     const separator = exportSeparator(rawSeparator);
+    const columnSet = exportColumnSet(rawColumns);
     const { siteIds, where } = filter;
     for (const siteId of siteIds) {
       const reason = access.refusal(LEAD_EXPORT, { scope: "site", siteId });
@@ -160,7 +198,7 @@ export class LeadExportService {
       count,
       format: "csv",
       separator,
-      columns: LEAD_EXPORT_COLUMNS.length,
+      columns: leadExportColumns(columnSet).length,
       ...filter.audit,
       accessAssignmentIds: access.grantRefs(LEAD_EXPORT, siteIds),
     };
@@ -175,7 +213,7 @@ export class LeadExportService {
       filename: exportFilename(label, this.clock.now()),
       count,
       separator,
-      chunks: this.rows(access, siteIds, where, count, keyOf, separator),
+      chunks: this.rows(access, siteIds, where, count, keyOf, separator, columnSet),
     };
   }
 
@@ -186,8 +224,9 @@ export class LeadExportService {
     limit: number,
     keyOf: Map<string, string>,
     separator: LeadExportSeparator,
+    columnSet: LeadExportColumnSet,
   ): AsyncGenerator<string, void, undefined> {
-    yield CSV_BOM + csvLine(LEAD_EXPORT_COLUMNS, separator);
+    yield CSV_BOM + csvLine(leadExportColumns(columnSet), separator);
     const scope = { siteIds, includePlatform: false };
     const db = access.db(scope);
     let cursor: { at: Date; id: string } | null = null;
@@ -222,18 +261,24 @@ export class LeadExportService {
           tx.leadContactMessage.findMany({
             where: { leadId: { in: ids } },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            select: { leadId: true, phone: true, subject: true },
+            select: { leadId: true, phone: true, subject: true, createdAt: true, locale: true },
           }),
           tx.leadDocumentRequest.findMany({
             where: { leadId: { in: ids } },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            select: { leadId: true, productId: true, documentId: true },
+            select: {
+              leadId: true,
+              productId: true,
+              documentId: true,
+              createdAt: true,
+              locale: true,
+            },
           }),
         ]);
         return { leads, messages, requests };
       });
       if (batch.leads.length === 0) break;
-      const lines = await this.lines(db, batch, keyOf, separator);
+      const lines = await this.lines(db, batch, keyOf, separator, columnSet);
       written += batch.leads.length;
       const last = batch.leads[batch.leads.length - 1] as ExportLead;
       cursor = { at: last.lastRequestAt, id: last.id };
@@ -246,12 +291,26 @@ export class LeadExportService {
     db: SiteScopedClient,
     batch: {
       leads: ExportLead[];
-      messages: { leadId: string; phone: string | null; subject: string | null }[];
-      requests: { leadId: string; productId: string; documentId: string }[];
+      messages: {
+        leadId: string;
+        phone: string | null;
+        subject: string | null;
+        createdAt: Date;
+        locale: string | null;
+      }[];
+      requests: {
+        leadId: string;
+        productId: string;
+        documentId: string;
+        createdAt: Date;
+        locale: string | null;
+      }[];
     },
     keyOf: Map<string, string>,
     separator: LeadExportSeparator,
+    columnSet: LeadExportColumnSet,
   ): Promise<string> {
+    const localeOf = columnSet === "v2" ? newestLocales(batch.messages, batch.requests) : null;
     const [products, documents] = await Promise.all([
       db.product.findMany({
         where: { id: { in: [...new Set(batch.requests.map((r) => r.productId))] } },
@@ -302,6 +361,7 @@ export class LeadExportService {
           l.status,
           keyOf.get(l.siteId) ?? "",
           (docsOf.get(l.id) ?? []).join(" | "),
+          ...(localeOf ? [localeOf.get(l.id) ?? ""] : []),
         ],
         separator,
       );

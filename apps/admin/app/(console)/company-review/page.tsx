@@ -267,7 +267,7 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
                 return (
                   <li key={p.id}>
                     <Link
-                      href={reviewHref(p.id, siteKey, "content")}
+                      href={reviewHref(p.id, siteKey, "content", filters)}
                       className="group flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none sm:px-6"
                     >
                       <span className="flex min-w-0 flex-1 flex-col gap-2 md:flex-row md:items-center md:justify-between">

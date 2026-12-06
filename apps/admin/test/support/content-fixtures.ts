@@ -404,6 +404,16 @@ export const HISTORY = {
       live: false,
     },
   ],
+  unpublishes: [],
+};
+
+/** DP-154: the same page, taken off the site after revision 2 and with an older removal too. */
+export const HISTORY_UNPUBLISHED = {
+  revisions: HISTORY.revisions.map((r) => ({ ...r, live: false })),
+  unpublishes: [
+    { unpublishedAt: "2026-11-24T08:15:00.000Z", unpublishedBy: PUBLISHER, revisionNumber: 2 },
+    { unpublishedAt: "2026-11-15T16:00:00.000Z", unpublishedBy: PUBLISHER, revisionNumber: null },
+  ],
 };
 
 const CMS = "/api/v1/admin/cms";
@@ -472,7 +482,7 @@ export function seedContentReads(reads: Map<string, unknown>): void {
       }),
     ],
   });
-  reads.set(`${CMS}/pages/${ABOUT}/history`, { revisions: [] });
+  reads.set(`${CMS}/pages/${ABOUT}/history`, { revisions: [], unpublishes: [] });
   reads.set(`${CMS}/pages/${NL}`, {
     page: {
       ...detail(
@@ -494,7 +504,7 @@ export function seedContentReads(reads: Map<string, unknown>): void {
       }),
     ],
   });
-  reads.set(`${CMS}/pages/${NL}/history`, { revisions: [] });
+  reads.set(`${CMS}/pages/${NL}/history`, { revisions: [], unpublishes: [] });
   reads.set(`${CMS}/pages/${EMPTY}`, {
     page: detail(emptyPage, { sections: [] }),
     site: bv,
@@ -513,13 +523,14 @@ export function seedContentReads(reads: Map<string, unknown>): void {
   });
   reads.set(`${CMS}/pages/${ARTICLE}/history`, {
     revisions: [{ ...HISTORY.revisions[1], title: "Market update (fixture)", live: true }],
+    unpublishes: [],
   });
   reads.set(`${CMS}/pages/${OLD}`, {
     page: detail(oldArticle, { excerpt: "", coverImage: null, coverAlt: null, sections: [] }),
     site: bv,
     translations: [],
   });
-  reads.set(`${CMS}/pages/${OLD}/history`, { revisions: [] });
+  reads.set(`${CMS}/pages/${OLD}/history`, { revisions: [], unpublishes: [] });
   reads.set(`${CMS}/pages/${NAV}`, {
     page: detail(navPage, NAV_CONTENT),
     site: bv,
@@ -549,19 +560,19 @@ export function seedContentReads(reads: Map<string, unknown>): void {
       }),
     ],
   });
-  reads.set(`${CMS}/pages/${NAV_NL}/history`, { revisions: [] });
+  reads.set(`${CMS}/pages/${NAV_NL}/history`, { revisions: [], unpublishes: [] });
   reads.set(`${CMS}/pages/${FOOTER}`, {
     page: detail(footerPage, FOOTER_CONTENT),
     site: bv,
     translations: [],
   });
-  reads.set(`${CMS}/pages/${FOOTER}/history`, { revisions: [] });
+  reads.set(`${CMS}/pages/${FOOTER}/history`, { revisions: [], unpublishes: [] });
   reads.set(`${CMS}/pages/${BROKEN}`, {
     page: detail(brokenNavPage, { items: "not a menu" }),
     site: bv,
     translations: [],
   });
-  reads.set(`${CMS}/pages/${BROKEN}/history`, { revisions: [] });
+  reads.set(`${CMS}/pages/${BROKEN}/history`, { revisions: [], unpublishes: [] });
   reads.set(`${CMS}/pages/${SEO}`, {
     page: detail(seoPage, {
       siteName: "Dream Petroleum BV",
@@ -572,7 +583,7 @@ export function seedContentReads(reads: Map<string, unknown>): void {
     site: bv,
     translations: [],
   });
-  reads.set(`${CMS}/pages/${SEO}/history`, { revisions: [] });
+  reads.set(`${CMS}/pages/${SEO}/history`, { revisions: [], unpublishes: [] });
   reads.set(`${CMS}/pages/${NEWS}`, {
     page: detail(newsIndexPage, {
       eyebrow: "News",
@@ -583,11 +594,11 @@ export function seedContentReads(reads: Map<string, unknown>): void {
     site: bv,
     translations: [],
   });
-  reads.set(`${CMS}/pages/${NEWS}/history`, { revisions: [] });
+  reads.set(`${CMS}/pages/${NEWS}/history`, { revisions: [], unpublishes: [] });
   reads.set(`${CMS}/pages/${CORP}`, {
     page: detail(corpHome, {}),
     site: com,
     translations: [],
   });
-  reads.set(`${CMS}/pages/${CORP}/history`, { revisions: [] });
+  reads.set(`${CMS}/pages/${CORP}/history`, { revisions: [], unpublishes: [] });
 }

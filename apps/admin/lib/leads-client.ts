@@ -7,6 +7,7 @@ import {
   ErrorBodySchema,
   LEAD_EXPORT_MAX_ROWS,
   LEAD_EXPORT_PATH,
+  LEAD_EXPORT_COLUMNS_PARAM,
   LEAD_EXPORT_SEPARATOR_PARAM,
 } from "@dream/contracts";
 import type {
@@ -83,9 +84,16 @@ export function exportSeparatorOptions(t: Translate): readonly {
  * The list filters (`?a=1&b=2` or empty) plus the separator (DP-229). Any separator already in the
  * query is replaced, so the file always uses the one chosen on screen.
  */
-export function exportQueryWithSeparator(query: string, separator: LeadExportSeparator): string {
+export function exportQueryWithSeparator(
+  query: string,
+  separator: LeadExportSeparator,
+  withLanguage = false,
+): string {
   const params = new URLSearchParams(query.startsWith("?") ? query.slice(1) : query);
   params.set(LEAD_EXPORT_SEPARATOR_PARAM, separator);
+  // DP-261: the Language column only when asked for; otherwise the DP-227 file, unchanged.
+  if (withLanguage) params.set(LEAD_EXPORT_COLUMNS_PARAM, "v2");
+  else params.delete(LEAD_EXPORT_COLUMNS_PARAM);
   return `?${params.toString()}`;
 }
 
@@ -121,6 +129,10 @@ export function exportErrorMessage(
     (d) => typeof d === "object" && d && "path" in d && d.path === LEAD_EXPORT_SEPARATOR_PARAM,
   );
   if (badSeparator) return `${t("leads.export.errors.separator")}${ref}`;
+  const badColumns = details.some(
+    (d) => typeof d === "object" && d && "path" in d && d.path === LEAD_EXPORT_COLUMNS_PARAM,
+  );
+  if (badColumns) return `${t("leads.export.errors.columns")}${ref}`;
   if (code === "FORBIDDEN") return `${t("leads.export.errors.forbidden")}${ref}`;
   if (code === "AUTH_SESSION_REQUIRED") return `${t("leads.export.errors.session")}${ref}`;
   return `${codeMessage(code, t("leads.export.errors.failed"), t)}${ref}`;
@@ -131,16 +143,20 @@ export async function downloadLeadExport(
   query: string,
   separator: LeadExportSeparator,
   locale: AdminLocale = browserAdminLocale(),
+  withLanguage = false,
 ): Promise<LeadExportResult> {
   let res: Response;
   try {
-    res = await fetch(`${LEAD_EXPORT_PATH}${exportQueryWithSeparator(query, separator)}`, {
-      method: "GET",
-      // i18n-ignore: HTTP Accept header (media types), not UI text
-      headers: { Accept: "text/csv, application/json" },
-      credentials: "same-origin",
-      cache: "no-store",
-    });
+    res = await fetch(
+      `${LEAD_EXPORT_PATH}${exportQueryWithSeparator(query, separator, withLanguage)}`,
+      {
+        method: "GET",
+        // i18n-ignore: HTTP Accept header (media types), not UI text
+        headers: { Accept: "text/csv, application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+      },
+    );
   } catch {
     return { ok: false, status: 0, message: exportErrorMessage(0, null, locale), stepUp: false };
   }

@@ -114,6 +114,7 @@ import {
   type ProductDocument,
   LEAD_EXPORT_BATCH_SIZE,
   LEAD_EXPORT_COLUMNS,
+  LEAD_EXPORT_COLUMNS_V2,
   LEAD_EXPORT_MAX_ROWS,
   LEAD_EXPORT_PATH,
   LeadExportSummaryResponseSchema,
@@ -3872,13 +3873,17 @@ describe("DP-227 lead CSV export", () => {
    * Rows as objects keyed by the column names; asserts the BOM and the header. The API's default
    * separator is `;` (DP-229).
    */
-  function table(text: string, separator: ";" | "," = ";"): Record<string, string>[] {
+  function table(
+    text: string,
+    separator: ";" | "," = ";",
+    columns: readonly string[] = LEAD_EXPORT_COLUMNS,
+  ): Record<string, string>[] {
     expect(text.charCodeAt(0)).toBe(0xfeff);
     const [header, ...rows] = parseCsv(text.slice(1), separator);
-    expect(header).toEqual([...LEAD_EXPORT_COLUMNS]);
+    expect(header).toEqual([...columns]);
     return rows.map((r) => {
-      expect(r).toHaveLength(LEAD_EXPORT_COLUMNS.length);
-      return Object.fromEntries(LEAD_EXPORT_COLUMNS.map((c, i) => [c, r[i] ?? ""]));
+      expect(r).toHaveLength(columns.length);
+      return Object.fromEntries(columns.map((c, i) => [c, r[i] ?? ""]));
     });
   }
   const summary = async (who: Staff, query = "") => {
@@ -4182,6 +4187,81 @@ describe("DP-227 lead CSV export", () => {
     expect(audits.map((a) => (a.metadata as { separator?: string }).separator).sort()).toEqual(
       [",", ";", ";", ";"].sort(),
     );
+  });
+
+  it("DP-261: the Language column only on request, the DP-227 file unchanged otherwise", async () => {
+    const q = `source=CONTACT_FORM&siteId=${BV}`;
+    const v1 = await exportCsv(exporter, `?${q}&separator=%3B`);
+    const named = await exportCsv(exporter, `?${q}&separator=%3B&columns=v1`);
+    const v2 = await exportCsv(exporter, `?${q}&separator=%3B&columns=v2`);
+    const v2comma = await exportCsv(exporter, `?${q}&separator=%2C&columns=v2`);
+    for (const r of [v1, named, v2, v2comma]) expect(r.status, r.text.slice(0, 200)).toBe(200);
+    // Without the choice (or with v1 named) the file is byte for byte the DP-227/DP-229 one.
+    expect(named.bytes.equals(v1.bytes)).toBe(true);
+    expect(v1.text.slice(1).split("\r\n")[0]).toBe(
+      LEAD_EXPORT_COLUMNS.map((c) => `"${c}"`).join(";"),
+    );
+    // v2: the same rows and cells, plus "Language" as the last column.
+    expect(v2.text.slice(1).split("\r\n")[0]).toBe(
+      [...LEAD_EXPORT_COLUMNS, "Language"].map((c) => `"${c}"`).join(";"),
+    );
+    const before = table(v1.text, ";");
+    const after = table(v2.text, ";", LEAD_EXPORT_COLUMNS_V2);
+    expect(
+      after.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => k !== "Language"))),
+    ).toEqual(before);
+    expect(table(v2comma.text, ",", LEAD_EXPORT_COLUMNS_V2)).toEqual(after);
+    // The language of each lead's newest form (message or document request), empty when unknown.
+    for (const row of after) {
+      const lead = await owner.lead.findUniqueOrThrow({
+        where: { id: row["Lead ID"]! },
+        select: {
+          contactMessages: {
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            select: { createdAt: true, locale: true },
+          },
+          requests: {
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            select: { createdAt: true, locale: true },
+          },
+        },
+      });
+      const newest = [...lead.contactMessages, ...lead.requests].sort(
+        (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+      )[0];
+      expect(row["Language"], row["E-mail"]).toBe(newest?.locale ?? "");
+    }
+    const audits = await owner.auditEvent.findMany({
+      where: { action: "leads.exported", actorUserId: exporter.userId },
+      orderBy: { occurredAt: "desc" },
+      take: 4,
+    });
+    expect(audits.map((a) => (a.metadata as { columns?: number }).columns).sort()).toEqual(
+      [
+        LEAD_EXPORT_COLUMNS.length,
+        LEAD_EXPORT_COLUMNS.length,
+        LEAD_EXPORT_COLUMNS.length + 1,
+        LEAD_EXPORT_COLUMNS.length + 1,
+      ].sort(),
+    );
+  });
+
+  it("DP-261: refuses an unknown column set with 400, before any byte and without an export event", async () => {
+    const before = await owner.auditEvent.count({ where: { action: "leads.exported" } });
+    for (const bad of ["v9", "", "V2", "v2&columns=v1"]) {
+      const res = await exportCsv(exporter, `?siteId=${BV}&columns=${bad}`);
+      expectError(
+        { status: res.status, body: res.json, headers: res.headers },
+        400,
+        "VALIDATION_FAILED",
+      );
+      expect(res.json.error.details).toContainEqual({ path: "columns", rule: "invalid" });
+      expect(res.headers.get("content-disposition")).toBeNull();
+    }
+    expect(await owner.auditEvent.count({ where: { action: "leads.exported" } })).toBe(before);
+    expect((await exportCsv(seller, `?siteId=${BV}&columns=v2`)).status).toBe(403);
   });
 
   it("DP-229: refuses any other separator with 400, before any byte and without an export event", async () => {
