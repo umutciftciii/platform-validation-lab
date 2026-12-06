@@ -10,7 +10,7 @@
 // (condition 7), the PROTECTED stream (classification, hidden from staff, hash chain, tamper
 // detection; conditions 2 and 3) and the owner recovery (CLI only, ownership unchanged).
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,6 +18,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PrismaPg } from "@prisma/adapter-pg";
 import {
+  CmsHistoryResponseSchema,
+  CmsPageResponseSchema,
   AiAlertsResponseSchema,
   AiAuditResponseSchema,
   AiOperationCreatedSchema,
@@ -5778,5 +5780,77 @@ describe("RBAC-1a: admin screens in the staff session", () => {
     expect(await screensOf(editor)).toEqual(["content", "products", "translations", "seo"]);
     // The hidden screens stay closed on the API side as before.
     expectError(await editor.call("GET", "/staff"), 403, "FORBIDDEN");
+  });
+});
+
+describe("DP-111: business screens show the system owner as System", () => {
+  it("masks the owner in the CMS publication history, keeps everyone else and the audit trail", async () => {
+    const ownerId = (await dbo.systemOwner.findFirstOrThrow()).userId;
+    const id = randomUUID();
+    await dbo.cmsPage.create({
+      data: {
+        id,
+        translationGroupId: id,
+        siteId: BV,
+        kind: "TEMPLATE",
+        templateKey: "standard",
+        path: `/dp111-${randomBytes(4).toString("hex")}`,
+        locale: "en",
+        title: "DP-111",
+        content: { sections: [] },
+        createdById: ownerId,
+        updatedById: ownerId,
+      } as never,
+    });
+    const revision = (n: number, by: string) =>
+      dbo.cmsPageRevision.create({
+        data: {
+          pageId: id,
+          siteId: BV,
+          revisionNumber: n,
+          pageVersion: n,
+          title: "DP-111",
+          noindex: false,
+          content: { sections: [] },
+          schemaVersion: 1,
+          createdById: by,
+          createdAt: new Date(Date.UTC(2026, 10, n)),
+        } as never,
+      });
+    await revision(1, ownerId);
+    await revision(2, editor.userId);
+    await dbo.cmsPageUnpublishEvent.create({
+      data: {
+        pageId: id,
+        siteId: BV,
+        revisionNumber: 2,
+        unpublishedById: ownerId,
+        unpublishedAt: new Date(Date.UTC(2026, 10, 3)),
+      },
+    });
+
+    const res = await editor.call("GET", `/cms/pages/${id}/history`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const history = CmsHistoryResponseSchema.parse(res.body);
+    const SYSTEM = { id: "00000000-0000-0000-0000-000000000000", name: "System" };
+    expect(history.revisions.map((r) => [r.revisionNumber, r.publishedBy])).toEqual([
+      [2, { id: editor.userId, name: "editor" }],
+      [1, SYSTEM],
+    ]);
+    expect(history.unpublishes).toEqual([
+      { unpublishedAt: "2026-11-03T00:00:00.000Z", unpublishedBy: SYSTEM, revisionNumber: 2 },
+    ]);
+    // The owner's id appears nowhere in the answer.
+    expect(JSON.stringify(res.body)).not.toContain(ownerId);
+    // The page itself (editor header, publication panel): created and last changed by System.
+    const pageRes = await editor.call("GET", `/cms/pages/${id}`);
+    expect(pageRes.status, JSON.stringify(pageRes.body)).toBe(200);
+    const pageBody = CmsPageResponseSchema.parse(pageRes.body).page;
+    expect([pageBody.createdBy, pageBody.updatedBy]).toEqual([SYSTEM, SYSTEM]);
+    expect(JSON.stringify(pageRes.body)).not.toContain(ownerId);
+    // The records themselves keep the real actor.
+    expect(
+      (await dbo.cmsPageUnpublishEvent.findFirstOrThrow({ where: { pageId: id } })).unpublishedById,
+    ).toBe(ownerId);
   });
 });

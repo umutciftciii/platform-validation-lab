@@ -69,6 +69,10 @@
 // "Choose from the library" button and the hint naming the media library; content-en is recorded
 // again with DP016_RECORD_EN=1 (only that file). The COOKIE-1 recording it replaces is kept in
 // fixtures/dp016-en, and test/dp016-en-texts.test.ts allows only those changes against it.
+// A1.1 (DP-190, DP-261): a proposal's links carry the list filters, and the lead export gains the
+// "Add a Language column" choice; company-review-en, company-review-render and leads-en are
+// recorded again with A11_RECORD_EN=1 (only those files). The recordings they replace are kept in
+// fixtures/a11-en, and test/a11-en-texts.test.ts allows only those changes against them.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -102,7 +106,8 @@ const RECORD =
   process.env["CRM5_RECORD_EN"] === "1" ||
   process.env["ADM1_RECORD_EN"] === "1" ||
   process.env["COOKIE1_RECORD_EN"] === "1" ||
-  process.env["DP016_RECORD_EN"] === "1";
+  process.env["DP016_RECORD_EN"] === "1" ||
+  process.env["A11_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

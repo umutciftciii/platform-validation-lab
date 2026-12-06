@@ -79,6 +79,8 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   // CMS S2 (DP-017): revisions and publications of a site's pages.
   CmsPageRevision: { nullable: false },
   CmsPagePublication: { nullable: false },
+  // DP-154: a site's page unpublish events.
+  CmsPageUnpublishEvent: { nullable: false },
   // DP-016 (ADR-036): a site's media library and where its items are used.
   CmsMedia: { nullable: false },
   CmsMediaUsage: { nullable: false },
@@ -186,6 +188,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     cmsRevisionsCreated: { model: "CmsPageRevision", list: true },
     cmsPublicationsPublished: { model: "CmsPagePublication", list: true },
     cmsPublicationsUnpublished: { model: "CmsPagePublication", list: true },
+    cmsUnpublishEvents: { model: "CmsPageUnpublishEvent", list: true },
     cmsMediaCreated: { model: "CmsMedia", list: true },
     cmsMediaUpdated: { model: "CmsMedia", list: true },
     contentProposalsCreated: { model: "ProductContentProposal", list: true },
@@ -289,6 +292,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     cmsPages: { model: "CmsPage", list: true },
     cmsPageRevisions: { model: "CmsPageRevision", list: true },
     cmsPagePublications: { model: "CmsPagePublication", list: true },
+    cmsPageUnpublishEvents: { model: "CmsPageUnpublishEvent", list: true },
     cmsMedia: { model: "CmsMedia", list: true },
     cmsMediaUsage: { model: "CmsMediaUsage", list: true },
     productContentProposals: { model: "ProductContentProposal", list: true },
@@ -651,6 +655,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     updatedBy: { model: "User", list: false },
     revisions: { model: "CmsPageRevision", list: true },
     publication: { model: "CmsPagePublication", list: false },
+    unpublishEvents: { model: "CmsPageUnpublishEvent", list: true },
     // ML-2 (ADR-028 D6): language, translation group and the source revision of a translation.
     siteLocale: { model: "SiteLocale", list: false },
     translationGroup: { model: "CmsPage", list: false },
@@ -671,6 +676,11 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     revision: { model: "CmsPageRevision", list: false },
     site: { model: "Site", list: false },
     publishedBy: { model: "User", list: false },
+    unpublishedBy: { model: "User", list: false },
+  },
+  CmsPageUnpublishEvent: {
+    page: { model: "CmsPage", list: false },
+    site: { model: "Site", list: false },
     unpublishedBy: { model: "User", list: false },
   },
   // DP-016 (ADR-036).

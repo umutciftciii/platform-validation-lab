@@ -1652,6 +1652,7 @@ describe("13. news articles (DP-020)", () => {
       CmsHistoryResponseSchema.parse((await bvReader.get(`/pages/${a.id}/history`)).body),
     ).toEqual({
       revisions: [],
+      unpublishes: [],
     });
     await bvPublisher.post(`/pages/${a.id}/publish`, { version: p.version });
     p = CmsPageResponseSchema.parse(
@@ -1712,6 +1713,49 @@ describe("13. news articles (DP-020)", () => {
     });
     // History of a page outside the caller's sites: not found.
     expectError(await comEditor.get(`/pages/${a.id}/history`), 404, "NOT_FOUND");
+
+    // DP-154: taking the page off the site is a history entry of its own (who, when, which
+    // revision was live), kept after a new publication; the record never changes.
+    const live = CmsPageResponseSchema.parse((await page(a.id)).body).page;
+    const off = await bvPublisher.post(`/pages/${a.id}/unpublish`, {
+      publicationVersion: live.publication!.version,
+    });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    const unpublishedAt = CmsPageResponseSchema.parse(off.body).page.publication!.unpublishedAt;
+    const afterOff = CmsHistoryResponseSchema.parse(
+      (await bvReader.get(`/pages/${a.id}/history`)).body,
+    );
+    expect(afterOff.revisions.some((x) => x.live)).toBe(false);
+    expect(afterOff.unpublishes).toEqual([
+      {
+        unpublishedAt,
+        unpublishedBy: { id: bvPublisher.userId, name: expect.any(String) },
+        revisionNumber: 2,
+      },
+    ]);
+    const again = CmsPageResponseSchema.parse((await page(a.id)).body).page;
+    expect(
+      (await bvPublisher.post(`/pages/${a.id}/publish`, { version: again.version })).status,
+    ).toBe(200);
+    const relisted = CmsHistoryResponseSchema.parse(
+      (await bvReader.get(`/pages/${a.id}/history`)).body,
+    );
+    expect(relisted.unpublishes).toHaveLength(1);
+    expect(relisted.revisions[0]).toMatchObject({ revisionNumber: 3, live: true });
+    const event = await owner.cmsPageUnpublishEvent.findFirstOrThrow({ where: { pageId: a.id } });
+    expect(event).toMatchObject({
+      siteId: BV,
+      revisionNumber: 2,
+      unpublishedById: bvPublisher.userId,
+    });
+    await rejectsDb(
+      owner.cmsPageUnpublishEvent.update({ where: { id: event.id }, data: { revisionNumber: 1 } }),
+      /an unpublish event cannot be changed or deleted/,
+    );
+    await rejectsDb(
+      owner.cmsPageUnpublishEvent.delete({ where: { id: event.id } }),
+      /an unpublish event cannot be changed or deleted/,
+    );
   });
 });
 
@@ -9336,9 +9380,10 @@ describe("32. COOKIE-1: cookie settings and the cookie policy per site", () => {
       seo: p.seo,
       content: bad,
     });
+    // DP-448: the refusal names its rule, so the editor explains it under the field.
     expectError(res, 400, "VALIDATION_FAILED", {
       path: "content.cookies.0.category",
-      rule: "custom",
+      rule: "consent_cookie_necessary",
     });
     // Publishing needs content:publish of that site: the editor and the other site cannot.
     expectError(

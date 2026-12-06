@@ -59,8 +59,21 @@ export const CmsRevisionSummarySchema = z.object({
 });
 export type CmsRevisionSummary = z.infer<typeof CmsRevisionSummarySchema>;
 
+/**
+ * DP-154: one time the page was taken off its site (newest first): when, by whom and which
+ * revision was live until then (null when it is not known).
+ */
+export const CmsUnpublishEventSchema = z.object({
+  unpublishedAt: IsoDate,
+  unpublishedBy: z.object({ id: UuidSchema, name: z.string() }),
+  revisionNumber: z.number().int().nullable(),
+});
+export type CmsUnpublishEvent = z.infer<typeof CmsUnpublishEventSchema>;
+
 export const CmsHistoryResponseSchema = z.object({
   revisions: z.array(CmsRevisionSummarySchema),
+  /** DP-154: the page's unpublish events, newest first (empty if it was never taken off). */
+  unpublishes: z.array(CmsUnpublishEventSchema),
 });
 export type CmsHistoryResponse = z.infer<typeof CmsHistoryResponseSchema>;
 

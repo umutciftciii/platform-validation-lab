@@ -20,7 +20,7 @@ import {
   Query,
   Res,
 } from "@nestjs/common";
-import { LEAD_EXPORT_SEPARATOR_PARAM } from "@dream/contracts";
+import { LEAD_EXPORT_COLUMNS_PARAM, LEAD_EXPORT_SEPARATOR_PARAM } from "@dream/contracts";
 import type {
   LeadActivityResponse,
   LeadContactMessageResponse,
@@ -136,7 +136,12 @@ export class AdminLeadsController {
     @Query() query: Record<string, unknown>,
     @Res() res: ServerResponse,
   ): Promise<void> {
-    const file = await this.exports.open(ctx, filters(query), query[LEAD_EXPORT_SEPARATOR_PARAM]);
+    const file = await this.exports.open(
+      ctx,
+      filters(query),
+      query[LEAD_EXPORT_SEPARATOR_PARAM],
+      query[LEAD_EXPORT_COLUMNS_PARAM],
+    );
     res.statusCode = 200;
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${file.filename}"`);

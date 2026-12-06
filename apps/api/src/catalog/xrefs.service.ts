@@ -38,6 +38,7 @@ import {
 import { ApiError, parseBody } from "../iam/http/api-error.js";
 import type { RequestContext } from "../iam/http/request-context.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
+import type { ActorMask } from "../iam/system-actor.js";
 import { liveSites } from "./documents.service.js";
 import { mapDbError, staleVersion } from "./errors.js";
 import {
@@ -66,8 +67,9 @@ interface UserRow {
   displayName: string | null;
 }
 const USER = { select: { id: true, displayName: true } } as const;
-const userRef = (u: UserRow | null) =>
-  u ? { id: u.id, name: u.displayName ?? "Staff user" } : null;
+// DP-111: through the request's actor mask, so the system owner reads "System".
+const userRefWith = (mask: ActorMask) => (u: UserRow | null) =>
+  u ? mask(u.id, u.displayName ?? "Staff user") : null;
 
 interface XrefRow {
   id: string;
@@ -196,6 +198,7 @@ export class CrossReferencesService {
     live: Set<string>,
   ): Promise<ProductCrossReference> {
     const facts = factsOf(row, specHash);
+    const userRef = userRefWith(await a.actorMask());
     const enabled = new Set(row.sites.map((s) => s.siteId));
     const readable = a.sitesWith(READ);
     const sites: CrossReferenceSite[] = a.sites

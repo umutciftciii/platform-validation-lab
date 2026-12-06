@@ -107,10 +107,23 @@ export function errorBody(
   return { error: { code, message, requestId, details } };
 }
 
+/**
+ * DP-448: the rule of one zod issue. A custom check names its own rule through
+ * `params: { rule: "<name>" }` (opt-in, e.g. `consent_cookie_necessary`); every other issue keeps
+ * zod's code (`custom` for a custom check that names none), so existing rules never change.
+ */
+export function issueRule(issue: z.core.$ZodIssue): string {
+  if (issue.code === "custom") {
+    const rule = (issue.params as { rule?: unknown } | undefined)?.rule;
+    if (typeof rule === "string" && /^[a-z][a-z0-9_]{0,49}$/.test(rule)) return rule;
+  }
+  return issue.code;
+}
+
 /** Zod issues to error details: path and rule only, the input value is dropped. */
 export function validationDetails(error: z.ZodError): ValidationDetail[] {
   return error.issues.slice(0, 50).map((issue) => ({
     path: issue.path.map(String).join(".").slice(0, 200) || "(root)",
-    rule: issue.code,
+    rule: issueRule(issue),
   }));
 }

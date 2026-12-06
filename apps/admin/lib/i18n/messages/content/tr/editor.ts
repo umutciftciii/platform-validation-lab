@@ -221,6 +221,9 @@ export const editor: Messages["content"]["editor"] = {
     restore: "Taslağa geri yükle",
     saveFirst: "Bir revizyonu geri yüklemeden önce taslağı kaydedin.",
     restored: "Revizyon {n} taslağa geri yüklendi. Göstermek için yayınlayın.",
+    unpublished: "Siteden kaldırıldı",
+    unpublishedMeta: "{date}, {name}",
+    unpublishedRevision: "O zamana kadar {n}. revizyon yayındaydı.",
   },
   /** components/cms/translation-tabs.tsx TranslationTabs, TranslationSummary, MenuLinkWarnings. */
   translationTabs: {

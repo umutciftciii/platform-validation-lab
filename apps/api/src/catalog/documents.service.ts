@@ -51,6 +51,7 @@ import { ApiError, parseBody } from "../iam/http/api-error.js";
 import { FaultInjector } from "../iam/http/clock.js";
 import type { RequestContext } from "../iam/http/request-context.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
+import type { ActorMask } from "../iam/system-actor.js";
 import { MEDIA_STORAGE } from "../media/media.module.js";
 import { ImageGateBusy, ImageProcessingGate } from "../media/image-gate.js";
 import { newDocumentKey, type MediaStorage } from "../media/storage.js";
@@ -107,7 +108,8 @@ const DOCUMENT_INCLUDE = {
   sites: { select: { siteId: true, revisionId: true, pinnedAt: true } },
 } as const;
 
-function toRevision(r: RevisionRow): DocumentRevision {
+function toRevision(r: RevisionRow, mask: ActorMask): DocumentRevision {
+  const by = mask(r.uploadedBy.id, r.uploadedBy.displayName ?? "");
   return {
     id: r.id,
     documentId: r.documentId,
@@ -120,7 +122,11 @@ function toRevision(r: RevisionRow): DocumentRevision {
     pageCount: r.pageCount,
     pdfVersion: r.pdfVersion,
     changeNote: r.changeNote,
-    uploadedBy: { id: r.uploadedBy.id, displayName: r.uploadedBy.displayName },
+    // DP-111: the system owner reads "System"; others keep their (possibly empty) name.
+    uploadedBy: {
+      id: by.id,
+      displayName: by.id === r.uploadedBy.id ? r.uploadedBy.displayName : by.name,
+    },
     createdAt: r.createdAt.toISOString(),
   };
 }
@@ -261,6 +267,7 @@ export class DocumentsService {
   }
 
   private async toDocument(a: StaffAccess, db: Db, row: DocumentRow): Promise<ProductDocument> {
+    const mask = await a.actorMask();
     const readable = a.sitesWith(READ);
     const live = await liveSites(db, row.productId, readable);
     const locales = await siteLocalesOf(db, readable);
@@ -307,8 +314,8 @@ export class DocumentsService {
       status: row.status,
       version: row.version,
       revisionCount: row.revisionCount,
-      activeRevision: active ? toRevision(active) : null,
-      revisions: row.revisions.map(toRevision),
+      activeRevision: active ? toRevision(active, mask) : null,
+      revisions: row.revisions.map((r) => toRevision(r, mask)),
       sites,
       archivedAt: row.archivedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),

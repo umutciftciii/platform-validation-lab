@@ -36,6 +36,7 @@ import {
 import { ApiError, parseBody } from "../iam/http/api-error.js";
 import type { RequestContext } from "../iam/http/request-context.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
+import type { ActorMask } from "../iam/system-actor.js";
 import { mapDbError, staleVersion } from "./errors.js";
 import { uuidOr404 } from "./specs.service.js";
 import { assertLocaleEnabled } from "../cms/site-locales.js";
@@ -50,7 +51,8 @@ interface UserRef {
   id: string;
   displayName: string | null;
 }
-const actor = (u: UserRef) => ({ id: u.id, name: u.displayName ?? "Staff user" });
+// DP-111: through the request's actor mask, so the system owner reads "System".
+const actorWith = (mask: ActorMask) => (u: UserRef) => mask(u.id, u.displayName ?? "Staff user");
 
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 const contentSha = (summary: string | null, description: string | null) =>
@@ -199,6 +201,8 @@ export class ProposalsService {
     }
     const authorIds = p.authorIds ?? [];
     const names = await a.staffNames(authorIds);
+    const mask = await a.actorMask();
+    const actor = actorWith(mask);
     const block = decisionBlock(a, p);
     return {
       proposal: {
@@ -215,7 +219,7 @@ export class ProposalsService {
         sourceSha256: p.sourceSha256,
         status: p.status,
         version: p.version,
-        authors: authorIds.map((uid) => ({ id: uid, name: names.get(uid) ?? "Staff user" })),
+        authors: authorIds.map((uid) => mask(uid, names.get(uid) ?? "Staff user")),
         decidedAt: p.decidedAt ? p.decidedAt.toISOString() : null,
         decidedBy: p.decidedBy ? actor(p.decidedBy) : null,
         createdAt: p.createdAt.toISOString(),

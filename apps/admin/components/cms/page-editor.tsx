@@ -26,7 +26,7 @@ import {
 } from "@dream/contracts";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import { callCms, type FieldIssue } from "../../lib/cms-client";
+import { callCms, cookieIssueMessage, type FieldIssue } from "../../lib/cms-client";
 import { cmsText } from "../../lib/cms-text";
 import type { Translate } from "../../lib/i18n/types";
 import { useT } from "../i18n/locale-provider";
@@ -159,6 +159,14 @@ export function PageEditor({
     const paths = issues.map((i) => i.path);
     return (path: string) => paths.some((p) => p === path || p.startsWith(`${path}.`)) || undefined;
   }, [issues]);
+  // DP-448: the cookie settings editor explains a refused field under the field itself.
+  const explainCookie = useMemo(
+    () => (path: string) => {
+      const issue = issues.find((i) => i.path === path);
+      return issue ? cookieIssueMessage(issue, t) : null;
+    },
+    [issues, t],
+  );
 
   function change<T>(setter: (v: T) => void) {
     return (v: T) => {
@@ -363,6 +371,7 @@ export function PageEditor({
                 value={cookies}
                 readOnly={readOnly}
                 invalid={invalid}
+                explain={explainCookie}
                 onChange={updateCookies}
               />
             ) : (

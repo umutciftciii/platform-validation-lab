@@ -58,15 +58,27 @@ const newCookie = (category: CookieCategoryKey): CookieInventoryItem => ({
   purpose: "",
 });
 
+/** DP-448: the explanation of a refused field, shown under it (role=alert after a save). */
+function FieldError({ text }: { text: string | null }) {
+  return text ? (
+    <p role="alert" className="mt-1 text-xs text-danger">
+      {text}
+    </p>
+  ) : null;
+}
+
 export function CookieSettingsEditor({
   value,
   readOnly,
   invalid,
+  explain = () => null,
   onChange,
 }: {
   value: CookieSettingsContent;
   readOnly: boolean;
   invalid: Invalid;
+  /** DP-448: the explanation of the last save's issue on exactly this path, if any. */
+  explain?: (path: string) => string | null;
   onChange: (value: CookieSettingsContent) => void;
 }) {
   const t = useT();
@@ -209,6 +221,7 @@ export function CookieSettingsEditor({
         title={t("content.editor.page.cookies.categories.title")}
         description={t("content.editor.page.cookies.categories.description")}
       >
+        <FieldError text={explain("content.categories")} />
         <ol className="space-y-4">
           {value.categories.map((c, i) => (
             <li key={c.key} className="space-y-3 rounded-xl border border-line p-4">
@@ -244,6 +257,7 @@ export function CookieSettingsEditor({
                   </IconButton>
                 ) : null}
               </div>
+              <FieldError text={explain(`content.categories.${i}.key`)} />
               <Field
                 label={t("content.editor.page.cookies.categories.name")}
                 htmlFor={`cookie-cat-${c.key}-title`}
@@ -387,6 +401,7 @@ export function CookieSettingsEditor({
                         onChange={(e) => setCookie(i, { name: e.currentTarget.value })}
                         className={cx(FIELD, "font-mono")}
                       />
+                      <FieldError text={explain(`content.cookies.${i}.name`)} />
                     </Field>
                     <Field
                       label={t("content.editor.page.cookies.inventory.match")}
@@ -431,6 +446,7 @@ export function CookieSettingsEditor({
                           </option>
                         ))}
                       </select>
+                      <FieldError text={explain(`content.cookies.${i}.category`)} />
                     </Field>
                     <Field
                       label={t("content.editor.page.cookies.inventory.provider")}
