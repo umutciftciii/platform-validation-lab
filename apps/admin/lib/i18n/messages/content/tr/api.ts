@@ -32,6 +32,19 @@ export const api: Messages["content"]["api"] = {
       "Bu sitenin bir yolunu kullanın; örneğin /about-us (küçük harfli kelimeler ve kısa çizgiler, alan adı yok).",
     ogImage: "Kayıtlı bir site görseli veya sitenin medya kütüphanesinden bir WebP görsel seçin.",
   },
+  cookieRules: {
+    necessaryRequired: "Zorunlu kategorisini koruyun: site onsuz çalışamaz.",
+    duplicateCategory:
+      "{n}. kategori iki kez listelenmiş. Her kategori yalnızca bir kez yer alabilir.",
+    categoryMissing:
+      "{n}. çerez listede olmayan bir kategoriye bağlı. O kategoriyi ekleyin veya başka bir kategori seçin.",
+    consentNecessary:
+      "{n}. çerez ziyaretçinin çerez tercihini saklar; bu yüzden Zorunlu kategorisinde kalmalıdır.",
+    duplicateCookie:
+      "{n}. çerez iki kez listelenmiş (aynı ad ve eşleşme). Birini kaldırın veya adını değiştirin.",
+    cookieName:
+      "{n}. çerez: adda yalnızca harf, rakam ve _ . - karakterlerini kullanın (boşluk olmadan).",
+  },
   unknownReference:
     "Bir menü bağlantısı bu sitede artık olmayan bir sayfayı, ürünü veya kategoriyi gösteriyor. Vurgulanan bağlantılar için başka bir hedef seçin.",
   checkFields: "Şu alanları kontrol edin: {fields}.",

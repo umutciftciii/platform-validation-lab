@@ -12,6 +12,7 @@ import { buttonStyles, cx, Spinner } from "../ui";
 
 const LOGIN_PATH = "/api/v1/auth/staff/login";
 const MFA_PATH = "/api/v1/auth/staff/login/mfa";
+const SESSION_PATH = "/api/v1/auth/staff/session";
 
 type Step = "credentials" | "mfa";
 type Factor = "code" | "recoveryCode";
@@ -44,6 +45,22 @@ export async function messageFor(
     return { code, text: t(`errors.${code}`) };
   }
   return { text: t("login.unavailable") };
+}
+
+/**
+ * DP-183: after a successful second step, whether this browser really holds a console session.
+ * The API answers 401/403 when the session cookie did not reach it (the browser refused it).
+ */
+export async function sessionAfterMfa(
+  fetchImpl: typeof fetch = fetch,
+): Promise<"signedIn" | "cookieMissing" | "unavailable"> {
+  const res = await fetchImpl(SESSION_PATH, {
+    headers: { Accept: "application/json" },
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (res.ok) return "signedIn";
+  return res.status === 401 || res.status === 403 ? "cookieMissing" : "unavailable";
 }
 
 async function postJson(path: string, body: unknown): Promise<Response> {
@@ -118,8 +135,19 @@ export function LoginForm() {
         factor === "code" ? { code: value } : { recoveryCode: value.toUpperCase() },
       );
       if (res.ok) {
-        router.replace("/");
-        router.refresh();
+        // DP-183: the API has opened the session, but the browser may not have kept its cookie
+        // (DP-119). The console would then send the browser straight back to this page, where
+        // the form would go on showing "Verifying…". Ask the API first; it stays the only judge.
+        const outcome = await sessionAfterMfa();
+        if (outcome === "signedIn") {
+          router.replace("/");
+          router.refresh();
+          return;
+        }
+        setStep("credentials");
+        setFactor("code");
+        setError(t(outcome === "cookieMissing" ? "auth.cookiesBlocked" : "login.unavailable"));
+        setPending(false);
         return;
       }
       const { code, text } = await messageFor(res, t);

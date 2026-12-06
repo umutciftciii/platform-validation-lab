@@ -279,6 +279,10 @@ export const leads: Messages["leads"] = {
         hint: "İngilizce ayarlı Excel, Google Sheets ve diğer araçlar için.",
       },
     },
+    language: {
+      label: "Dil kolonu ekle",
+      hint: "Her lead'in en yeni formunun dili, son kolon olarak. Kaydedilmemişse boş kalır (çok dilli siteler öncesi formlar).",
+    },
     buttonTitle: "Filtrelenen talepleri CSV dosyası olarak indir",
     needsPermission: "Talep dışa aktarma yetkisi gerekir",
     busy: "Dışa aktarılıyor…",
@@ -299,6 +303,7 @@ export const leads: Messages["leads"] = {
       failedHttp: "Dışa aktarma başarısız oldu (HTTP {status}). Biraz sonra tekrar deneyin.",
       ref: " (HTTP {status}, {code}, istek {requestId})",
       separator: "Bir ayraç seçin: noktalı virgül (;) veya virgül (,).",
+      columns: "Kolon seçimi kabul edilmedi. Sayfayı yenileyip tekrar deneyin.",
       forbidden:
         "Bu talepleri dışa aktaramazsınız. Dışa aktarma, seçilen her sitede talep dışa aktarma yetkisi gerektirir (müşteri verisi sorumlusu veya platform yöneticisi).",
       session: "Oturumunuz sona erdi. Yeniden oturum açın.",

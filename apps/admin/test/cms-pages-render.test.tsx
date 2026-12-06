@@ -150,6 +150,7 @@ beforeEach(() => {
         live: true,
       },
     ],
+    unpublishes: [],
   });
   reads.set(`/api/v1/admin/cms/pages/${HOME}`, {
     page: detail(homePage, { hero: { brand: "ICCSYN BASE OILS (fixture)" } }),
@@ -436,7 +437,7 @@ describe("/content/[id] renders on the server", () => {
         }),
       ],
     });
-    reads.set(`/api/v1/admin/cms/pages/${NL}/history`, { revisions: [] });
+    reads.set(`/api/v1/admin/cms/pages/${NL}/history`, { revisions: [], unpublishes: [] });
     html = renderToStaticMarkup(
       await ContentPageEditor({ params: Promise.resolve({ id: NL }) } as never),
     );

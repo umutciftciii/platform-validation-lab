@@ -34,6 +34,7 @@ import { Icon } from "../icons";
 import { buttonStyles, cx, EmptyState, Spinner, StatusPill, type PillTone } from "../ui";
 import { Field, FIELD, SITE_SHORT, TEXTAREA } from "./parts";
 import { useNotice } from "./notices";
+import { useUnsavedChanges } from "./product-tabs";
 
 // --- wording ----------------------------------------------------------------------------------
 
@@ -472,6 +473,29 @@ function DetailsFields({
   );
 }
 
+/**
+ * DP-188: whether an open document form holds changes that are not saved yet. A closed form
+ * never counts, even if its fields still hold an earlier draft.
+ */
+export function documentDraftDirty(
+  mode: "view" | "edit" | "upload",
+  doc: Pick<ProductDocument, "type" | "title" | "description" | "accessPolicy" | "language">,
+  details: DetailsValue,
+  upload: { file: boolean; note: string },
+): boolean {
+  if (mode === "edit") {
+    return (
+      details.type !== doc.type ||
+      details.title !== doc.title ||
+      details.description !== (doc.description ?? "") ||
+      details.accessPolicy !== doc.accessPolicy ||
+      details.language !== doc.language
+    );
+  }
+  if (mode === "upload") return upload.file || upload.note.trim() !== "";
+  return false;
+}
+
 function NewDocumentForm({
   productId,
   languages,
@@ -498,6 +522,13 @@ function NewDocumentForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
+  // DP-188: a started new document marks the tab and asks before leaving the page.
+  useUnsavedChanges(
+    value.title.trim() !== "" ||
+      value.description.trim() !== "" ||
+      file !== null ||
+      note.trim() !== "",
+  );
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -775,6 +806,8 @@ function DocumentCard({
   const [note, setNote] = useState("");
   const [progress, setProgress] = useState(0);
   const editable = canEdit && !productArchived && doc.status === "ACTIVE";
+  // DP-188: changed details or a chosen file / version note mark the tab and ask before leaving.
+  useUnsavedChanges(documentDraftDirty(mode, doc, details, { file: file !== null, note }));
   const archived = doc.status === "ARCHIVED";
 
   async function run(

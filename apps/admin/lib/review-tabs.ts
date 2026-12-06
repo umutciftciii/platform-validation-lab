@@ -61,10 +61,22 @@ export function reviewTabForHash(hash: string): ReviewTabId | null {
   return REVIEW_SECTION_TAB[id] ?? null;
 }
 
-/** The proposal page URL for one tab (the default tab and an absent site are left out). */
-export function reviewHref(proposalId: string, site: string | undefined, tab: ReviewTabId): string {
+/**
+ * The proposal page URL for one tab (the default tab and an absent site are left out). DP-190:
+ * the list's search, category and status filters travel along, so "All proposals" can go back
+ * to the same filtered list (empty filters are left out, as on the list).
+ */
+export function reviewHref(
+  proposalId: string,
+  site: string | undefined,
+  tab: ReviewTabId,
+  filters: Partial<ReviewListFilters> = {},
+): string {
   const q = new URLSearchParams();
   if (site) q.set("site", site);
+  if (filters.q) q.set("q", filters.q);
+  if (filters.category) q.set("category", filters.category);
+  if (filters.status) q.set("status", filters.status);
   if (tab !== DEFAULT_REVIEW_TAB) q.set("tab", tab);
   const s = q.toString();
   return `${COMPANY_REVIEW_PATH}/${proposalId}${s ? `?${s}` : ""}`;
@@ -100,13 +112,14 @@ export function readReviewFilters(
   };
 }
 
-/** The list URL with these filters (empty ones left out). */
-export function reviewListHref(site: string, f: Partial<ReviewListFilters>): string {
-  const q = new URLSearchParams({ site });
+/** The list URL with these filters (empty ones left out; DP-190: also the site, when absent). */
+export function reviewListHref(site: string | undefined, f: Partial<ReviewListFilters>): string {
+  const q = new URLSearchParams(site ? { site } : {});
   if (f.q) q.set("q", f.q);
   if (f.category) q.set("category", f.category);
   if (f.status) q.set("status", f.status);
-  return `${COMPANY_REVIEW_PATH}?${q.toString()}`;
+  const s = q.toString();
+  return `${COMPANY_REVIEW_PATH}${s ? `?${s}` : ""}`;
 }
 
 /** Case- and accent-insensitive form used by the search. */

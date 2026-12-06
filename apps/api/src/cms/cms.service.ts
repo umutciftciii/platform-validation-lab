@@ -252,12 +252,16 @@ export class CmsService {
         })
       : [];
     return {
-      page: toPage(row, {
-        redirectsHere,
-        keepsOldAddress: keeps,
-        structureWarnings,
-        menuWarnings: linkWarnings,
-      }),
+      page: toPage(
+        row,
+        {
+          redirectsHere,
+          keepsOldAddress: keeps,
+          structureWarnings,
+          menuWarnings: linkWarnings,
+        },
+        await a.actorMask(),
+      ),
       site,
       translations: translations ?? [],
     };
@@ -303,7 +307,9 @@ export class CmsService {
         orderBy: [{ kind: "asc" }, { path: "asc" }, { title: "asc" }],
       })) as PageBase[],
     );
-    const items = rows.map(toSummary);
+    // DP-111: the system owner reads "System" in the list too.
+    const mask = await a.actorMask();
+    const items = rows.map((r) => toSummary(r, mask));
     if (locale === defaultLocaleOf(site)) {
       const groups = await translationsOf(
         db,
@@ -816,7 +822,10 @@ export class CmsService {
   async history(ctx: RequestContext, rawId: string): Promise<CmsHistoryResponse> {
     const a = await this.access.begin(ctx);
     const { row, db } = await CmsService.pageIn(a, READ, rawId);
-    const [revisions, pub] = await Promise.all([
+    // DP-111: the system owner reads "System" in the history.
+    const mask = await a.actorMask();
+    const by = (u: { id: string; displayName: string | null }) => userRef(u, mask);
+    const [revisions, pub, unpublishes] = await Promise.all([
       db.cmsPageRevision.findMany({
         where: { pageId: row.id },
         orderBy: { revisionNumber: "desc" },
@@ -834,6 +843,12 @@ export class CmsService {
         where: { pageId: row.id },
         select: { revisionId: true, status: true },
       }),
+      db.cmsPageUnpublishEvent.findMany({
+        where: { pageId: row.id },
+        orderBy: [{ unpublishedAt: "desc" }, { id: "desc" }],
+        take: 200,
+        select: { unpublishedAt: true, revisionNumber: true, unpublishedBy: USER_REF },
+      }),
     ]);
     return {
       revisions: revisions.map((r) => ({
@@ -842,8 +857,13 @@ export class CmsService {
         title: r.title,
         path: r.path,
         publishedAt: r.createdAt.toISOString(),
-        publishedBy: userRef(r.createdBy),
+        publishedBy: by(r.createdBy),
         live: pub?.status === "PUBLISHED" && pub.revisionId === r.id,
+      })),
+      unpublishes: unpublishes.map((u) => ({
+        unpublishedAt: u.unpublishedAt.toISOString(),
+        unpublishedBy: by(u.unpublishedBy),
+        revisionNumber: u.revisionNumber,
       })),
     };
   }
@@ -956,11 +976,12 @@ export class CmsService {
     }
     try {
       await db.$transaction(async (tx) => {
+        const now = this.clock.now();
         const res = await tx.cmsPagePublication.updateMany({
           where: { pageId: row.id, status: "PUBLISHED", version: input.publicationVersion },
           data: {
             status: "UNPUBLISHED",
-            unpublishedAt: this.clock.now(),
+            unpublishedAt: now,
             unpublishedById: a.userId,
             version: { increment: 1 },
           },
@@ -968,6 +989,16 @@ export class CmsService {
         if (res.count !== 1) {
           throw new ApiError("CONFLICT_STATE", [{ path: "publicationVersion", rule: "stale" }]);
         }
+        // DP-154: the history keeps every unpublish, not only the latest one.
+        await tx.cmsPageUnpublishEvent.create({
+          data: {
+            pageId: row.id,
+            siteId: row.siteId,
+            revisionNumber: row.publication?.revision.revisionNumber ?? null,
+            unpublishedById: a.userId,
+            unpublishedAt: now,
+          },
+        });
         await a.audit(tx, {
           action: "cms.page_unpublished",
           resourceType: RESOURCE,

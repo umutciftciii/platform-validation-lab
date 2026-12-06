@@ -23,10 +23,12 @@ import {
   type CmsMenuLinkWarning,
   type CmsStructureWarning,
   type CmsSiteKey,
+  issueRule,
 } from "@dream/contracts";
 import { ApiError } from "../iam/http/api-error.js";
 import type { SiteScopedClient } from "../iam/site-scope.js";
 import type { ScopedTx } from "../catalog/master.js";
+import { actorMask, type ActorMask } from "../iam/system-actor.js";
 
 /**
  * The site-scoped client refuses to-one relations into site-bound models (site-scope.ts, deny by
@@ -282,7 +284,10 @@ export interface PageRow {
   publication: PublicationRow | null;
 }
 
-export const userRef = (u: UserRow) => ({ id: u.id, name: u.displayName ?? "Staff user" });
+/** DP-111: through the request's actor mask (the system owner reads "System"); none = as stored. */
+const NO_MASK: ActorMask = actorMask(null);
+export const userRef = (u: UserRow, mask: ActorMask = NO_MASK) =>
+  mask(u.id, u.displayName ?? "Staff user");
 
 export function asObject(content: unknown): Record<string, unknown> {
   return content && typeof content === "object" && !Array.isArray(content)
@@ -297,7 +302,7 @@ export function partCount(kind: CmsPage["kind"], content: unknown): number {
   return Object.keys(obj).length;
 }
 
-function toPublication(p: PublicationRow | null): CmsPublication | null {
+function toPublication(p: PublicationRow | null, mask: ActorMask): CmsPublication | null {
   if (!p) return null;
   return {
     status: p.status,
@@ -305,14 +310,14 @@ function toPublication(p: PublicationRow | null): CmsPublication | null {
     pageVersion: p.revision.pageVersion,
     path: p.revision.path,
     publishedAt: p.publishedAt.toISOString(),
-    publishedBy: userRef(p.publishedBy),
+    publishedBy: userRef(p.publishedBy, mask),
     unpublishedAt: p.unpublishedAt?.toISOString() ?? null,
-    unpublishedBy: p.unpublishedBy ? userRef(p.unpublishedBy) : null,
+    unpublishedBy: p.unpublishedBy ? userRef(p.unpublishedBy, mask) : null,
     version: p.version,
   };
 }
 
-export function toSummary(row: PageRow): CmsPageSummary {
+export function toSummary(row: PageRow, mask: ActorMask = NO_MASK): CmsPageSummary {
   return {
     id: row.id,
     siteId: row.siteId,
@@ -324,8 +329,8 @@ export function toSummary(row: PageRow): CmsPageSummary {
     sectionCount: partCount(row.kind, row.content),
     version: row.version,
     updatedAt: row.updatedAt.toISOString(),
-    updatedBy: userRef(row.updatedBy),
-    publication: toPublication(row.publication),
+    updatedBy: userRef(row.updatedBy, mask),
+    publication: toPublication(row.publication, mask),
     translationGroupId: row.translationGroupId,
     translations: [],
   };
@@ -341,16 +346,16 @@ export interface PageAddresses {
   menuWarnings?: CmsMenuLinkWarning[];
 }
 
-export function toPage(row: PageRow, addresses: PageAddresses): CmsPage {
+export function toPage(row: PageRow, addresses: PageAddresses, mask: ActorMask = NO_MASK): CmsPage {
   return {
-    ...toSummary(row),
+    ...toSummary(row, mask),
     slug: row.kind === "TEMPLATE" && row.path ? cmsSlugOfPath(row.path) : null,
     seo: seoValue(row),
     redirectsHere: addresses.redirectsHere,
     keepsOldAddress: addresses.keepsOldAddress,
     content: asObject(row.content),
     createdAt: row.createdAt.toISOString(),
-    createdBy: userRef(row.createdBy),
+    createdBy: userRef(row.createdBy, mask),
     structureWarnings: addresses.structureWarnings ?? [],
     menuWarnings: addresses.menuWarnings ?? [],
   };
@@ -391,7 +396,8 @@ export function validateContent(
       "VALIDATION_FAILED",
       parsed.error.issues.slice(0, 50).map((i) => ({
         path: ["content", ...i.path.map(String)].join(".").slice(0, 200),
-        rule: i.code,
+        // DP-448: a custom check of the contract may name its rule (cookie settings).
+        rule: issueRule(i),
       })),
     );
   }

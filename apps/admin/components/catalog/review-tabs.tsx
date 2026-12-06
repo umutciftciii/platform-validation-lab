@@ -30,6 +30,7 @@ import {
   reviewHref,
   reviewTabForHash,
   reviewTabLabel,
+  type ReviewListFilters,
   type ReviewTabId,
 } from "../../lib/review-tabs";
 import { useT } from "../i18n/locale-provider";
@@ -40,10 +41,13 @@ interface TabsState {
   select: (tab: ReviewTabId, section?: string) => void;
   proposalId: string;
   site: string | undefined;
+  /** DP-190: the list filters the page was opened with; kept in the URL on every TAB change. */
+  filters: Partial<ReviewListFilters>;
   setUnsaved: (id: string, tab: ReviewTabId | null, unsaved: boolean) => void;
 }
 
 const TabsContext = createContext<TabsState | null>(null);
+const NO_FILTERS: Partial<ReviewListFilters> = {};
 const PanelContext = createContext<ReviewTabId | null>(null);
 
 const tabDomId = (base: string, tab: ReviewTabId) => `${base}-tab-${tab}`;
@@ -58,12 +62,14 @@ export interface ReviewTabBadge {
 export function ReviewTabs({
   proposalId,
   site,
+  filters = NO_FILTERS,
   initialTab,
   badges,
   children,
 }: {
   proposalId: string;
   site: string | undefined;
+  filters?: Partial<ReviewListFilters>;
   initialTab: ReviewTabId;
   badges: Partial<Record<ReviewTabId, ReviewTabBadge>>;
   children: ReactNode;
@@ -130,9 +136,9 @@ export function ReviewTabs({
       pendingSection.current = section ?? null;
       setActive(tab);
       setJump((n) => n + 1);
-      window.history.replaceState(null, "", reviewHref(proposalId, site, tab));
+      window.history.replaceState(null, "", reviewHref(proposalId, site, tab, filters));
     },
-    [proposalId, site],
+    [proposalId, site, filters],
   );
 
   // After a tab change: scroll to the asked-for section, else back to the tab bar if the page
@@ -181,8 +187,8 @@ export function ReviewTabs({
   }
 
   const state = useMemo<TabsState>(
-    () => ({ active, select, proposalId, site, setUnsaved }),
-    [active, select, proposalId, site, setUnsaved],
+    () => ({ active, select, proposalId, site, filters, setUnsaved }),
+    [active, select, proposalId, site, filters, setUnsaved],
   );
 
   return (
@@ -299,7 +305,7 @@ export function ReviewTabLink({
 }) {
   const tabs = useContext(TabsContext);
   if (!tabs) return <span className={className}>{children}</span>;
-  const href = `${reviewHref(tabs.proposalId, tabs.site, tab)}${section ? `#${section}` : ""}`;
+  const href = `${reviewHref(tabs.proposalId, tabs.site, tab, tabs.filters)}${section ? `#${section}` : ""}`;
   return (
     <a
       href={href}
