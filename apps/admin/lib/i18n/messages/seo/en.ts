@@ -50,6 +50,17 @@ export const seo = {
         "The site uses its built-in defaults. Create the defaults in the CMS to edit them; the site keeps the built-in values until they are published.",
       importTitle: "SEO defaults",
     },
+    /** DP-215: drafts whose canonical or links point at an active redirect of the site. */
+    redirected: {
+      title: "References to redirected addresses",
+      description:
+        "Drafts whose canonical or links point at an address that redirects (301). Change them to the new address in the editor and publish; nothing changes on its own.",
+      canonical: "Canonical",
+      link: "Link",
+      field: "Field {field}",
+      redirectsTo: "redirects to",
+      open: "Open {name}",
+    },
     list: {
       title: "Pages, articles and products",
       description: "{count} addresses · {sitemap} in the sitemap. Each row opens its editor.",

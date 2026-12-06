@@ -723,6 +723,7 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
                               }))}
                             siteSeo={siteSeo}
                             origin={site.key === "BV" ? bvPublicOrigin() : null}
+                            canonicalRedirect={currentSite?.addresses?.canonicalRedirect ?? null}
                           />
                         </KeepUnsaved>
                       )}

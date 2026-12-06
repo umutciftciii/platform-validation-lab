@@ -113,6 +113,20 @@ export const common = {
       "Publishing moves it to {next}; {live} then stops working on this site. Until then the site shows {live}.",
     older: "Older addresses that redirect here (301)",
     olderLabel: "Older addresses",
+    /** DP-216: redirects at the next address that publishing switches off. */
+    retiring:
+      "{source} now redirects (301) to {target}. Publishing makes {source} show this content again and switches the redirect off.",
+    retiringLabel: "Redirects that publishing switches off",
+    origin: { MANUAL: "Manual redirect", IMPORT: "Imported redirect" },
+  },
+  /** DP-215: a canonical or a link of the draft that points at the source of a redirect. */
+  redirected: {
+    label: "References to redirected addresses",
+    intro:
+      "These addresses redirect (301). Search engines and visitors take an extra step; use the new address instead.",
+    canonical: "Canonical {path} redirects to {target}.",
+    link: "Link {path} ({field}) redirects to {target}.",
+    useTarget: "Use {target}",
   },
   /** ML-5 SEO length notes (contracts seoLengthWarning, the same English). */
   seoLength: {

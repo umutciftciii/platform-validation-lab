@@ -24,6 +24,8 @@ import {
   type CmsStructureWarning,
   type CmsSiteKey,
   issueRule,
+  type RedirectedReference,
+  type RetiringRedirect,
 } from "@dream/contracts";
 import { ApiError } from "../iam/http/api-error.js";
 import type { SiteScopedClient } from "../iam/site-scope.js";
@@ -344,6 +346,10 @@ export interface PageAddresses {
   structureWarnings?: CmsStructureWarning[];
   /** ML-7: links of a menu draft that the site will not show as links in its language. */
   menuWarnings?: CmsMenuLinkWarning[];
+  /** DP-216: manual/imported redirects that publishing the draft address switches off. */
+  retiringRedirects?: RetiringRedirect[];
+  /** DP-215: the draft's canonical override and links that point at a redirect's source. */
+  redirectedReferences?: RedirectedReference[];
 }
 
 export function toPage(row: PageRow, addresses: PageAddresses, mask: ActorMask = NO_MASK): CmsPage {
@@ -353,6 +359,8 @@ export function toPage(row: PageRow, addresses: PageAddresses, mask: ActorMask =
     seo: seoValue(row),
     redirectsHere: addresses.redirectsHere,
     keepsOldAddress: addresses.keepsOldAddress,
+    retiringRedirects: addresses.retiringRedirects ?? [],
+    redirectedReferences: addresses.redirectedReferences ?? [],
     content: asObject(row.content),
     createdAt: row.createdAt.toISOString(),
     createdBy: userRef(row.createdBy, mask),

@@ -3163,6 +3163,127 @@ describe("18. redirect management (DP-211)", () => {
     await expectConsistent();
   });
 
+  it("A1.2: the editor names the redirects publishing retires and the references that redirect", async () => {
+    // DP-216: a draft whose address is the source of an active manual redirect.
+    await create("/dp-a12-src", "/dp211-target");
+    const created = await bvEditor.post(`/sites/${BV}/pages`, {
+      title: "A1.2 page",
+      slug: "dp-a12-src",
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const id = CmsPageResponseSchema.parse(created.body).page.id;
+    const page = CmsPageResponseSchema.parse((await bvEditor.get(`/pages/${id}`)).body).page;
+    expect(page.retiringRedirects).toEqual([
+      { sourcePath: "/dp-a12-src", target: "/dp211-target", origin: "MANUAL" },
+    ]);
+    expect(page.redirectedReferences).toEqual([]);
+    // A reader sees the same warning (content:read); nothing is written by reading.
+    const read = CmsPageResponseSchema.parse((await bvReader.get(`/pages/${id}`)).body).page;
+    expect(read.retiringRedirects).toEqual(page.retiringRedirects);
+
+    // DP-215: the canonical and an internal link of the draft point at redirect sources; an
+    // external address with the same path and a link to a live page are not reported.
+    await create("/dp-a12-old", "/dp211-target");
+    const saved = await bvEditor.post(`/pages/${id}/draft`, {
+      version: page.version,
+      title: page.title,
+      slug: "dp-a12-src",
+      seo: { ...SEO, canonicalPath: "/dp-a12-old" },
+      content: {
+        sections: [
+          HERO,
+          {
+            id: "sec-cta-0001",
+            type: "cta",
+            title: "More",
+            button: { label: "Go", href: "/dp-a12-old?x=1" },
+          },
+          {
+            id: "sec-cta-0002",
+            type: "cta",
+            title: "Elsewhere",
+            button: { label: "Out", href: "https://example.com/dp-a12-old" },
+          },
+          {
+            id: "sec-cta-0003",
+            type: "cta",
+            title: "Live",
+            button: { label: "Live", href: "/dp211-target" },
+          },
+        ],
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const draft = CmsPageResponseSchema.parse((await bvEditor.get(`/pages/${id}`)).body).page;
+    expect(draft.redirectedReferences).toEqual([
+      { kind: "canonical", field: null, path: "/dp-a12-old", target: "/dp211-target" },
+      {
+        kind: "link",
+        field: "sections.1.button.href",
+        path: "/dp-a12-old?x=1",
+        target: "/dp211-target",
+      },
+    ]);
+
+    // The SEO overview lists them with the page that holds them (default language only).
+    const token = (manager as unknown as { token: string }).token;
+    const ov = SeoOverviewResponseSchema.parse(
+      (
+        await parse(
+          await fetch(`${base}/api/v1/admin/seo/sites/${BV}/overview`, {
+            headers: {
+              "x-dp-proxy-key": TEST_KEYS.admin,
+              "x-dp-client-ip": "10.20.30.40",
+              cookie: `__Host-dp_admin_session=${token}`,
+            },
+          }),
+        )
+      ).body,
+    );
+    expect(ov.redirectedReferences.filter((r) => r.itemId === id)).toEqual([
+      {
+        itemId: id,
+        source: "cms",
+        name: "A1.2 page",
+        kind: "canonical",
+        field: null,
+        path: "/dp-a12-old",
+        target: "/dp211-target",
+      },
+      {
+        itemId: id,
+        source: "cms",
+        name: "A1.2 page",
+        kind: "link",
+        field: "sections.1.button.href",
+        path: "/dp-a12-old?x=1",
+        target: "/dp211-target",
+      },
+    ]);
+
+    // Publishing behaves as before (DP-210 rule 1): the redirect is switched off, the warning goes.
+    const pub = await bvPublisher.post(`/pages/${id}/publish`, { version: draft.version });
+    expect(pub.status, JSON.stringify(pub.body)).toBe(200);
+    expect(await rowAt("/dp-a12-src")).toMatchObject({ active: false, origin: "MANUAL" });
+    expect((await lastAudit("seo.redirect_retired"))?.metadata).toMatchObject({
+      sourcePath: "/dp-a12-src",
+    });
+    const live = CmsPageResponseSchema.parse((await bvEditor.get(`/pages/${id}`)).body).page;
+    expect(live.retiringRedirects).toEqual([]);
+    // Published content never changes by itself: the references stay until edited.
+    expect(live.redirectedReferences.map((r) => r.kind)).toEqual(["canonical", "link"]);
+    // A switched-off redirect is no longer a redirected reference.
+    const old = await rowAt("/dp-a12-old");
+    const off = await manager.post(`${R()}/${old.id}`, {
+      ...body("/dp-a12-old", "/dp211-target", { active: false }),
+      version: old.version,
+    });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    const after = CmsPageResponseSchema.parse((await bvEditor.get(`/pages/${id}`)).body).page;
+    expect(after.redirectedReferences).toEqual([]);
+    await expectConsistent();
+  });
+
   it("concurrent changes: one wins, the other is refused; no duplicate, no chain", async () => {
     const r = (await create("/dp211-race", "/dp211-target")).redirect;
     const [a, b] = await Promise.all([
