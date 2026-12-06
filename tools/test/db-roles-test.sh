@@ -50,11 +50,16 @@ docker image inspect "$APP_IMAGE" >/dev/null 2>&1 ||
 export DP_TEST_APP_IMAGE="$APP_IMAGE"
 
 WORK="$(mktemp -d)"
+# DP-472: passing or failing, nothing of the test project is left (containers, network, volumes).
 cleanup() {
-  test_compose down --remove-orphans >/dev/null 2>&1 || true
+  { test_teardown; docker_disk_summary; } 2>&9
   rm -rf "$WORK" "$LOCK_DIR"
 }
 trap cleanup EXIT
+# An interrupted run (Ctrl-C, kill, closed terminal) exits through the EXIT trap too, so it cleans up.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 sql() { docker exec -i dream-test-postgres psql -X -q -At -v ON_ERROR_STOP=1 -U dream_platform_test -d dream_platform_test <<<"$1"; }
 fresh_db() { # $1 = init hook directory (default: the real one)

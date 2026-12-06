@@ -26,6 +26,10 @@ BUILD_BUDGET_MB="${BUILD_BUDGET_MB:-3072}"
 RESERVE_MB="${DREAM_MEM_RESERVE_MB:-1024}"
 LOCK_DIR="$ROOT/.dream-heavy.lock"   # git-ignored
 
+# DP-472: the script's original stderr stays open on fd 9, so an EXIT trap that fires while a
+# command's output is silenced (`cmd >/dev/null 2>&1`, e.g. on Ctrl-C) still reports its cleanup.
+exec 9>&2
+
 die() { echo "error: $*" >&2; exit 1; }
 info() { echo "› $*" >&2; }
 
@@ -104,6 +108,48 @@ acquire_heavy_lock() {
 test_compose() {
   docker compose -p "$TEST_PROJECT" -f "$ROOT/infra/docker/compose.yaml" \
     -f "$ROOT/infra/docker/compose.test.yaml" --env-file "$ROOT/.env.example" "$@"
+}
+
+# DP-472: tear the disposable test project down so that nothing is left behind, after a passing
+# or a failing run: its containers (one-off `run` containers included), its network and its own
+# named volumes (the test API's media volume; the database is tmpfs anyway). Everything is
+# selected by the Compose project label of the test project, so the DEV/local/prod volumes of
+# "dream-petroleum-platform" are never reachable from here. Never fails the caller.
+test_teardown() {
+  local c v n ids
+  test_compose down --remove-orphans --volumes >/dev/null 2>&1 || true
+  ids="$(docker ps -aq --filter "label=com.docker.compose.project=$TEST_PROJECT" 2>/dev/null || true)"
+  # shellcheck disable=SC2086 # ids are container ids of the test project only
+  if [[ -n "$ids" ]]; then docker rm -f -v $ids >/dev/null 2>&1 || true; fi
+  c="$(docker ps -aq --filter "label=com.docker.compose.project=$TEST_PROJECT" 2>/dev/null | wc -l | tr -d ' ')"
+  v="$(docker volume ls -q --filter "label=com.docker.compose.project=$TEST_PROJECT" 2>/dev/null | wc -l | tr -d ' ')"
+  n="$(docker network ls -q --filter "label=com.docker.compose.project=$TEST_PROJECT" 2>/dev/null | wc -l | tr -d ' ')"
+  if [[ "$c$v$n" == 000 ]]; then
+    info "test cleanup: no container, volume or network of $TEST_PROJECT left"
+  else
+    echo "warning: test cleanup left $c container(s), $v volume(s), $n network(s) of $TEST_PROJECT" >&2
+  fi
+  return 0
+}
+
+# DP-472: short Docker disk summary at the end of a test or sync run (stderr). DREAM_DISK_SUMMARY=0
+# turns it off (sync-main does so for the test scripts it runs and summarises once itself).
+docker_disk_summary() {
+  [[ "${DREAM_DISK_SUMMARY:-1}" != 0 ]] || return 0
+  local raw="$HOME/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw" li si tc tv
+  {
+    echo "── Docker disk usage ──"
+    docker system df 2>/dev/null || true
+    li="$(docker image ls -q "${DP_LOCAL_IMAGE_REPO:-dream-petroleum-platform-local}" 2>/dev/null | sort -u | wc -l | tr -d ' ')"
+    si="$(docker image ls -q "${DP_STAGING_IMAGE_REPO:-dream-petroleum-staging-app}" 2>/dev/null | sort -u | wc -l | tr -d ' ')"
+    tc="$(docker ps -aq --filter "label=com.docker.compose.project=$TEST_PROJECT" 2>/dev/null | wc -l | tr -d ' ')"
+    tv="$(docker volume ls -q --filter "label=com.docker.compose.project=$TEST_PROJECT" 2>/dev/null | wc -l | tr -d ' ')"
+    echo "Dream Petroleum: $li local build image(s), $si staging copy image(s); test project: $tc container(s), $tv volume(s)"
+    if [[ -f "$raw" ]]; then
+      echo "Docker.raw: $(du -h "$raw" 2>/dev/null | cut -f1 | tr -d ' ') used of $(ls -lh "$raw" 2>/dev/null | awk '{print $5}'); macOS free: $(df -h "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+    fi
+  } >&2
+  return 0
 }
 
 # Fail unless the running test Postgres is the disposable test database (label db-env=test,

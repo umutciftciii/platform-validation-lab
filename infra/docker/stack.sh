@@ -27,6 +27,7 @@
 #   infra/docker/stack.sh      budget [dev|prod|local] # memory/CPU budget vs. free memory in the VM
 #   infra/docker/stack.sh      check             # quality gate build (docker build --target check)
 #   infra/docker/stack.sh      test unit|integration|migrations|roles   # test suites (ADR-010)
+#   infra/docker/stack.sh      hygiene report | hygiene prune [--apply]  # DP-472: bounded Docker disk use
 #
 # dev = compose.yaml + compose.dev.yaml (hot reload); prod = compose.yaml (production builds);
 # local = compose.yaml + compose.local.yaml (production builds of origin/main on the DEV data,
@@ -49,6 +50,8 @@ read -r -a PORTS <<<"${DREAM_PORTS:-3110 3111 3112 3113 3114 5440}"
 source "$DIR/lib.sh"
 # shellcheck source=local-mode.sh
 source "$DIR/local-mode.sh"
+# shellcheck source=hygiene.sh
+source "$DIR/hygiene.sh"
 
 compose_args() { # prints nothing; fills COMPOSE_ARGS for a mode
   local mode="$1"
@@ -367,6 +370,7 @@ if [[ "${DREAM_STACK_SOURCE_ONLY:-}" == 1 ]]; then return 0 2>/dev/null || exit 
 case "${1:-}" in
   dev|prod|local) cmd_mode "$@" ;;
   sync-main) shift; sync_main "$@" ;;
+  hygiene) shift; cmd_hygiene "$@" ;;
   switch) shift; acquire_heavy_lock "switch"; switch_mode "$@" ;;
   preflight) preflight "${2:?preflight dev|prod|local}" ;;
   smoke) smoke ;;
