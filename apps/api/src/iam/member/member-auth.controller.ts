@@ -60,6 +60,13 @@ export class MemberAuthController {
     return this.auth.session(ctx);
   }
 
+  /** DP-466 (ADR-039 D3): confirm the current member notice once. */
+  @Post("privacy-notice")
+  @HttpCode(204)
+  acknowledgeNotice(@Ctx() ctx: RequestContext, @Body() body: unknown): Promise<void> {
+    return this.auth.acknowledgeNotice(ctx, body);
+  }
+
   @Patch("profile")
   profile(@Ctx() ctx: RequestContext, @Body() body: unknown): Promise<MemberSessionResponse> {
     return this.auth.updateProfile(ctx, body);

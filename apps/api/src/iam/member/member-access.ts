@@ -15,8 +15,12 @@ import { Inject, Injectable } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service.js";
 import type { RequestContext } from "../http/request-context.js";
 import { inMemberContext } from "../member-data.js";
-import { writeAudit } from "../staff/audit-writer.js";
 import { MemberSessionService } from "./sessions.js";
+import {
+  currentNoticeAcknowledgement,
+  memberProfileComplete,
+  type MemberNoticeEvidence,
+} from "./member-notice.js";
 
 export interface MemberDocumentScope {
   membershipId: string;
@@ -27,6 +31,18 @@ export interface MemberDocumentScope {
   reference: string;
   all: boolean;
   documentIds: readonly string[];
+  /**
+   * DP-466 (ADR-039): what a member download records. The raw session token (the database context
+   * of the recording transaction), the verified e-mail (the lead), the profile (the lead's
+   * details) and the confirmed current member notice (the request's evidence), or null.
+   */
+  sessionToken: string;
+  email: string;
+  fullName: string;
+  company: string | null;
+  country: string | null;
+  profileComplete: boolean;
+  notice: MemberNoticeEvidence | null;
 }
 
 export function memberReference(membershipId: string): string {
@@ -56,7 +72,13 @@ export class MemberAccessService {
       async (tx) => {
         const m = await tx.customerMembership.findUnique({
           where: { userId_siteId: { userId: session.userId, siteId } },
-          select: { id: true, status: true, company: true, allMemberDocuments: true },
+          select: {
+            id: true,
+            status: true,
+            company: true,
+            country: true,
+            allMemberDocuments: true,
+          },
         });
         if (!m || m.status !== "ACTIVE") return "inactive" as const;
         const rows = m.allMemberDocuments
@@ -66,6 +88,7 @@ export class MemberAccessService {
               select: { documentId: true },
             });
         const name = session.user.displayName?.trim() || session.user.email;
+        const notice = await currentNoticeAcknowledgement(tx, m.id);
         return {
           membershipId: m.id,
           userId: session.userId,
@@ -73,6 +96,13 @@ export class MemberAccessService {
           reference: memberReference(m.id),
           all: m.allMemberDocuments,
           documentIds: rows.map((r) => r.documentId),
+          sessionToken: session.token,
+          email: session.user.emailNormalized,
+          fullName: name,
+          company: m.company?.trim() || null,
+          country: m.country,
+          profileComplete: memberProfileComplete(session.user.displayName, m),
+          notice,
         };
       },
     );
@@ -103,31 +133,5 @@ export class MemberAccessService {
   /** Whether the scope opens one document. */
   static opens(scope: MemberDocumentScope, documentId: string): boolean {
     return scope.all || scope.documentIds.includes(documentId);
-  }
-
-  /** The audit record of a member download (after the bytes were stamped). */
-  async recordDownload(
-    ctx: RequestContext,
-    siteId: string,
-    scope: MemberDocumentScope,
-    download: { documentId: string; revisionId: string; revisionNumber: number },
-  ): Promise<void> {
-    await writeAudit(this.prisma, {
-      actorType: "SYSTEM",
-      action: "catalog.document_member_download",
-      resourceType: "product_document",
-      resourceId: download.documentId,
-      scopeType: "SITE",
-      siteId,
-      outcome: "SUCCESS",
-      metadata: {
-        membershipId: scope.membershipId,
-        reference: scope.reference,
-        revisionId: download.revisionId,
-        revisionNumber: download.revisionNumber,
-        ipPrefix: ctx.ipPrefix,
-      },
-      requestId: ctx.requestId,
-    });
   }
 }

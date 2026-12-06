@@ -556,6 +556,9 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "cms_media_usage_sync", owner: "dp_owner", lead: false },
       // CRM R2: the queue trigger of "CrmMeeting" (writes mappings only, AFTER the guard).
       { f: "crm_calendar_meeting_queue", owner: "dp_owner", lead: false },
+      // DP-467 (ADR-039 D4): links a member's lead to the one CRM person of the verified e-mail
+      // (or creates one), only for the member session of the transaction.
+      { f: "crm_member_lead_autolink", owner: "dp_owner", lead: true },
       // CRM-1 (ADR-032): the session's CRM sites, one staff user's owner eligibility and the
       // (site, user) ids of possible account owners.
       { f: "crm_rls_assignable_owners", owner: "dp_owner", lead: false },
@@ -668,6 +671,9 @@ describe("DP-103: what can step around row-level security", () => {
       { f: "iam_rls_user_platform", owner: "dp_owner", lead: false },
       { f: "iam_rls_user_sites", owner: "dp_owner", lead: false },
       { f: "iam_system_owner_id", owner: "dp_owner", lead: false },
+      // DP-466 (ADR-039 D2): one boolean — is this the ACTIVE, verified member of the session
+      // whose verified e-mail is the lead's (the MEMBER request guard and policies).
+      { f: "leads_member_channel_ok", owner: "dp_owner", lead: true },
       // DP-221: (site, user) ids of possible notification recipients (lead:manage sessions
       // only); which of given user ids read a site's leads (ids in, ids out).
       { f: "leads_notification_candidates", owner: "dp_owner", lead: false },

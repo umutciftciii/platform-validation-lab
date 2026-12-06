@@ -33,7 +33,13 @@ import {
   type PublicDocumentListResponse,
   type MemberDocument,
   type MemberDocumentListResponse,
+  DOWNLOAD_OPERATION_KEY_PATTERN,
+  MEMBER_DOWNLOAD_NOTICE_REQUIRED,
+  MEMBER_DOWNLOAD_PROFILE_INCOMPLETE,
+  memberNoticePublishable,
 } from "@dream/contracts";
+import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
+import { MemberDownloadsService } from "../leads/member-downloads.service.js";
 import { ApiError } from "../iam/http/api-error.js";
 import type { RequestContext } from "../iam/http/request-context.js";
 import { PublicSiteService, type PublicSite } from "../iam/public-site.js";
@@ -72,6 +78,8 @@ export class PublicCatalogService {
     @Inject(DocumentGrantsService) private readonly grants: DocumentGrantsService,
     @Inject(ImageProcessingGate) private readonly gate: ImageProcessingGate,
     @Inject(MemberAccessService) private readonly members: MemberAccessService,
+    @Inject(MemberDownloadsService) private readonly memberDownloads: MemberDownloadsService,
+    @Inject(API_CONFIG) private readonly config: ApiConfig,
   ) {}
 
   /** Publications of the site that are live (published, listing visible, master not archived). */
@@ -478,9 +486,18 @@ export class PublicCatalogService {
    *  - LEAD_REQUIRED (DP-043, ADR-016 D5): only with a valid download grant of a lead request on
    *    this site; the revision recorded in the request, stamped for its recipient. The grant is
    *    counted and the download recorded (one transaction) before the bytes leave.
+   *    DP-466 (ADR-039 D1): a signed-in member whose membership on this site is ACTIVE downloads it
+   *    without the form (no grant needed): the pinned revision, stamped for the member.
    *  - MEMBERS_ONLY (DP-040, ADR-037 D8): only with a member session of this site whose ACTIVE
    *    membership opens the document (all member documents or a live access row); the pinned
-   *    revision, stamped for the member; the download is audited.
+   *    revision, stamped for the member.
+   *  - Every member download (DP-466/467): 404 in production while the member notice is not
+   *    approved (DP-465); 409 CONFLICT_STATE before anything is stamped while the member has not
+   *    confirmed the current member notice or the profile lacks name, company or country; then
+   *    the customer record (lead, MEMBER request, download, CRM link) is written before the bytes
+   *    leave (member-downloads.service.ts).
+   *  - DP-468: `operationKey` (the site's key of one click) makes a technical repeat of a recorded
+   *    operation a delivery without a second record; a key of another record is a 404.
    *  - INTERNAL: never (ADR-014).
    *
    * In every case the document must be shown on this site, ACTIVE, in a language public here
@@ -490,9 +507,14 @@ export class PublicCatalogService {
     ctx: RequestContext,
     rawId: string,
     grantToken?: string,
+    rawOperationKey?: string,
   ): Promise<{ data: Buffer; filename: string; sha256: string | null }> {
     if (!UUID.test(rawId)) throw new ApiError("NOT_FOUND");
     const id = rawId.toLowerCase();
+    const operationKey =
+      rawOperationKey && DOWNLOAD_OPERATION_KEY_PATTERN.test(rawOperationKey)
+        ? rawOperationKey
+        : null;
     const site = await this.sites.begin(ctx);
     await this.limits.consume([
       {
@@ -521,9 +543,19 @@ export class PublicCatalogService {
     if (access.requires === "nothing") {
       revision = shown.revision;
     } else if (access.requires === "lead_grant") {
-      grant = await this.grants.find(site, grantToken, doc.id);
-      if (!grant) throw new ApiError("NOT_FOUND");
-      revision = { ...grant.revision, sha256: null };
+      // DP-466: an ACTIVE member of this site needs no form and no grant — where member
+      // downloads are open (production: after DP-465); otherwise the visitor path applies.
+      const scope = memberNoticePublishable(this.config.deployEnv)
+        ? await this.members.scope(ctx, site.siteId)
+        : "inactive";
+      if (typeof scope !== "string") {
+        member = scope;
+        revision = shown.revision;
+      } else {
+        grant = await this.grants.find(site, grantToken, doc.id, operationKey);
+        if (!grant) throw new ApiError("NOT_FOUND");
+        revision = { ...grant.revision, sha256: null };
+      }
     } else if (access.requires === "member_session") {
       const scope = await this.members.scope(ctx, site.siteId);
       if (typeof scope === "string" || !MemberAccessService.opens(scope, doc.id)) {
@@ -533,6 +565,14 @@ export class PublicCatalogService {
       revision = shown.revision;
     } else {
       throw new ApiError("NOT_FOUND");
+    }
+    if (member) {
+      // DP-465 gate first (production), then what the customer record needs (ADR-039 D1/D3).
+      if (!memberNoticePublishable(this.config.deployEnv)) throw new ApiError("NOT_FOUND");
+      if (!member.notice) throw new ApiError("CONFLICT_STATE", [MEMBER_DOWNLOAD_NOTICE_REQUIRED]);
+      if (!member.profileComplete) {
+        throw new ApiError("CONFLICT_STATE", [MEMBER_DOWNLOAD_PROFILE_INCOMPLETE]);
+      }
     }
     const [live] = await PublicCatalogService.live(site, { productId: doc.productId });
     const snapshot = live ? parseStoredSnapshot(live.snapshot) : null;
@@ -592,15 +632,25 @@ export class PublicCatalogService {
       this.log.error(`document stamping failed (${e instanceof Error ? e.name : "unknown"})`);
       throw new ApiError("INTERNAL_ERROR");
     }
-    if (grant && !(await this.grants.consume(site, grant, out, ctx))) {
+    if (grant && !(await this.grants.consume(site, grant, out, ctx, operationKey))) {
       throw new ApiError("NOT_FOUND");
     }
     if (member) {
-      await this.members.recordDownload(ctx, site.siteId, member, {
-        documentId: doc.id,
-        revisionId: revision.id,
-        revisionNumber: revision.revisionNumber,
-      });
+      const recorded = await this.memberDownloads.record(
+        site,
+        member,
+        {
+          productId: doc.productId,
+          documentId: doc.id,
+          revisionId: revision.id,
+          revisionNumber: revision.revisionNumber,
+          policy: doc.accessPolicy === "MEMBERS_ONLY" ? "MEMBERS_ONLY" : "LEAD_REQUIRED",
+        },
+        out,
+        ctx,
+        operationKey,
+      );
+      if (recorded.kind === "foreign") throw new ApiError("NOT_FOUND");
     }
     const type = doc.type.toLowerCase();
     return {

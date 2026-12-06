@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
-import { COUNTRY_CODES, MEMBER_PRIVACY_NOTICE_VERSION } from "@dream/contracts";
+import { COUNTRY_CODES, MEMBER_PRIVACY_NOTICE_TEXT, MEMBER_PRIVACY_NOTICE_VERSION } from "@dream/contracts";
 import { MemberFallback, MemberFrame, memberMetadata } from "@/components/member/member-frame";
 import { RegisterForm } from "@/components/member/member-forms";
 import { privacyLocale } from "@/lib/catalog-locale";
@@ -44,6 +44,8 @@ async function Register({ locale }: { locale: RouteLocale }) {
       countries={countryOptions(locale, COUNTRY_CODES)}
       privacy={{
         version: MEMBER_PRIVACY_NOTICE_VERSION,
+        // DP-466 (ADR-039 D3): the one source of the member notice (not a UI text the site edits).
+        text: MEMBER_PRIVACY_NOTICE_TEXT[memberLocale(locale)],
         href: privacy && privacy.gate.publish ? privacyPolicyHref(locale, privacy.locales) : null,
       }}
       signInHref={localizeHref(locale, "/account/sign-in")}

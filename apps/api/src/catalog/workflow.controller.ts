@@ -168,16 +168,19 @@ export class PublicCatalogController {
   /**
    * PM-5: the pinned revision of a PUBLIC document, as an attachment. DP-043: a LEAD_REQUIRED
    * document with the site server's download grant header, stamped for its recipient. DP-040: a
-   * MEMBERS_ONLY document with the member session cookie, stamped for the member.
+   * MEMBERS_ONLY document with the member session cookie, stamped for the member. DP-466: a
+   * LEAD_REQUIRED document also with the session cookie of an ACTIVE member (no grant).
    */
   @Get("documents/:id/file")
   async documentFile(
     @Ctx() ctx: RequestContext,
     @Param("id") id: string,
     @Headers("x-dp-download-grant") grant: string | undefined,
+    @Headers("x-dp-download-op") operationKey: string | undefined,
     @Res() res: ServerResponse,
   ): Promise<void> {
-    const file = await this.catalog.documentFile(ctx, id, grant);
+    // DP-468: the site's key of this download operation (DOWNLOAD_OPERATION_HEADER).
+    const file = await this.catalog.documentFile(ctx, id, grant, operationKey);
     res.statusCode = 200;
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Length", String(file.data.length));

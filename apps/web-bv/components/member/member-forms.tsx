@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 
 import type { MemberUi } from "@/lib/i18n";
@@ -238,7 +239,7 @@ export function RegisterForm({
   ui: MemberUi;
   locale: Locale;
   countries: { code: string; name: string }[];
-  privacy: { version: string; href: string | null };
+  privacy: { version: string; text: string; href: string | null };
   signInHref: string;
 }) {
   const { state, setState, invalid, sending } = useForm();
@@ -261,6 +262,8 @@ export function RegisterForm({
         locale: text("locale") === "nl" ? "nl" : "en",
         privacyNoticeAccepted: data.get("privacy") === "on",
         privacyNoticeVersion: privacy.version,
+        // DP-466: the language of the notice text shown (the page), for the evidence (ADR-039 D3).
+        privacyNoticeLocale: locale,
       });
       if (a.status === 202) {
         setEmail(text("email"));
@@ -320,7 +323,7 @@ export function RegisterForm({
           </Field>
           <div className="tp-contact-notice tp-contact-field-wide" role="group" aria-labelledby="register-privacy">
             <p id="register-privacy" className="tp-contact-notice-title">{ui.privacyLegend}</p>
-            <p>{ui.privacyText}</p>
+            <p>{privacy.text}</p>
             {privacy.href ? (
               <a href={privacy.href} className="tp-contact-inline-link">{ui.readPrivacyPolicy}</a>
             ) : null}
@@ -640,5 +643,80 @@ export function SignOutButton({ ui, after }: { ui: MemberUi; after: string }) {
     >
       {ui.signOut}
     </button>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * DP-466 (ADR-039 D3): the member confirms the member privacy notice once — on the account page
+ * or on a document page — never per download. The text is contracts' MEMBER_PRIVACY_NOTICE_TEXT
+ * of the page's language (the API stores its version, language and SHA-256); a confirmed member
+ * sees the page again with downloads open.
+ */
+export function MemberNoticeForm({
+  ui,
+  locale,
+  notice,
+  source,
+}: {
+  ui: MemberUi;
+  locale: Locale;
+  notice: { version: string; text: string };
+  source: "ACCOUNT_PAGE" | "DOCUMENT_PAGE";
+}) {
+  const router = useRouter();
+  const { state, setState, invalid, sending } = useForm();
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (new FormData(event.currentTarget).get("notice") !== "on") {
+      setState({ kind: "error", message: ui.checkFields, fields: ["notice"] });
+      return;
+    }
+    setState({ kind: "sending" });
+    try {
+      const a = await post("privacy-notice", { version: notice.version, locale, source });
+      if (a.status === 204) {
+        setState({ kind: "done" });
+        router.refresh();
+        return;
+      }
+      setState({ kind: "error", message: problem(ui, locale, a), fields: invalidFields(a) });
+    } catch {
+      setState({ kind: "error", message: ui.noConnection, fields: [] });
+    }
+  }
+
+  if (state.kind === "done") {
+    return (
+      <p className="tp-contact-form-note" role="status">
+        {ui.noticeConfirmed}
+      </p>
+    );
+  }
+  return (
+    <form
+      className="tp-contact-notice member-notice"
+      onSubmit={onSubmit}
+      aria-labelledby={`member-notice-${source}`}
+      aria-describedby={state.kind === "error" ? `member-notice-error-${source}` : undefined}
+    >
+      <fieldset disabled={sending}>
+        <p id={`member-notice-${source}`} className="tp-contact-notice-title">
+          {ui.noticeTitle}
+        </p>
+        <p>{notice.text}</p>
+        <p className="member-hint">{ui.noticeIntro}</p>
+        <label className="member-check">
+          <input name="notice" type="checkbox" required aria-invalid={invalid("notice")} />
+          <span>{ui.noticeAccept}</span>
+        </label>
+        <button type="submit" className="tp-button tp-contact-submit">
+          {sending ? ui.sending : ui.noticeConfirm}
+        </button>
+      </fieldset>
+      <ErrorNote id={`member-notice-error-${source}`} state={state} />
+    </form>
   );
 }

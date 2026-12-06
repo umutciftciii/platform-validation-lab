@@ -32,6 +32,7 @@ import {
 } from "@dream/contracts";
 
 import { DEFAULT_LOCALE } from "@/lib/locale-routing";
+import { memberDownloadBlock } from "./member-paths.ts";
 
 const KEY = /^[A-Za-z0-9_-]{43,}$/;
 
@@ -225,6 +226,15 @@ export async function documentResponse(
       headers: { "Cache-Control": "no-store", "Retry-After": res.headers.get("retry-after") ?? "60" },
     });
   }
+  if (res?.status === 409) {
+    // DP-466: an ACTIVE member who has not confirmed the member notice or whose profile lacks
+    // what the customer record needs; the download route sends the member to the account page.
+    const block = memberDownloadBlock(await res.json().catch(() => null));
+    return new Response("Not available", {
+      status: block ? 409 : 502,
+      headers: { "Cache-Control": "no-store", ...(block ? { [MEMBER_BLOCK_HEADER]: block } : {}) },
+    });
+  }
   if (!res || res.status !== 200 || res.headers.get("content-type") !== "application/pdf") {
     await res?.arrayBuffer().catch(() => undefined);
     return new Response("Not found", {
@@ -246,6 +256,9 @@ export async function documentResponse(
     },
   });
 }
+
+/** DP-466: the reason of a refused member download, between documentResponse and its route. */
+export const MEMBER_BLOCK_HEADER = "X-DP-Member-Block";
 
 /** Download URL on this site (the browser never talks to the API). */
 export const documentHref = (id: string) => `/product-documents/${id}`;

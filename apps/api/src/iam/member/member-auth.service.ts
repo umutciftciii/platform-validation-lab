@@ -21,8 +21,11 @@
  */
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
+  MEMBER_PRIVACY_NOTICE_VERSION,
   MEMBER_UNVERIFIED_DETAIL,
   MemberEmailRequestSchema,
+  MemberNoticeAcknowledgeRequestSchema,
+  memberNoticePublishable,
   MemberLoginRequestSchema,
   MemberPasswordChangeRequestSchema,
   MemberPasswordResetRequestSchema,
@@ -70,6 +73,11 @@ import {
   type SiteApp,
 } from "./sessions.js";
 import { findLiveMemberToken, issueMemberToken, memberLink } from "./tokens.js";
+import {
+  currentNoticeAcknowledgement,
+  memberProfileComplete,
+  recordNoticeAcknowledgement,
+} from "./member-notice.js";
 
 export interface MemberResult<T> {
   body: T;
@@ -255,6 +263,20 @@ export class MemberAuthService {
             select: MEMBERSHIP_SELECT,
           });
           membership = row as MembershipRow;
+        }
+        // DP-466 (ADR-039 D3): the current notice confirmed with the registration is its evidence
+        // (an older version sent by a stale page is not: the member confirms once later).
+        if (
+          req.privacyNoticeVersion === MEMBER_PRIVACY_NOTICE_VERSION &&
+          memberNoticePublishable(this.config.deployEnv)
+        ) {
+          await recordNoticeAcknowledgement(tx, {
+            membershipId: membership.id,
+            siteId,
+            locale: req.privacyNoticeLocale ?? req.locale,
+            source: "REGISTRATION",
+            requestId: ctx.requestId,
+          });
         }
         const issued = await issueMemberToken(tx, {
           userId: user.id,
@@ -566,7 +588,8 @@ export class MemberAuthService {
         metadata: { ipPrefix: ctx.ipPrefix },
         requestId: ctx.requestId,
       });
-      return { session, body: this.sessionBody(u, m) };
+      const ack = await currentNoticeAcknowledgement(tx, m.id);
+      return { session, body: this.sessionBody(u, m, ack !== null) };
     });
     return {
       body: opened.body,
@@ -607,6 +630,7 @@ export class MemberAuthService {
   private sessionBody(
     user: { email: string; displayName: string | null },
     m: MembershipRow,
+    noticeAcknowledged: boolean,
   ): MemberSessionResponse {
     return {
       member: {
@@ -622,31 +646,84 @@ export class MemberAuthService {
         activatedAt: m.activatedAt?.toISOString() ?? null,
       },
       access: m.status === "ACTIVE",
+      downloads: {
+        open: memberNoticePublishable(this.config.deployEnv),
+        noticeVersion: MEMBER_PRIVACY_NOTICE_VERSION,
+        noticeAcknowledged,
+        profileComplete: memberProfileComplete(user.displayName, m),
+      },
     };
   }
 
   /** The member session of this request with its membership (in the member's own context). */
   private async current(
     ctx: RequestContext,
-  ): Promise<{ s: ActiveMemberSession; m: MembershipRow; siteId: string }> {
+  ): Promise<{ s: ActiveMemberSession; m: MembershipRow; siteId: string; acknowledged: boolean }> {
     const { siteId } = await this.site(ctx);
     const s = await this.sessions.require(ctx, siteId);
-    const m = await this.prisma.$transaction(async (tx) => {
+    const found = await this.prisma.$transaction(async (tx) => {
       await setMemberContext(tx, { kind: "member", sessionToken: s.token });
-      return this.membershipFor(tx, s.userId, siteId);
+      const m = await this.membershipFor(tx, s.userId, siteId);
+      return m
+        ? { m, acknowledged: (await currentNoticeAcknowledgement(tx, m.id)) !== null }
+        : null;
     });
-    if (!m) throw memberSessionRequired();
-    return { s, m, siteId };
+    if (!found) throw memberSessionRequired();
+    return { s, m: found.m, siteId, acknowledged: found.acknowledged };
   }
 
   async session(ctx: RequestContext): Promise<MemberSessionResponse> {
-    const { s, m } = await this.current(ctx);
-    return this.sessionBody(s.user, m);
+    const { s, m, acknowledged } = await this.current(ctx);
+    return this.sessionBody(s.user, m, acknowledged);
+  }
+
+  /**
+   * DP-466 (ADR-039 D3): the member confirms the current member notice (once; a repeat writes
+   * nothing). 409 CONFLICT_STATE `version/stale` for an older version (the page was stale); 404
+   * in production while the notice is not approved (DP-465). Any membership status may confirm.
+   */
+  async acknowledgeNotice(ctx: RequestContext, body: unknown): Promise<void> {
+    const req = parseBody(MemberNoticeAcknowledgeRequestSchema, body);
+    if (!memberNoticePublishable(this.config.deployEnv)) throw new ApiError("NOT_FOUND");
+    if (req.version !== MEMBER_PRIVACY_NOTICE_VERSION) {
+      throw new ApiError("CONFLICT_STATE", [{ path: "version", rule: "stale" }]);
+    }
+    const { s, m, siteId } = await this.current(ctx);
+    const write = () =>
+      this.prisma.$transaction(async (tx) => {
+        await setMemberContext(tx, { kind: "member", sessionToken: s.token });
+        const written = await recordNoticeAcknowledgement(tx, {
+          membershipId: m.id,
+          siteId,
+          locale: req.locale,
+          source: req.source,
+          requestId: ctx.requestId,
+        });
+        if (written) {
+          await writeAudit(tx, {
+            actorType: "SYSTEM",
+            action: "member.notice_acknowledged",
+            resourceType: "customer_membership",
+            resourceId: m.id,
+            scopeType: "SITE",
+            siteId,
+            outcome: "SUCCESS",
+            metadata: { version: `${req.version}.${req.locale}`, source: req.source },
+            requestId: ctx.requestId,
+          });
+        }
+      });
+    try {
+      await write();
+    } catch (e) {
+      // Two confirmations at once: the other one stored it.
+      if (!isUniqueViolation(e)) throw e;
+    }
   }
 
   async updateProfile(ctx: RequestContext, body: unknown): Promise<MemberSessionResponse> {
     const req = parseBody(MemberProfileUpdateRequestSchema, body);
-    const { s, m, siteId } = await this.current(ctx);
+    const { s, m, siteId, acknowledged } = await this.current(ctx);
     return this.prisma.$transaction(async (tx) => {
       const u = await tx.user.update({
         where: { id: s.userId },
@@ -680,7 +757,7 @@ export class MemberAuthService {
         metadata: { fields: changed },
         requestId: ctx.requestId,
       });
-      return this.sessionBody(u, updated);
+      return this.sessionBody(u, updated, acknowledged);
     });
   }
 

@@ -33,6 +33,7 @@ const TONE: Record<CrmTimelineType, PillTone> = {
   NOTE: "neutral",
   FORM_MESSAGE: "amber",
   DOCUMENT_REQUEST: "amber",
+  DOCUMENT_DOWNLOAD: "amber",
   STATUS_CHANGE: "neutral",
   OWNER_CHANGE: "neutral",
   RELATION_CHANGE: "neutral",
@@ -104,6 +105,12 @@ function headline(e: CrmTimelineItem, t: Translate): string {
       return e.fromCompany
         ? t("crm.timeline.personLeft", { person, company: e.fromCompany.name })
         : t("crm.timeline.personRemoved", { person });
+    // DP-467 (ADR-039 D4): linked by the database from a member's verified e-mail.
+    case "LEAD_PERSON_AUTO":
+      return t("crm.timeline.leadAutoLinked", {
+        lead,
+        person: e.toPerson?.displayName ?? t("crm.timeline.unnamedPerson"),
+      });
     case "LEAD_PERSON":
       return e.toPerson
         ? t("crm.timeline.leadJoined", {
@@ -119,6 +126,9 @@ function headline(e: CrmTimelineItem, t: Translate): string {
   }
   if (e.type === "DOCUMENT_REQUEST") {
     return t("crm.timeline.requested", { title: e.document?.title || "—" });
+  }
+  if (e.type === "DOCUMENT_DOWNLOAD") {
+    return t("crm.timeline.downloaded", { title: e.document?.title || "—" });
   }
   if (e.subject) return e.subject;
   if (e.body) return excerpt(e.body);
@@ -170,7 +180,9 @@ export function TimelineEntry({
             {t("crmEmail.timeline.possibleDuplicate")}
           </StatusPill>
         ) : null}
-        {e.type === "FORM_MESSAGE" || e.type === "DOCUMENT_REQUEST" ? (
+        {e.type === "FORM_MESSAGE" ||
+        e.type === "DOCUMENT_REQUEST" ||
+        e.type === "DOCUMENT_DOWNLOAD" ? (
           <StatusPill key="site" tone="neutral">
             {SITE_SHORT[e.siteKey]}
           </StatusPill>
@@ -185,7 +197,13 @@ export function TimelineEntry({
             ? t("crm.timeline.by", { name: e.actor.displayName })
             : e.mail
               ? t("crmEmail.timeline.synced")
-              : t("crm.timeline.visitor")}
+              : e.event === "LEAD_PERSON_AUTO"
+                ? t("crm.timeline.automatic")
+                : e.download
+                  ? e.download.channel === "MEMBER"
+                    ? t("crm.timeline.downloadedByMember")
+                    : t("crm.timeline.downloadedByVisitor")
+                  : t("crm.timeline.visitor")}
         </span>
         {e.mail ? (
           <span key="mail">
@@ -243,6 +261,20 @@ export function TimelineEntry({
           {t("crm.timeline.product", {
             product: [e.document.product.code, e.document.product.name].filter(Boolean).join(" · "),
           })}
+        </p>
+      ) : null}
+      {e.download ? (
+        <p key="download" className="mt-1 text-xs text-ink-2" data-download={e.download.channel}>
+          {[
+            e.download.channel === "MEMBER"
+              ? t("crm.timeline.downloadMember", { reference: e.download.reference ?? "—" })
+              : t("crm.timeline.downloadVisitor", { reference: e.download.reference ?? "—" }),
+            e.download.revisionNumber !== null
+              ? t("crm.timeline.downloadRevision", { revision: e.download.revisionNumber })
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       ) : null}
       {e.type === "NOTE" && !e.body ? (

@@ -306,6 +306,7 @@ model Site {
   // DP-039 (ADR-037): customer memberships of this site and the member document access granted.
   customerMemberships          CustomerMembership[]
   memberDocumentAccess         MemberDocumentAccess[]
+  memberNoticeAcknowledgements MemberNoticeAcknowledgement[]
 }
 
 /// A user's relation to one site. Site-scoped role assignments only count while it is ACTIVE.
@@ -1681,6 +1682,12 @@ model LeadDocumentRequest {
   /// SiteLocale). Null: stored before ML-10, read as English, never rewritten. The text versions
   /// name the same language (CHECK), so the consent language is not stored twice.
   locale                  String?  @db.VarChar(35)
+  /// DP-466 (ADR-039 D2): VISITOR — the short form, a grant follows; MEMBER — a signed-in ACTIVE
+  /// member's download (one request per download, no form, no grant, no marketing consent). The
+  /// notice evidence of a MEMBER request is the member notice the member confirmed.
+  channel                 LeadDocumentChannel @default(VISITOR)
+  /// MEMBER only: the membership of the download (same site). Cleared when the lead is anonymised.
+  membershipId            String?  @db.Uuid
 
   lead      Lead                    @relation(fields: [leadId], references: [id], onDelete: Restrict)
   site      Site                    @relation(fields: [siteId], references: [id], onDelete: Restrict)
@@ -1692,9 +1699,11 @@ model LeadDocumentRequest {
   downloads LeadDocumentDownload[]
   /// CRM-4: the staff notification of the request.
   notification LeadNotification?
+  membership   CustomerMembership? @relation(fields: [membershipId, siteId], references: [id, siteId], onDelete: Restrict)
 
   @@index([siteId, createdAt])
   @@index([leadId, createdAt])
+  @@index([membershipId, siteId])
   @@index([documentId])
   @@index([revisionId, documentId])
 }
@@ -1814,7 +1823,8 @@ model DocumentDownloadGrant {
 model LeadDocumentDownload {
   id            String   @id @default(uuid(7)) @db.Uuid
   requestId     String   @db.Uuid
-  grantId       String   @db.Uuid
+  /// The grant of a VISITOR download; null for a MEMBER download (DP-466, CHECK).
+  grantId       String?  @db.Uuid
   siteId        String   @db.Uuid
   /// Size and SHA-256 of the stamped bytes that left (they differ from the revision file). The
   /// hash is cleared when the lead is anonymised: it re-links the stamped PDF (DP-096 D-R5).
@@ -1822,11 +1832,17 @@ model LeadDocumentDownload {
   sha256        String?  @db.Char(64)
   httpRequestId String?  @db.VarChar(100)
   deliveredAt   DateTime @default(now()) @db.Timestamptz(3)
+  /// DP-466: the channel of the download (same as its request's).
+  channel       LeadDocumentChannel @default(VISITOR)
+  /// DP-468 (ADR-039 D6): the site's key of one download operation (one click). A technical repeat
+  /// with the same key is delivered again without a second row. Cleared on anonymisation.
+  operationKey  String?  @db.VarChar(64)
 
-  request LeadDocumentRequest   @relation(fields: [requestId], references: [id], onDelete: Restrict)
-  grant   DocumentDownloadGrant @relation(fields: [grantId], references: [id], onDelete: Restrict)
-  site    Site                  @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  request LeadDocumentRequest    @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  grant   DocumentDownloadGrant? @relation(fields: [grantId], references: [id], onDelete: Restrict)
+  site    Site                   @relation(fields: [siteId], references: [id], onDelete: Restrict)
 
+  @@unique([siteId, operationKey])
   @@index([requestId, deliveredAt])
   @@index([siteId, deliveredAt])
 }
@@ -2231,6 +2247,8 @@ model SiteLocale {
   /// ML-10: forms sent in this language.
   leadDocumentRequests LeadDocumentRequest[]
   leadContactMessages  LeadContactMessage[]
+  /// DP-466: member notices confirmed in this language.
+  memberNoticeAcknowledgements MemberNoticeAcknowledgement[]
   /// NL-1: AI drafts imported in this language that wait for a human review.
   translationReviewMarks TranslationReviewMark[]
   uiTexts                SiteUiText[]
@@ -3897,6 +3915,45 @@ enum CustomerMembershipStatus {
   SUSPENDED
 }
 
+/// DP-466 (ADR-039 D2): how a document request / download came in.
+enum LeadDocumentChannel {
+  VISITOR
+  MEMBER
+}
+
+/// DP-466 (ADR-039 D3): where a member confirmed the member notice.
+enum MemberNoticeSource {
+  REGISTRATION
+  DOCUMENT_PAGE
+  ACCOUNT_PAGE
+}
+
+/// DP-466 (ADR-039 D3): evidence that a member confirmed a version of the member privacy notice
+/// (append-only; one row per membership and version). The text is the contracts' member notice
+/// of `locale`; `sha256` is the hash of that exact text. A member download needs the current
+/// version; the member confirms it once, never per download. Row-level security: the membership
+/// must be visible in the context (the member's own, the registration's, or staff with
+/// membership:read); staff never write.
+model MemberNoticeAcknowledgement {
+  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  membershipId   String             @db.Uuid
+  siteId         String             @db.Uuid
+  /// `<version>.<locale>` (CHECK: names `locale`).
+  version        String             @db.VarChar(20)
+  locale         String             @db.VarChar(35)
+  sha256         String             @db.Char(64)
+  source         MemberNoticeSource
+  requestId      String?            @db.VarChar(100)
+  acknowledgedAt DateTime           @default(now()) @db.Timestamptz(3)
+
+  membership CustomerMembership @relation(fields: [membershipId, siteId], references: [id, siteId], onDelete: Restrict)
+  site       Site               @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  siteLocale SiteLocale         @relation(fields: [siteId, locale], references: [siteId, locale], onDelete: Restrict)
+
+  @@unique([membershipId, version])
+  @@index([siteId, acknowledgedAt])
+}
+
 /// A customer's membership of one public site, with the profile the customer keeps there.
 model CustomerMembership {
   id                 String                   @id @default(uuid(7)) @db.Uuid
@@ -3929,6 +3986,10 @@ model CustomerMembership {
   site           Site                   @relation(fields: [siteId], references: [id], onDelete: Restrict)
   decidedBy      User?                  @relation("CustomerMembershipDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
   documentAccess MemberDocumentAccess[]
+  /// DP-466: the member notice versions this member confirmed (evidence, append-only).
+  noticeAcknowledgements MemberNoticeAcknowledgement[]
+  /// DP-466: the member's document downloads (MEMBER requests).
+  documentRequests       LeadDocumentRequest[]
 
   @@unique([userId, siteId])
   /// Target of the document access rows' composite key (same site).

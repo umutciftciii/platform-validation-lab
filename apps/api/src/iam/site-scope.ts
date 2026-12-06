@@ -137,6 +137,8 @@ export const SITE_BOUND_MODELS: Readonly<Record<string, { nullable: boolean }>> 
   // opened to it (customer data, row-level security; reached through member-data.ts only).
   CustomerMembership: { nullable: false },
   MemberDocumentAccess: { nullable: false },
+  // DP-466 (ADR-039 D3): a member's confirmations of the member notice (evidence, one site).
+  MemberNoticeAcknowledgement: { nullable: false },
 };
 
 export interface RelationDef {
@@ -257,6 +259,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
   Site: {
     customerMemberships: { model: "CustomerMembership", list: true },
     memberDocumentAccess: { model: "MemberDocumentAccess", list: true },
+    memberNoticeAcknowledgements: { model: "MemberNoticeAcknowledgement", list: true },
     memberships: { model: "Membership", list: true },
     roleAssignments: { model: "RoleAssignment", list: true },
     moduleConfigurations: { model: "ModuleConfiguration", list: true },
@@ -606,6 +609,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     downloads: { model: "LeadDocumentDownload", list: true },
     siteLocale: { model: "SiteLocale", list: false },
     notification: { model: "LeadNotification", list: false },
+    membership: { model: "CustomerMembership", list: false },
   },
   LeadContactMessage: {
     lead: { model: "Lead", list: false },
@@ -709,6 +713,7 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     productCategoryTexts: { model: "ProductCategoryText", list: true },
     leadDocumentRequests: { model: "LeadDocumentRequest", list: true },
     leadContactMessages: { model: "LeadContactMessage", list: true },
+    memberNoticeAcknowledgements: { model: "MemberNoticeAcknowledgement", list: true },
     translationReviewMarks: { model: "TranslationReviewMark", list: true },
     uiTexts: { model: "SiteUiText", list: true },
   },
@@ -874,6 +879,13 @@ export const RELATIONS: Readonly<Record<string, Readonly<Record<string, Relation
     site: { model: "Site", list: false },
     decidedBy: { model: "User", list: false },
     documentAccess: { model: "MemberDocumentAccess", list: true },
+    noticeAcknowledgements: { model: "MemberNoticeAcknowledgement", list: true },
+    documentRequests: { model: "LeadDocumentRequest", list: true },
+  },
+  MemberNoticeAcknowledgement: {
+    membership: { model: "CustomerMembership", list: false },
+    site: { model: "Site", list: false },
+    siteLocale: { model: "SiteLocale", list: false },
   },
   MemberDocumentAccess: {
     site: { model: "Site", list: false },

@@ -16,6 +16,7 @@ import {
 } from "./lead-notification-sender.service.js";
 import { LeadNotificationSettingsService } from "./lead-notification-settings.service.js";
 import { LeadRequestsService } from "./lead-requests.service.js";
+import { MemberDownloadsService } from "./member-downloads.service.js";
 import { LegalModule } from "../legal/legal.module.js";
 import { LeadConsentsService } from "./consents.service.js";
 import { LeadRetentionReportService } from "./retention-report.service.js";
@@ -38,6 +39,7 @@ import { LeadRetentionReportService } from "./retention-report.service.js";
     AdminLeadsService,
     LeadExportService,
     DocumentGrantsService,
+    MemberDownloadsService,
     LeadRetentionReportService,
     LeadNotificationSender,
     LeadNotificationSettingsService,
@@ -46,6 +48,6 @@ import { LeadRetentionReportService } from "./retention-report.service.js";
     // Tests and operators reach the sender by name (runOnce).
     { provide: LEAD_NOTIFICATION_SENDER, useExisting: LeadNotificationSender },
   ],
-  exports: [DocumentGrantsService],
+  exports: [DocumentGrantsService, MemberDownloadsService],
 })
 export class LeadsModule {}
