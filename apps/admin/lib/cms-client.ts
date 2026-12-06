@@ -86,6 +86,31 @@ export function describePath(path: string, t: Translate = browserT()): string {
   return path;
 }
 
+/**
+ * DP-448: the explanation of one cookie-settings issue (rule named by the contract, or the cookie
+ * name's format), with the row number as shown on screen; null for any other issue.
+ */
+export function cookieIssueMessage(issue: FieldIssue, t: Translate = browserT()): string | null {
+  if (issue.path === "content.categories" && issue.rule === "necessary_required")
+    return t("content.api.cookieRules.necessaryRequired");
+  const cat = /^content\.categories\.(\d+)\.key$/.exec(issue.path);
+  if (cat && issue.rule === "duplicate")
+    return t("content.api.cookieRules.duplicateCategory", { n: Number(cat[1]) + 1 });
+  const row = /^content\.cookies\.(\d+)\.(category|name)$/.exec(issue.path);
+  if (!row) return null;
+  const n = Number(row[1]) + 1;
+  if (row[2] === "category") {
+    if (issue.rule === "category_missing")
+      return t("content.api.cookieRules.categoryMissing", { n });
+    if (issue.rule === "consent_cookie_necessary")
+      return t("content.api.cookieRules.consentNecessary", { n });
+    return null;
+  }
+  if (issue.rule === "duplicate") return t("content.api.cookieRules.duplicateCookie", { n });
+  if (issue.rule === "invalid_format") return t("content.api.cookieRules.cookieName", { n });
+  return null;
+}
+
 /** The message of a refused change in the UI language (by code; the API's text stays English). */
 export function messageForIssues(
   code: string | null,
@@ -95,6 +120,10 @@ export function messageForIssues(
   for (const i of issues) {
     const key = RULE_KEYS[`${i.path}:${i.rule}`];
     if (key) return t(`content.api.rules.${key}`);
+  }
+  for (const i of issues) {
+    const cookie = cookieIssueMessage(i, t);
+    if (cookie) return cookie;
   }
   // DP-219: a menu link names a page, product or category that is not of this site (any more).
   if (issues.some((i) => i.rule === "unknown_reference")) {

@@ -154,6 +154,7 @@ model User {
   cmsRevisionsCreated         CmsPageRevision[]
   cmsPublicationsPublished    CmsPagePublication[]         @relation("CmsPublicationPublishedBy")
   cmsPublicationsUnpublished  CmsPagePublication[]         @relation("CmsPublicationUnpublishedBy")
+  cmsUnpublishEvents          CmsPageUnpublishEvent[]
   /// DP-016 (ADR-036): media library items this user uploaded and last changed.
   cmsMediaCreated             CmsMedia[]                   @relation("CmsMediaCreatedBy")
   cmsMediaUpdated             CmsMedia[]                   @relation("CmsMediaUpdatedBy")
@@ -269,6 +270,7 @@ model Site {
   // CMS S2 (DP-017): published revisions and the current publication of each page.
   cmsPageRevisions           CmsPageRevision[]
   cmsPagePublications        CmsPagePublication[]
+  cmsPageUnpublishEvents     CmsPageUnpublishEvent[]
   // DP-016 (ADR-036): the site's media library and where its items are used.
   cmsMedia                   CmsMedia[]
   cmsMediaUsage              CmsMediaUsage[]
@@ -1970,6 +1972,8 @@ model CmsPage {
   updatedBy   User                @relation("CmsPageUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
   revisions   CmsPageRevision[]
   publication CmsPagePublication?
+  /// DP-154: every time the page was taken off the site (append-only).
+  unpublishEvents CmsPageUnpublishEvent[]
   /// ML-2: the language of the page is a language of its site.
   siteLocale        SiteLocale       @relation(fields: [siteId, locale], references: [siteId, locale], onDelete: Restrict)
   /// ML-2: the group's first page (itself for an original) and the pages of its group.
@@ -2062,6 +2066,26 @@ model CmsPagePublication {
   /// One-to-one with the page (pageId is unique on its own; the pair carries the site).
   @@unique([pageId, siteId])
   @@index([siteId, status])
+}
+
+/// DP-154: one row each time a page is taken off its site, written in the unpublish transaction
+/// (with the audit event `cms.page_unpublished`); the publication row keeps only the latest one.
+/// Append-only (trigger), read with content:read in the page history.
+model CmsPageUnpublishEvent {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  pageId          String   @db.Uuid
+  siteId          String   @db.Uuid
+  /// The revision that was live until then (null if unknown, e.g. a backfilled event without it).
+  revisionNumber  Int?
+  unpublishedById String   @db.Uuid
+  unpublishedAt   DateTime @db.Timestamptz(3)
+
+  page          CmsPage @relation(fields: [pageId, siteId], references: [id, siteId], onDelete: Restrict)
+  site          Site    @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  unpublishedBy User    @relation(fields: [unpublishedById], references: [id], onDelete: Restrict)
+
+  @@index([pageId, unpublishedAt])
+  @@index([siteId])
 }
 
 // ===========================================================================================

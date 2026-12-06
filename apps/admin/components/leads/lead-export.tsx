@@ -44,6 +44,8 @@ export function LeadExport({
   const codeId = useId();
   const separatorId = useId();
   const separatorHintId = useId();
+  const languageId = useId();
+  const languageHintId = useId();
   const [separator, setSeparator] = useState<LeadExportSeparator>(LEAD_EXPORT_DEFAULT_SEPARATOR);
   const separatorOption =
     separatorOptions.find((o) => o.value === separator) ?? separatorOptions[0];
@@ -52,13 +54,15 @@ export function LeadExport({
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // DP-261: last, so the states above keep their order.
+  const [withLanguage, setWithLanguage] = useState(false);
   const exportable = canExport && count > 0 && count <= maxRows;
 
   async function run() {
     setBusy(true);
     setError(null);
     setDone(null);
-    const res = await downloadLeadExport(query, separator, locale);
+    const res = await downloadLeadExport(query, separator, locale, withLanguage);
     setBusy(false);
     if (!res.ok) {
       if (res.stepUp) {
@@ -144,6 +148,25 @@ export function LeadExport({
       <p id={separatorHintId} className="text-xs text-ink-3">
         <span>{separatorOption?.hint}</span>
       </p>
+      <div className="flex items-start gap-2.5">
+        <input
+          id={languageId}
+          type="checkbox"
+          className="mt-0.5 size-4 shrink-0 accent-petrol"
+          checked={withLanguage}
+          disabled={busy}
+          aria-describedby={languageHintId}
+          onChange={(e) => setWithLanguage(e.target.checked)}
+        />
+        <div className="min-w-0">
+          <label htmlFor={languageId} className="text-sm font-medium text-ink">
+            <span>{t("leads.export.language.label")}</span>
+          </label>
+          <p id={languageHintId} className="text-xs text-ink-3">
+            <span>{t("leads.export.language.hint")}</span>
+          </p>
+        </div>
+      </div>
       {canExport ? null : (
         <p key="no-permission" className="text-xs text-ink-3">
           {t("leads.export.noPermission")}

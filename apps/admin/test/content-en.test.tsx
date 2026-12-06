@@ -240,7 +240,7 @@ describe("client panels in the states their props select (EN)", () => {
       [HISTORY, false, true],
       [HISTORY, true, true],
       [HISTORY, false, false],
-      [{ revisions: [] }, false, true],
+      [{ revisions: [], unpublishes: [] }, false, true],
       [null, false, true],
     ] as const)
       wrap(

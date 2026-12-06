@@ -57,6 +57,7 @@ import { ApiError, parseBody } from "../iam/http/api-error.js";
 import type { RequestContext } from "../iam/http/request-context.js";
 import type { SiteScopedClient } from "../iam/site-scope.js";
 import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
+import type { ActorMask } from "../iam/system-actor.js";
 import { mapDbError, staleVersion } from "./errors.js";
 import { lockMaster, type ScopedTx } from "./master.js";
 import {
@@ -117,7 +118,11 @@ interface UserRef {
   displayName: string | null;
 }
 const USER = { select: { id: true, displayName: true } } as const;
-const actor = (u: UserRef): Actor => ({ id: u.id, name: u.displayName ?? "Staff user" });
+// DP-111: through the request's actor mask, so the system owner reads "System".
+const actorWith =
+  (mask: ActorMask) =>
+  (u: UserRef): Actor =>
+    mask(u.id, u.displayName ?? "Staff user");
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 interface ImageRef {
@@ -274,6 +279,7 @@ export class WorkflowService {
 
   async workflow(ctx: RequestContext, rawId: string): Promise<ProductWorkflowResponse> {
     const a = await this.access.begin(ctx);
+    const actor = actorWith(await a.actorMask());
     const id = uuidOr404(rawId);
     await requireMasterRead(a, { type: "product", id });
     const readable = a.sitesWith(READ);
@@ -435,6 +441,7 @@ export class WorkflowService {
   /** Masters waiting for a review decision, oldest submission first. */
   async queue(ctx: RequestContext): Promise<ReviewQueueResponse> {
     const a = await this.access.begin(ctx);
+    const actor = actorWith(await a.actorMask());
     await requireMasterRead(a, { type: "product", id: null });
     const db = a.db({ siteIds: [], includePlatform: true });
     const where = { status: "IN_REVIEW" as const };

@@ -28,6 +28,7 @@ import { dateTimeFormat } from "../../lib/i18n/format";
 import { useAdminLocale, useT } from "../i18n/locale-provider";
 import { Icon } from "../icons";
 import { buttonStyles, cx, StatusPill, type PillTone } from "../ui";
+import { useUnsavedChanges } from "./product-tabs";
 import { revisionHref } from "./document-manager";
 import { useNotice } from "./notices";
 import { Field, FIELD, FormMessage, SITE_SHORT, TEXTAREA } from "./parts";
@@ -89,6 +90,7 @@ export function CrossReferenceManager({
   const [items, setItems] = useState(initial);
   const [adding, setAdding] = useState(false);
   const notify = useNotice();
+  const router = useRouter();
   const t = useT();
 
   const replace = (x: ProductCrossReference, message: string) => {
@@ -97,6 +99,8 @@ export function CrossReferenceManager({
       return found ? list.map((i) => (i.id === x.id ? x : i)) : [...list, x];
     });
     notify?.(message, "success");
+    // DP-092: the page's counts (the "n active" line) are server figures; read them again.
+    router.refresh();
   };
 
   const live = items.filter((i) => i.status !== "REMOVED");
@@ -210,6 +214,8 @@ function AddForm({
   const [comparison, setComparison] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // DP-188: a chosen product or typed text marks the tab and asks before leaving the page.
+  useUnsavedChanges(picked !== null || description.trim() !== "" || comparison.trim() !== "");
 
   useEffect(() => {
     const term = q.trim();
@@ -373,6 +379,28 @@ function AddForm({
 
 // --- one cross-reference --------------------------------------------------------------------
 
+/**
+ * DP-188: whether an open cross-reference form holds text that is not saved yet. Closed forms
+ * never count, even if their fields still hold an earlier draft.
+ */
+export function xrefDraftDirty(
+  mode: "view" | "edit" | "request" | "reason",
+  x: Pick<ProductCrossReference, "description" | "comparison">,
+  draft: { description: string; comparison: string; comment: string },
+): boolean {
+  const comparisonChanged = draft.comparison !== (x.comparison ?? "");
+  switch (mode) {
+    case "edit":
+      return draft.description !== (x.description ?? "") || comparisonChanged;
+    case "request":
+      return comparisonChanged || draft.comment.trim() !== "";
+    case "reason":
+      return draft.comment.trim() !== "";
+    default:
+      return false;
+  }
+}
+
 type Mode =
   | { kind: "view" }
   | { kind: "edit" }
@@ -403,6 +431,8 @@ function XrefCard({
   const [comparison, setComparison] = useState(x.comparison ?? "");
   const [source, setSource] = useState(sources[0]?.revisionId ?? "");
   const [comment, setComment] = useState("");
+  // DP-188: an open form with typed changes marks the tab and asks before leaving the page.
+  useUnsavedChanges(xrefDraftDirty(mode.kind, x, { description, comparison, comment }));
   const v = x.verification;
   const removed = x.status === "REMOVED";
 

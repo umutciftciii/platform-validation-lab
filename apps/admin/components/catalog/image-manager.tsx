@@ -15,6 +15,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
 import { callCatalog } from "../../lib/catalog-client";
 import { formatBytes } from "../../lib/catalog-view";
+import { formHasChanges } from "../../lib/product-tabs";
 import { createTranslator } from "../../lib/i18n/translate";
 import type { Translate } from "../../lib/i18n/types";
 import { useAdminLocale, useT } from "../i18n/locale-provider";
@@ -22,6 +23,7 @@ import { Icon } from "../icons";
 import { buttonStyles, cx, EmptyState, Spinner, StatusPill } from "../ui";
 import { FIELD } from "./parts";
 import { useNotice } from "./notices";
+import { useUnsavedChanges } from "./product-tabs";
 
 interface Upload {
   id: number;
@@ -112,9 +114,21 @@ export function ImageManager({
   const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
+  // DP-188: images whose alt text was typed but not saved; they mark the tab and keep the
+  // manager mounted when the page reads its data again.
+  const [unsavedAlt, setUnsavedAlt] = useState<ReadonlySet<string>>(new Set());
+  const markAlt = (id: string, changed: boolean) =>
+    setUnsavedAlt((prev) => {
+      if (prev.has(id) === changed) return prev;
+      const next = new Set(prev);
+      if (changed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const seq = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const editable = canEdit && !archived;
+  useUnsavedChanges(editable && [...unsavedAlt].some((id) => images.some((i) => i.id === id)));
   const cover = images.find((i) => i.isCover) ?? null;
 
   function patchUpload(id: number, patch: Partial<Upload>) {
@@ -277,7 +291,10 @@ export function ImageManager({
           altText,
           version: img.version,
         }),
-      (d) => setImages((list) => list.map((i) => (i.id === img.id ? d.image : i))),
+      (d) => {
+        setImages((list) => list.map((i) => (i.id === img.id ? d.image : i)));
+        markAlt(img.id, false);
+      },
       t("catalog.media.images.notices.altSaved"),
     );
   }
@@ -461,7 +478,11 @@ export function ImageManager({
                   {img.width}×{img.height} · {formatBytes(img.byteSize, locale)} ·{" "}
                   {img.mimeType.replace("image/", "").toUpperCase()}
                 </p>
-                <form onSubmit={(e) => saveAlt(e, img)} className="flex gap-2">
+                <form
+                  onSubmit={(e) => saveAlt(e, img)}
+                  onInput={(e) => markAlt(img.id, formHasChanges(e.currentTarget))}
+                  className="flex gap-2"
+                >
                   <label className="min-w-0 flex-1">
                     <span className="sr-only">
                       {t("catalog.media.images.altLabel", { number: index + 1 })}

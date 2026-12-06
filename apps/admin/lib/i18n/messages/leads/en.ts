@@ -285,6 +285,11 @@ export const leads = {
         hint: "For Excel with English settings, Google Sheets and other tools.",
       },
     },
+    /** DP-261: the optional last column (`columns=v2`); the file is unchanged without it. */
+    language: {
+      label: "Add a Language column",
+      hint: "The language of each lead's newest form, as the last column. Empty when it was not recorded (forms before multilingual sites).",
+    },
     buttonTitle: "Download the filtered leads as a CSV file",
     needsPermission: "Needs the lead export permission",
     busy: "Exporting…",
@@ -306,6 +311,7 @@ export const leads = {
       /** Appended to every API refusal: support finds the request by its id. */
       ref: " (HTTP {status}, {code}, request {requestId})",
       separator: "Choose a separator: semicolon (;) or comma (,).",
+      columns: "The column choice was not accepted. Reload the page and try again.",
       forbidden:
         "You may not export these leads. Exporting needs the lead export permission (customer-data officer or platform administrator) on every selected site.",
       session: "Your session has ended. Sign in again.",

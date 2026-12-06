@@ -49,6 +49,7 @@ import {
   FOOTER,
   FOOTER_CONTENT,
   HISTORY,
+  HISTORY_UNPUBLISHED,
   HOME,
   LOCALES,
   MENU_TARGETS,
@@ -347,7 +348,14 @@ describe("Content in Turkish: every screen and state", () => {
             version={4}
             dirty={false}
             canEdit
-            history={{ revisions: [] }}
+            history={{ revisions: [], unpublishes: [] }}
+          />
+          <HistoryPanel
+            pageId={HOME}
+            version={4}
+            dirty={false}
+            canEdit
+            history={HISTORY_UNPUBLISHED as never}
           />
         </>
       ),

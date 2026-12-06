@@ -39,7 +39,8 @@ function approved(html: string): string {
 
 describe("CRM-5: EN renders of the Leads area changed only where approved", () => {
   const before = load("crm5-en", "leads-en");
-  const after = load("catalog-en", "leads-en");
+  // A1.1 recorded leads-en again; the recording it replaced is kept in fixtures/a11-en.
+  const after = load("a11-en", "leads-en");
 
   it("keeps every render and changes only the notification texts and the Open filter", () => {
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());

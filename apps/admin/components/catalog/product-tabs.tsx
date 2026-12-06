@@ -50,7 +50,9 @@ interface TabsState {
 
 const TabsContext = createContext<TabsState | null>(null);
 const PanelContext = createContext<ProductTabId | null>(null);
-const KeepContext = createContext<((unsaved: boolean) => void) | null>(null);
+// DP-188: one entry per form, so several forms inside one `KeepUnsaved` (cards of a list) each
+// count; the children stay mounted while any of them has unsaved changes.
+const KeepContext = createContext<((id: string, unsaved: boolean) => void) | null>(null);
 
 const tabDomId = (base: string, tab: ProductTabId) => `${base}-tab-${tab}`;
 const panelDomId = (tab: ProductTabId) => `product-tab-${tab}`;
@@ -320,9 +322,10 @@ export function useUnsavedChanges(unsaved: boolean): void {
   const setUnsaved = tabs?.setUnsaved;
   useEffect(() => {
     setUnsaved?.(id, tab, unsaved);
-    keep?.(unsaved);
+    keep?.(id, unsaved);
   }, [setUnsaved, keep, id, tab, unsaved]);
   useEffect(() => () => setUnsaved?.(id, tab, false), [setUnsaved, id, tab]);
+  useEffect(() => () => keep?.(id, false), [keep, id]);
 }
 
 /**
@@ -330,9 +333,20 @@ export function useUnsavedChanges(unsaved: boolean): void {
  * unsaved changes: then they stay mounted with the new props, and remount once they are clean.
  */
 export function KeepUnsaved({ resetKey, children }: { resetKey: string; children: ReactNode }) {
-  const [unsaved, setUnsaved] = useState(false);
+  const [dirty, setDirty] = useState<ReadonlySet<string>>(new Set());
+  const setUnsaved = useCallback(
+    (id: string, unsaved: boolean) =>
+      setDirty((prev) => {
+        if (prev.has(id) === unsaved) return prev;
+        const next = new Set(prev);
+        if (unsaved) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    [],
+  );
   const [key, setKey] = useState(resetKey);
-  if (key !== resetKey && !unsaved) setKey(resetKey);
+  if (key !== resetKey && dirty.size === 0) setKey(resetKey);
   return (
     <KeepContext.Provider value={setUnsaved}>
       <KeepChild key={key}>{children}</KeepChild>

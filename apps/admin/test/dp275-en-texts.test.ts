@@ -24,6 +24,7 @@ import { DP016_CHANGED, dp016Added } from "./support/dp016-texts";
 import { mediaFinalAdded } from "./support/media-final-texts";
 import { dp039Added } from "./support/dp039-texts";
 import { dp464Added } from "./support/dp464-texts";
+import { a11Added } from "./support/a11-texts";
 import { en } from "../lib/i18n/messages/en";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -67,6 +68,8 @@ function leaves(tree: Tree, prefix = ""): Record<string, string> {
  */
 /** COM-1: the render recordings it replaced (kept in fixtures/com1-en, see com1-en-texts). */
 const COM1_REPLACED: readonly string[] = ["seo-en", "content-en"];
+/** A1.1: the render recordings it replaced (kept in fixtures/a11-en, see a11-en-texts). */
+const A11_REPLACED: readonly string[] = ["company-review-en", "company-review-render"];
 
 const COM1_CHANGED: Readonly<Record<string, string>> = {
   "seo.overview.description":
@@ -321,6 +324,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     expect(Object.keys(before).filter(dp039Added)).toEqual([]);
     // DP-464 (ADR-038) adds the "Members only" switch of a specification value.
     expect(Object.keys(before).filter(dp464Added)).toEqual([]);
+    // A1.1 (DP-448, DP-261, DP-154) adds new messages only.
+    expect(Object.keys(before).filter(a11Added)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -345,7 +350,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !dp016Added(k) &&
           !mediaFinalAdded(k) &&
           !dp039Added(k) &&
-          !dp464Added(k),
+          !dp464Added(k) &&
+          !a11Added(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",
@@ -395,7 +401,14 @@ describe("DP-270/272/275: EN renders changed only where approved", () => {
     it(file, () => {
       const before = load("dp275-en", file);
       // COM-1 recorded seo-en and content-en again; the recording it replaced is the DP-275 one.
-      const after = load(COM1_REPLACED.includes(file) ? "com1-en" : "catalog-en", file);
+      const after = load(
+        COM1_REPLACED.includes(file)
+          ? "com1-en"
+          : A11_REPLACED.includes(file)
+            ? "a11-en"
+            : "catalog-en",
+        file,
+      );
       expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
       let changed = 0;
       let splits = 0;

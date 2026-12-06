@@ -8,6 +8,7 @@ import {
   ProductSpecsResponseSchema,
   ProposalContextResponseSchema,
   ProposalResponseSchema,
+  ProposalStatusSchema,
   type ReviewItemKind,
 } from "@dream/contracts";
 import { PageHeader } from "../../../../components/catalog/parts";
@@ -39,11 +40,15 @@ import { EmptyState, ErrorState, Panel } from "../../../../components/ui";
 import { getAdminLocale, getTranslator } from "../../../../lib/i18n/server";
 import {
   canOpenCompanyReview,
-  COMPANY_REVIEW_PATH,
   decisionBlockedText,
   statusHint,
 } from "../../../../lib/proposals-view";
-import { parseReviewTab, reviewAttention } from "../../../../lib/review-tabs";
+import {
+  parseReviewTab,
+  readReviewFilters,
+  reviewAttention,
+  reviewListHref,
+} from "../../../../lib/review-tabs";
 import { serverRead } from "../../../../lib/server-api";
 import { requireStaffSession } from "../../../../lib/server-session";
 
@@ -78,8 +83,10 @@ export default async function CompanyReviewProductPage({
   ]);
   if (!UUID.test(id)) notFound();
   const site = typeof query["site"] === "string" ? query["site"] : undefined;
+  // DP-190: the list's search, category and status filters go back with "All proposals".
+  const filters = readReviewFilters(query, ProposalStatusSchema.options);
   const back = {
-    href: `${COMPANY_REVIEW_PATH}${site ? `?site=${encodeURIComponent(site)}` : ""}`,
+    href: reviewListHref(site, filters),
     label: t("companyReview.allProposals"),
   };
   // RBAC-1a fix: the screen's rule (review or edit on a site) before any proposal is read.
@@ -154,6 +161,7 @@ export default async function CompanyReviewProductPage({
       <ReviewTabs
         proposalId={proposal.id}
         site={site}
+        filters={filters}
         initialTab={tab}
         badges={{
           verification: {

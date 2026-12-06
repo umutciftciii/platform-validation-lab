@@ -220,6 +220,10 @@ export const editor = {
     restore: "Restore into draft",
     saveFirst: "Save the draft before restoring a revision.",
     restored: "Revision {n} restored into the draft. Publish to show it.",
+    /** DP-154: an unpublish event between the revisions. */
+    unpublished: "Taken off the site",
+    unpublishedMeta: "{date} by {name}",
+    unpublishedRevision: "Revision {n} was live until then.",
   },
   /** components/cms/translation-tabs.tsx TranslationTabs, TranslationSummary, MenuLinkWarnings. */
   translationTabs: {

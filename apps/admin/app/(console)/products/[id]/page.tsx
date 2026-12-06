@@ -550,15 +550,16 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
               }
             >
               {xrefs.ok ? (
-                <CrossReferenceManager
-                  key={xrefItems.map((x) => `${x.id}:${x.version}`).join(",")}
-                  productId={product.id}
-                  items={xrefItems}
-                  canEdit={xrefs.data.canEdit}
-                  canApprove={xrefs.data.canApprove}
-                  productArchived={archived}
-                  sources={xrefSources}
-                />
+                <KeepUnsaved resetKey={xrefItems.map((x) => `${x.id}:${x.version}`).join(",")}>
+                  <CrossReferenceManager
+                    productId={product.id}
+                    items={xrefItems}
+                    canEdit={xrefs.data.canEdit}
+                    canApprove={xrefs.data.canApprove}
+                    productArchived={archived}
+                    sources={xrefSources}
+                  />
+                </KeepUnsaved>
               ) : (
                 <ErrorState title={t("catalog.detail.page.xrefs.loadError")}>
                   {t("catalog.detail.page.tryAgain")}
@@ -614,13 +615,16 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
               description={t("catalog.detail.page.images.description")}
             >
               {images.ok ? (
-                <ImageManager
-                  key={imageItems.map((i) => `${i.id}:${i.version}:${i.sortOrder}`).join(",")}
-                  productId={product.id}
-                  initial={imageItems}
-                  canEdit={canEditMaster}
-                  archived={archived}
-                />
+                <KeepUnsaved
+                  resetKey={imageItems.map((i) => `${i.id}:${i.version}:${i.sortOrder}`).join(",")}
+                >
+                  <ImageManager
+                    productId={product.id}
+                    initial={imageItems}
+                    canEdit={canEditMaster}
+                    archived={archived}
+                  />
+                </KeepUnsaved>
               ) : (
                 <ErrorState title={t("catalog.detail.page.images.loadError")}>
                   {t("catalog.detail.page.tryAgain")}
@@ -635,14 +639,15 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
               description={t("catalog.detail.page.documents.description")}
             >
               {documents.ok ? (
-                <DocumentManager
-                  key={documentItems.map((d) => `${d.id}:${d.version}`).join(",")}
-                  productId={product.id}
-                  initial={documentItems}
-                  canEdit={documents.data.canEdit}
-                  productArchived={archived}
-                  languages={documents.data.languages}
-                />
+                <KeepUnsaved resetKey={documentItems.map((d) => `${d.id}:${d.version}`).join(",")}>
+                  <DocumentManager
+                    productId={product.id}
+                    initial={documentItems}
+                    canEdit={documents.data.canEdit}
+                    productArchived={archived}
+                    languages={documents.data.languages}
+                  />
+                </KeepUnsaved>
               ) : (
                 <ErrorState title={t("catalog.detail.page.documents.loadError")}>
                   {t("catalog.detail.page.tryAgain")}

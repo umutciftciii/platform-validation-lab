@@ -985,6 +985,24 @@ export type LeadExportSeparator = z.infer<typeof LeadExportSeparatorSchema>;
 export const LEAD_EXPORT_DEFAULT_SEPARATOR: LeadExportSeparator = ";";
 export const LEAD_EXPORT_SEPARATOR_PARAM = "separator";
 
+/**
+ * DP-261: the column set of the file, query parameter `columns` of LEAD_EXPORT_PATH. Absent or
+ * `v1`: exactly LEAD_EXPORT_COLUMNS (the DP-227/DP-229 file, byte for byte). `v2`: the same
+ * columns plus "Language" at the end — the language tag of the lead's newest form submission
+ * (contact message or document request); empty when it was not recorded (before ML-10). Any
+ * other value, an empty one included, is a 400 (`columns` / `invalid`).
+ */
+export const LEAD_EXPORT_COLUMN_SETS = ["v1", "v2"] as const;
+export const LeadExportColumnSetSchema = z.enum(LEAD_EXPORT_COLUMN_SETS);
+export type LeadExportColumnSet = z.infer<typeof LeadExportColumnSetSchema>;
+export const LEAD_EXPORT_DEFAULT_COLUMN_SET: LeadExportColumnSet = "v1";
+export const LEAD_EXPORT_COLUMNS_PARAM = "columns";
+export const LEAD_EXPORT_COLUMNS_V2 = [...LEAD_EXPORT_COLUMNS, "Language"] as const;
+/** The header of one column set. */
+export function leadExportColumns(set: LeadExportColumnSet): readonly string[] {
+  return set === "v2" ? LEAD_EXPORT_COLUMNS_V2 : LEAD_EXPORT_COLUMNS;
+}
+
 /** A calendar day `YYYY-MM-DD` of the date filters (Europe/Amsterdam, inclusive). */
 export const LeadDayFilterSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
