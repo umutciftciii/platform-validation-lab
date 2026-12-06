@@ -308,6 +308,7 @@ beforeEach(() => {
                 },
                 unit: "mm²/s",
                 testMethod: "GOST 33",
+                membersOnly: false,
                 updatedAt: AT,
               },
             ],

@@ -127,6 +127,14 @@ export const UI_TEXT_SEED: Readonly<
         "product.unavailableTitle": "This product is not available right now",
         "product.unavailableText": "Please try again in a moment, or go back to {all}.",
         "product.allProducts": "all products",
+        "product.membersOnlyBadge": "Members",
+        "product.membersOnlyHidden.one":
+          "{count} further technical value is available to approved members.",
+        "product.membersOnlyHidden.other":
+          "{count} further technical values are available to approved members.",
+        "product.membersOnlySignIn": "Sign in",
+        "product.membersOnlyRegister": "Become a member",
+        "product.membersOnlyNote": "Values marked “Members” are shared with approved members only.",
         "spec.range": "{from} to {to}",
         "spec.yes": "Yes",
         "spec.no": "No",
@@ -448,6 +456,15 @@ export const UI_TEXT_SEED: Readonly<
         "product.unavailableTitle": "Dit product is op dit moment niet beschikbaar",
         "product.unavailableText": "Probeer het over een moment opnieuw of ga terug naar {all}.",
         "product.allProducts": "alle producten",
+        "product.membersOnlyBadge": "Leden",
+        "product.membersOnlyHidden.one":
+          "{count} extra technische waarde is beschikbaar voor goedgekeurde leden.",
+        "product.membersOnlyHidden.other":
+          "{count} extra technische waarden zijn beschikbaar voor goedgekeurde leden.",
+        "product.membersOnlySignIn": "Inloggen",
+        "product.membersOnlyRegister": "Lid worden",
+        "product.membersOnlyNote":
+          "Waarden met „Leden” worden alleen gedeeld met goedgekeurde leden.",
         "spec.range": "{from} tot {to}",
         "spec.yes": "Ja",
         "spec.no": "Nee",

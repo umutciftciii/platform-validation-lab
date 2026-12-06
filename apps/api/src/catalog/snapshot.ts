@@ -77,6 +77,8 @@ export interface SnapshotInput {
     value: SpecValueData;
     unit: string | null;
     testMethod: string | null;
+    /** DP-464: members only (ADR-038); written to the snapshot only when true. */
+    membersOnly?: boolean;
   }[];
   specTexts: readonly { definitionId: string; locale: string; name: string }[];
   /** The public images in display order. */
@@ -190,6 +192,9 @@ export function buildSnapshotV2(input: SnapshotInput): PublishedSnapshotV2 {
       value: s.value,
       unit: s.unit,
       testMethod: s.testMethod,
+      // DP-464: only a members-only value carries the flag; a public one keeps the pre-DP-464
+      // shape, so an unchanged product still publishes byte-identical JSON (DP-198 check).
+      ...(s.membersOnly ? { membersOnly: true as const } : {}),
     })),
     images: input.images.map((i) => ({
       id: i.id,

@@ -156,6 +156,10 @@ export const taxonomy = {
     unitLabel: "{label} unit",
     testMethodLabel: "{label} test method",
     testMethodPlaceholder: "Test method",
+    // DP-464 (ADR-038)
+    membersOnly: "Members only",
+    membersOnlyHint:
+      "Shown on the public site only to signed-in members whose membership is active; visitors see that more values exist. Takes effect with the next publication.",
     removeTypical: "Remove the typical value of {name}",
     removeValue: "Remove the value of {name}",
   },

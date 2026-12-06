@@ -196,6 +196,7 @@ describe("validation and publication issues in the console's language", () => {
       bool: "",
       unit: "mm²/s",
       testMethod: "ASTM D445",
+      membersOnly: false,
     });
     const drafts: Record<string, Draft> = {
       [slotKey("d1", "SPECIFICATION")]: draft("SPECIFICATION", ""),

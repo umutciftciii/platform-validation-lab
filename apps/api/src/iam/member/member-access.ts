@@ -78,6 +78,28 @@ export class MemberAccessService {
     );
   }
 
+  /**
+   * DP-464 (ADR-038): whether the member of this request holds an ACTIVE membership on `siteId`
+   * (members-only specification values). False without a valid member session, while the
+   * membership waits or is suspended, and for any other site. Read in the member context
+   * (RLS: the session's own membership only).
+   */
+  async isActive(ctx: RequestContext, siteId: string): Promise<boolean> {
+    const session = await this.sessions.find(ctx, siteId);
+    if (!session) return false;
+    return inMemberContext(
+      this.prisma,
+      { kind: "member", sessionToken: session.token },
+      async (tx) => {
+        const m = await tx.customerMembership.findUnique({
+          where: { userId_siteId: { userId: session.userId, siteId } },
+          select: { status: true },
+        });
+        return m?.status === "ACTIVE";
+      },
+    );
+  }
+
   /** Whether the scope opens one document. */
   static opens(scope: MemberDocumentScope, documentId: string): boolean {
     return scope.all || scope.documentIds.includes(documentId);

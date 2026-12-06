@@ -191,6 +191,7 @@ describe("spec editor parsing", () => {
     bool: "" as const,
     unit: "",
     testMethod: "",
+    membersOnly: false,
   };
   it("turns typed strings into typed values", () => {
     expect(draftValue(def("NUMBER"), { ...draft, number: "5,85" })).toEqual({

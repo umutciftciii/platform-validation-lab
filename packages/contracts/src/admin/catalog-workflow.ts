@@ -641,7 +641,13 @@ export type PublicProductListResponse = z.infer<typeof PublicProductListResponse
 
 export const PublicProductSchema = PublicProductBaseSchema.extend({
   description: z.string().nullable(),
+  /**
+   * DP-464 (ADR-038): a visitor's view holds the public values only; the view of a member whose
+   * membership on the site is ACTIVE also holds the members-only values (`membersOnly: true`).
+   */
   specs: PublishedSnapshotV1Schema.shape.specs,
+  /** DP-464: how many members-only values this view leaves out (0 in a member's view). */
+  membersOnlySpecs: z.number().int().min(0).default(0),
   images: z.array(PublicImageSchema).max(100),
   /** DP-209: the published SEO; `ogImageId` is always one of `images` or null. */
   seo: ProductSeoSchema.default(EMPTY_PRODUCT_SEO),
@@ -651,8 +657,17 @@ export type PublicProduct = z.infer<typeof PublicProductSchema>;
 export const PublicProductResponseSchema = z.strictObject({ product: PublicProductSchema });
 export type PublicProductResponse = z.infer<typeof PublicProductResponseSchema>;
 
-/** The public view of a snapshot (cover first in `images`, as the gallery shows it). */
-export function toPublicProduct(s: PublishedSnapshot, publishedAt: string): PublicProduct {
+/**
+ * The public view of a snapshot (cover first in `images`, as the gallery shows it). DP-464: the
+ * members-only values only with `{ member: true }` (an ACTIVE membership on the site, decided by
+ * the API); by default they are left out and only counted (fail closed).
+ */
+export function toPublicProduct(
+  s: PublishedSnapshot,
+  publishedAt: string,
+  view: { member: boolean } = { member: false },
+): PublicProduct {
+  const hidden = view.member ? 0 : s.specs.filter((x) => x.membersOnly).length;
   const img = (i: PublishedSnapshot["images"][number]): PublicImage => ({
     id: i.id,
     altText: i.altText,
@@ -669,7 +684,8 @@ export function toPublicProduct(s: PublishedSnapshot, publishedAt: string): Publ
     cover: cover ? img(cover) : null,
     publishedAt,
     description: s.description,
-    specs: s.specs,
+    specs: view.member ? s.specs : s.specs.filter((x) => !x.membersOnly),
+    membersOnlySpecs: hidden,
     images: [...(cover ? [cover] : []), ...s.images.filter((i) => !i.isCover)].map(img),
     seo: s.seo
       ? {
@@ -698,6 +714,8 @@ export function toPublicSummary(
     category: p.category,
     cover: p.cover,
     publishedAt: p.publishedAt,
+    // DP-464: members-only values count too (the product has technical data; the values
+    // themselves are never in a list entry).
     hasTechnicalData: s.specs.length > 0,
     hasDocuments: site.hasDocuments,
   };

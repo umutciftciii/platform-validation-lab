@@ -269,6 +269,7 @@ export class CatalogPreviewService {
               value: valueData(v),
               unit: v.unit,
               testMethod: v.testMethod,
+              membersOnly: v.membersOnly,
             })),
           specTexts: textRows.specTexts,
           images: imgs.map((i) => ({ id: i.id, isCover: i.isCover, ...displaySize(i.variants) })),
@@ -400,7 +401,8 @@ export class CatalogPreviewService {
       }
     }
     return {
-      product: toPublicProduct(item.snapshot, item.updatedAt.toISOString()),
+      // DP-464: the staff preview shows the members-only values too (marked), as a member would.
+      product: toPublicProduct(item.snapshot, item.updatedAt.toISOString(), { member: true }),
       unpublished: item.unpublished,
       proposal: item.proposal
         ? {

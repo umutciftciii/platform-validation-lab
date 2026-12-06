@@ -397,6 +397,7 @@ export function ProductDetailView({
   afterIntro,
   extras,
   locale = DEFAULT_LOCALE,
+  memberLinks,
 }: {
   p: PublicProduct;
   related: PublicProductSummary[];
@@ -406,9 +407,13 @@ export function ProductDetailView({
   extras?: ReactNode;
   /** ML-6: the language of the interface labels and number formats (the preview: English). */
   locale?: RouteLocale;
+  /** DP-464: where a visitor signs in or registers to see members-only values (none: no links). */
+  memberLinks?: { signIn: string; register: string };
 }) {
   const ui = dictionary(locale).product;
   const [cover, ...gallery] = p.images;
+  const hidden = p.membersOnlySpecs;
+  const anyMembersOnly = p.specs.some((s) => s.membersOnly);
   const spec = p.specs.filter((s) => s.basis !== "TYPICAL");
   const typical = p.specs.filter((s) => s.basis === "TYPICAL");
   return (
@@ -483,8 +488,32 @@ export function ProductDetailView({
                 {typical.length ? (
                   <SpecTable title={ui.typicalValues} note={ui.typicalNote} specs={typical} locale={locale} />
                 ) : null}
+                {anyMembersOnly ? (
+                  <p className="mt-3 text-xs text-steel" data-members-only-note>
+                    {ui.membersOnlyNote}
+                  </p>
+                ) : null}
               </>
-            ) : (
+            ) : null}
+            {hidden > 0 ? (
+              <div
+                className="mt-5 rounded-2xl border border-amber/30 bg-amber/[0.06] px-5 py-5"
+                data-members-only-hidden={hidden}
+              >
+                <p className="text-glass">{plural(locale, ui.membersOnlyHidden, hidden)}</p>
+                {memberLinks ? (
+                  <p className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                    <a href={memberLinks.signIn} className="tp-contact-inline-link">
+                      {ui.membersOnlySignIn}
+                    </a>
+                    <a href={memberLinks.register} className="tp-contact-inline-link">
+                      {ui.membersOnlyRegister}
+                    </a>
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            {spec.length || typical.length || hidden > 0 ? null : (
               <div className="mt-3 rounded-2xl border border-glass/10 bg-glass/[0.03] px-5 py-6">
                 <p className="text-glass">{ui.onRequestTitle}</p>
                 <p className="mt-1 text-sm text-steel">{ui.onRequestText}</p>
@@ -526,7 +555,14 @@ function SpecTable({
             key={`${s.key}:${s.basis}`}
             className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-0.5 py-3"
           >
-            <dt className="text-sm text-[#cdd8e2]">{s.name}</dt>
+            <dt className="text-sm text-[#cdd8e2]">
+              {s.name}
+              {s.membersOnly ? (
+                <span className="ml-2 inline-flex rounded-full border border-amber/40 px-2 py-0.5 align-middle text-[0.7rem] font-medium text-amber">
+                  {ui.membersOnlyBadge}
+                </span>
+              ) : null}
+            </dt>
             <dd className="text-right tabular-nums text-glass">{formatSpecValue(s, locale)}</dd>
             {s.testMethod ? (
               <dd className="col-span-2 text-xs text-steel/80">{interpolate(ui.testMethod, { method: s.testMethod })}</dd>
