@@ -105,6 +105,18 @@ export const common: Messages["catalog"]["common"] = {
       "Yayınlamak adresi {next} olarak değiştirir; {live} bundan sonra bu sitede çalışmaz. O zamana kadar site {live} adresini gösterir.",
     older: "Buraya yönlenen eski adresler (301)",
     olderLabel: "Eski adresler",
+    retiring:
+      "{source} şu anda {target} adresine yönleniyor (301). Yayınlamak {source} adresinde bu içeriği yeniden gösterir ve yönlendirmeyi kapatır.",
+    retiringLabel: "Yayınlamanın kapatacağı yönlendirmeler",
+    origin: { MANUAL: "Elle eklenen yönlendirme", IMPORT: "İçe aktarılan yönlendirme" },
+  },
+  redirected: {
+    label: "Yönlendirilen adreslere bağlantılar",
+    intro:
+      "Bu adresler yönlendiriliyor (301). Arama motorları ve ziyaretçiler fazladan bir adım atar; bunun yerine yeni adresi kullanın.",
+    canonical: "Canonical {path}, {target} adresine yönleniyor.",
+    link: "{path} bağlantısı ({field}), {target} adresine yönleniyor.",
+    useTarget: "{target} kullan",
   },
   seoLength: {
     long: "{n} karakter: yaklaşık {recommended} karakteri gösterilir, kalanı kesilebilir.",

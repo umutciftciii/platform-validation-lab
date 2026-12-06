@@ -5,6 +5,7 @@ import {
   type Listing,
   type ListingSeoResponse,
   type ListingSeoUpdateRequest,
+  type RedirectedReference,
 } from "@dream/contracts";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
@@ -13,6 +14,7 @@ import { seoView, type SiteSeoDefaults } from "../../lib/seo-view";
 import { useT } from "../i18n/locale-provider";
 import { Icon } from "../icons";
 import { SeoFields, seoValues, type SeoValues } from "../seo/seo-fields";
+import { RedirectedReferences } from "../seo/redirected-references";
 import { SeoPreview } from "../seo/seo-preview";
 import { buttonStyles, cx, Spinner } from "../ui";
 import { Field, FIELD, FormMessage } from "./parts";
@@ -43,6 +45,7 @@ export function ProductSeoForm({
   images,
   siteSeo,
   origin,
+  canonicalRedirect = null,
 }: {
   productId: string;
   siteId: string;
@@ -57,6 +60,8 @@ export function ProductSeoForm({
   images: readonly SeoImageOption[];
   siteSeo: SiteSeoDefaults;
   origin: string | null;
+  /** DP-215: the saved canonical when it points at a redirected address (workflow addresses). */
+  canonicalRedirect?: RedirectedReference | null;
 }) {
   const imageSrc = (id: string) => `${CATALOG_API}/images/${id}/display`;
   const router = useRouter();
@@ -175,6 +180,21 @@ export function ProductSeoForm({
                 ))}
               </select>
             </Field>
+          }
+        />
+        <RedirectedReferences
+          references={
+            canonicalRedirect && canonicalRedirect.path === values.canonicalPath.trim()
+              ? [canonicalRedirect]
+              : []
+          }
+          onUseTarget={
+            readOnly
+              ? undefined
+              : (r) => {
+                  setValues({ ...values, canonicalPath: r.target });
+                  setDirty(true);
+                }
           }
         />
         {error ? <FormMessage kind="error">{error}</FormMessage> : null}

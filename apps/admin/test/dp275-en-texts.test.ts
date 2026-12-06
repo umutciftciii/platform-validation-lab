@@ -25,6 +25,7 @@ import { mediaFinalAdded } from "./support/media-final-texts";
 import { dp039Added } from "./support/dp039-texts";
 import { dp464Added } from "./support/dp464-texts";
 import { a11Added } from "./support/a11-texts";
+import { a12Added } from "./support/a12-texts";
 import { en } from "../lib/i18n/messages/en";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -326,6 +327,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     expect(Object.keys(before).filter(dp464Added)).toEqual([]);
     // A1.1 (DP-448, DP-261, DP-154) adds new messages only.
     expect(Object.keys(before).filter(a11Added)).toEqual([]);
+    // A1.2 (DP-215, DP-216) adds new messages only.
+    expect(Object.keys(before).filter(a12Added)).toEqual([]);
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -351,7 +354,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !mediaFinalAdded(k) &&
           !dp039Added(k) &&
           !dp464Added(k) &&
-          !a11Added(k),
+          !a11Added(k) &&
+          !a12Added(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

@@ -17,6 +17,7 @@
  */
 import { CORPORATE_CONTENT_REGISTRY } from "./cms-corporate-content.js";
 import { z } from "zod";
+import { RedirectedReferenceSchema, RetiringRedirectSchema } from "./seo-references.js";
 import { UuidSchema } from "../auth/common.js";
 import { SEO_TEXT_LIMITS, SeoCanonicalPathSchema } from "../seo.js";
 import { SiteLocaleSchema } from "../site-locales.js";
@@ -1359,6 +1360,16 @@ export const CmsPageSchema = CmsPageSummarySchema.extend({
   redirectsHere: z.array(z.string()).max(100),
   /** DP-210: whether publishing a new slug keeps the old address as a 301 (the BV site). */
   keepsOldAddress: z.boolean(),
+  /**
+   * DP-216: active manual or imported redirects whose source is the page's draft address;
+   * publishing it switches them off. Empty on a site without redirects and for an older API.
+   */
+  retiringRedirects: z.array(RetiringRedirectSchema).max(10).default([]),
+  /**
+   * DP-215: the draft's canonical override and content links that point at the source of an
+   * active redirect (use the redirect's target instead). Empty for an older API.
+   */
+  redirectedReferences: z.array(RedirectedReferenceSchema).max(200).default([]),
   /** TEMPLATE pages: `{ sections }`; DESIGN pages and fragments: their template's fields. */
   content: z.record(z.string(), z.unknown()),
   createdAt: IsoDate,

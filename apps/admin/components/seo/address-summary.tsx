@@ -1,5 +1,6 @@
 "use client";
 
+import type { RetiringRedirect } from "@dream/contracts";
 import { useT } from "../i18n/locale-provider";
 import { Icon } from "../icons";
 import { cx } from "../ui";
@@ -17,6 +18,7 @@ export function AddressSummary({
   next,
   keepsOldAddress,
   redirectsHere,
+  retiringRedirects = [],
   nextLabel,
   className,
 }: {
@@ -27,6 +29,11 @@ export function AddressSummary({
   /** Publishing a new address keeps the old one as a 301 (the BV site). */
   keepsOldAddress: boolean;
   redirectsHere: readonly string[];
+  /**
+   * DP-216: active manual or imported redirects whose source is the next address; publishing
+   * gives the address back to this content and switches them off (DP-210 rule 1).
+   */
+  retiringRedirects?: readonly RetiringRedirect[];
   nextLabel?: string;
   className?: string;
 }) {
@@ -66,6 +73,29 @@ export function AddressSummary({
               : t("catalog.common.address.movesStops", { next, live: live ?? "" })}
           </span>
         </p>
+      ) : null}
+      {retiringRedirects.length ? (
+        <ul
+          aria-label={t("catalog.common.address.retiringLabel")}
+          data-warning="retiring-redirects"
+          className="space-y-1"
+        >
+          {retiringRedirects.map((r) => (
+            <li
+              key={`${r.sourcePath}-${r.target}`}
+              role="status"
+              className="flex items-start gap-2 rounded-lg bg-amber-soft px-3 py-2 text-xs text-amber-ink"
+            >
+              <Icon name="alert" size={14} className="mt-0.5 shrink-0" />
+              <span className="min-w-0 break-words">
+                <span className="font-medium">
+                  {t(`catalog.common.address.origin.${r.origin}`)}:{" "}
+                </span>
+                {t("catalog.common.address.retiring", { source: r.sourcePath, target: r.target })}
+              </span>
+            </li>
+          ))}
+        </ul>
       ) : null}
       {redirectsHere.length ? (
         <div className="space-y-1">

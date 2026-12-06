@@ -48,6 +48,8 @@ import {
   type Actor,
   type ProductValidation,
   type ProductWorkflowResponse,
+  type RedirectedReference,
+  type RetiringRedirect,
   type PublicationMode,
   type ReviewQueueResponse,
   type SiteProposal,
@@ -64,6 +66,8 @@ import {
   applyAddressChange,
   keepsOldProductAddress,
   lockSitePaths,
+  redirectedReferences,
+  redirectsRetiredAt,
   redirectsTo,
 } from "../seo/redirects.js";
 import { requireMasterRead, toRule, uuidOr404, valueData } from "./specs.service.js";
@@ -305,6 +309,7 @@ export class WorkflowService {
           siteId: true,
           version: true,
           visibility: true,
+          seoCanonicalPath: true,
           texts: { select: { locale: true, title: true, summary: true, description: true } },
         },
       }),
@@ -323,9 +328,22 @@ export class WorkflowService {
     const { validation, images } = content.of(id);
     // DP-210: older addresses of the product per site (BV only; one small read per site).
     const redirects = new Map<string, string[]>();
+    // DP-216: redirects the next publication switches off; DP-215: a canonical that redirects.
+    const retiring = new Map<string, RetiringRedirect[]>();
+    const canonical = new Map<string, RedirectedReference | null>();
     for (const s of a.sites) {
       if (readable.includes(s.id) && keepsOldProductAddress(a.sites, s.id)) {
         redirects.set(s.id, await redirectsTo(db, s.id, "PRODUCT", id));
+        retiring.set(s.id, await redirectsRetiredAt(db, s.id, `${PRODUCTS_PATH}${product.slug}`));
+        const path = listings.find((l) => l.siteId === s.id)?.seoCanonicalPath ?? null;
+        canonical.set(
+          s.id,
+          path
+            ? ((
+                await redirectedReferences(db, s.id, [{ kind: "canonical", field: null, path }])
+              )[0] ?? null)
+            : null,
+        );
       }
     }
     // ML-8b: the languages of each readable site that has a listing (one small read per site).
@@ -390,6 +408,8 @@ export class WorkflowService {
             next: `${PRODUCTS_PATH}${product.slug}`,
             keepsOldAddress: keepsOldProductAddress(a.sites, s.id),
             redirectsHere: redirects.get(s.id) ?? [],
+            retiringRedirects: retiring.get(s.id) ?? [],
+            canonicalRedirect: canonical.get(s.id) ?? null,
           },
           readiness: checkPublication({
             product,

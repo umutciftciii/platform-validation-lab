@@ -30,6 +30,7 @@ export * from "./admin/cms-publication.js";
 export * from "./admin/cms-translation.js";
 export * from "./admin/seo-admin.js";
 export * from "./admin/seo-redirects.js";
+export * from "./admin/seo-references.js";
 export * from "./admin/translation-packages.js";
 export * from "./admin/screens.js";
 export * from "./admin/ai-translation.js";

@@ -32,6 +32,7 @@ import {
   seoKindLabel,
   seoNotes,
   seoPublicPath,
+  seoReferenceHref,
 } from "../../../lib/seo-overview";
 import { sitePublicOrigin } from "../../../lib/seo-server";
 import { pickSeoSite, seoSites, withSeoSite } from "../../../lib/seo-site";
@@ -91,7 +92,7 @@ export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
       </div>
     );
   }
-  const { settings, liveSettings, items, permissions } = res.data;
+  const { settings, liveSettings, items, permissions, redirectedReferences } = res.data;
   const origin = sitePublicOrigin(bv.key);
   const site = siteSeoDefaultsOf(liveSettings);
   const shown = filterSeoItems(items, filter);
@@ -215,6 +216,54 @@ export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
           />
         </div>
       </Panel>
+
+      {redirectedReferences.length ? (
+        <Panel
+          id="seo-redirected"
+          title={t("seo.overview.redirected.title")}
+          description={t("seo.overview.redirected.description")}
+          bodyClassName="px-0! pb-2! pt-0!"
+        >
+          <ul
+            className="divide-y divide-line border-t border-line"
+            data-warning="redirected-references"
+          >
+            {redirectedReferences.map((r) => (
+              <li
+                key={`${r.source}-${r.itemId}-${r.kind}-${r.field ?? ""}-${r.path}`}
+                className="flex flex-col gap-1 px-5 py-3 text-sm sm:px-6"
+              >
+                <p className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={seoReferenceHref(r, bv.key.toLowerCase())}
+                    aria-label={t("seo.overview.redirected.open", { name: r.name })}
+                    className="break-words font-medium text-ink underline-offset-2 hover:underline"
+                  >
+                    {r.name}
+                  </Link>
+                  <span className="rounded-md bg-amber-soft px-1.5 py-0.5 text-xs text-amber-ink">
+                    {r.kind === "canonical"
+                      ? t("seo.overview.redirected.canonical")
+                      : t("seo.overview.redirected.link")}
+                  </span>
+                  {r.field ? (
+                    <span className="font-mono text-xs text-ink-3">
+                      {t("seo.overview.redirected.field", { field: r.field })}
+                    </span>
+                  ) : null}
+                </p>
+                <p className="flex flex-wrap items-center gap-2 break-all font-mono text-xs text-ink-2">
+                  <span>{r.path}</span>
+                  <span className="font-sans text-ink-3">
+                    {t("seo.overview.redirected.redirectsTo")}
+                  </span>
+                  <span>{r.target}</span>
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
 
       <Panel
         id="seo-pages"
