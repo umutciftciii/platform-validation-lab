@@ -49,6 +49,16 @@ export const seo: Messages["seo"] = {
         "Site yerleşik varsayılanlarını kullanıyor. Düzenlemek için varsayılanları CMS'te oluşturun; site, varsayılanlar yayınlanana kadar yerleşik değerleri kullanmaya devam eder.",
       importTitle: "SEO varsayılanları",
     },
+    redirected: {
+      title: "Yönlendirilen adreslere bağlantılar",
+      description:
+        "Canonical'ı veya bağlantıları yönlendirilen (301) bir adresi gösteren taslaklar. Editörde yeni adresle değiştirip yayınlayın; hiçbir şey kendiliğinden değişmez.",
+      canonical: "Canonical",
+      link: "Bağlantı",
+      field: "Alan {field}",
+      redirectsTo: "yönlendiriyor:",
+      open: "{name} aç",
+    },
     list: {
       title: "Sayfalar, makaleler ve ürünler",
       description:

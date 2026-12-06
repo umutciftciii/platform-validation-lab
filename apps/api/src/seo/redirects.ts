@@ -22,7 +22,13 @@
  * Products only on a site with catalogue routes (`keepsOldProductAddress`). Audit events name paths
  * only (no content).
  */
-import { CATALOGUE_SITE_KEYS, REDIRECT_SITE_KEYS } from "@dream/contracts";
+import {
+  CATALOGUE_SITE_KEYS,
+  REDIRECT_SITE_KEYS,
+  referencePath,
+  type RedirectedReference,
+  type RedirectedReferenceKind,
+} from "@dream/contracts";
 import { ApiError } from "../iam/http/api-error.js";
 import type { StaffAccess } from "../iam/staff/access.js";
 import type { ScopedTx } from "../catalog/master.js";
@@ -267,6 +273,60 @@ export async function redirectsTo(
     take: 100,
   });
   return rows.map((r) => r.sourcePath);
+}
+
+/**
+ * DP-216: the active manual or imported redirects (DP-211, DP-212) whose source is `address`. When
+ * the content is published at that address, rule 1 switches them off (`seo.redirect_retired`); the
+ * editors warn before that happens. Plain sources only (a query-bound redirect keeps working for
+ * its query). Behaviour of the publication is unchanged.
+ */
+export async function redirectsRetiredAt(
+  db: Pick<ScopedTx, "siteRedirect">,
+  siteId: string,
+  address: string,
+): Promise<{ sourcePath: string; target: string; origin: "MANUAL" | "IMPORT" }[]> {
+  const rows = await db.siteRedirect.findMany({
+    where: {
+      siteId,
+      sourcePath: address,
+      sourceQuery: "",
+      active: true,
+      origin: { in: ["MANUAL", "IMPORT"] },
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { sourcePath: true, target: true, origin: true },
+    take: 10,
+  });
+  return rows.map((r) => ({
+    sourcePath: r.sourcePath,
+    target: r.target,
+    origin: r.origin === "IMPORT" ? "IMPORT" : "MANUAL",
+  }));
+}
+
+/**
+ * DP-215: the references (canonical override, content links) that point at the source of an
+ * active plain redirect of the site, with the redirect's target. One query for all references.
+ */
+export async function redirectedReferences<
+  T extends { kind: RedirectedReferenceKind; field: string | null; path: string },
+>(
+  db: Pick<ScopedTx, "siteRedirect">,
+  siteId: string,
+  refs: readonly T[],
+): Promise<(T & RedirectedReference)[]> {
+  const paths = [...new Set(refs.map((r) => referencePath(r.path)).filter((p) => p !== null))];
+  if (!paths.length) return [];
+  const rows = await db.siteRedirect.findMany({
+    where: { siteId, sourcePath: { in: paths.slice(0, 1000) }, sourceQuery: "", active: true },
+    select: { sourcePath: true, target: true },
+  });
+  const target = new Map(rows.map((r) => [r.sourcePath, r.target]));
+  return refs.flatMap((r) => {
+    const to = target.get(referencePath(r.path) ?? "");
+    return to === undefined ? [] : [{ ...r, target: to }];
+  });
 }
 
 /** The database refusals of the redirect table as API errors (CMS and catalogue mappers). */

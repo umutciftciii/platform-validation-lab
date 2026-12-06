@@ -4343,6 +4343,8 @@ describe("17. DP-210 product slug changes and automatic 301", () => {
       next: "/products/dp210-b",
       keepsOldAddress: true,
       redirectsHere: [],
+      retiringRedirects: [],
+      canonicalRedirect: null,
     });
     expect(wf.sites.find((s) => s.siteKey === "CORPORATE")!.addresses.keepsOldAddress).toBe(false);
     expect(await owner.siteRedirect.count({ where: { contentId: id } })).toBe(0);
@@ -4489,6 +4491,77 @@ describe("17. DP-210 product slug changes and automatic 301", () => {
     expect((await publish(id)).status).toBe(200);
     expect(await owner.siteRedirect.count({ where: { contentId: id } })).toBe(before);
     await expectLive("/products/dp210-e");
+  });
+
+  it("A1.2: the publication card names the redirects publishing retires and a redirected canonical", async () => {
+    const pid = await completeProduct("a12", "DPA12-P");
+    const manual = (sourcePath: string, target: string) =>
+      owner.siteRedirect.create({
+        data: {
+          siteId: BV,
+          sourcePath,
+          target,
+          origin: "MANUAL",
+          createdById: root.userId,
+          updatedById: root.userId,
+        },
+      });
+    // DP-216: a manual redirect at the address the first publication uses.
+    await manual("/products/dpa12-p", "/products/dp210-e");
+    // DP-215: the BV canonical override names the source of another manual redirect.
+    await manual("/dpa12-old", "/products/dp210-e");
+    await owner.productSiteListing.update({
+      where: { productId_siteId: { productId: pid, siteId: BV } },
+      data: { seoCanonicalPath: "/dpa12-old" },
+    });
+    const wf = await admin.workflow(pid);
+    const bv = wf.sites.find((s) => s.siteKey === "BV")!;
+    expect(bv.addresses).toMatchObject({
+      live: null,
+      next: "/products/dpa12-p",
+      retiringRedirects: [
+        { sourcePath: "/products/dpa12-p", target: "/products/dp210-e", origin: "MANUAL" },
+      ],
+      canonicalRedirect: {
+        kind: "canonical",
+        field: null,
+        path: "/dpa12-old",
+        target: "/products/dp210-e",
+      },
+    });
+    // The Corporate site keeps no product addresses: nothing to warn about there.
+    const com = wf.sites.find((s) => s.siteKey === "CORPORATE")!;
+    expect(com.addresses).toMatchObject({ retiringRedirects: [], canonicalRedirect: null });
+    // The SEO overview lists the product's canonical.
+    const o = SeoOverviewResponseSchema.parse(
+      (await bvReader.getAbs(`/api/v1/admin/seo/sites/${BV}/overview`)).body,
+    );
+    expect(o.redirectedReferences.filter((r) => r.itemId === pid)).toEqual([
+      {
+        itemId: pid,
+        source: "product",
+        name: expect.any(String),
+        kind: "canonical",
+        field: null,
+        path: "/dpa12-old",
+        target: "/products/dp210-e",
+      },
+    ]);
+    // Publishing behaves as before (DP-210 rule 1): the product takes its address back.
+    const res = await publish(pid);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await expectLive("/products/dpa12-p");
+    expect(
+      await owner.siteRedirect.findFirstOrThrow({
+        where: { siteId: BV, sourcePath: "/products/dpa12-p" },
+      }),
+    ).toMatchObject({ active: false, origin: "MANUAL" });
+    const after = ProductWorkflowResponseSchema.parse(res.body).sites.find(
+      (s) => s.siteKey === "BV",
+    )!;
+    expect(after.addresses.retiringRedirects).toEqual([]);
+    expect(after.addresses.canonicalRedirect?.path).toBe("/dpa12-old");
+    await expectConsistent();
   });
 });
 

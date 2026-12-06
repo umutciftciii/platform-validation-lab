@@ -155,6 +155,8 @@ export function fixtures(opts: { canEditMaster: boolean }) {
           next: "/products/fx-g1",
           keepsOldAddress: true,
           redirectsHere: [],
+          retiringRedirects: [],
+          canonicalRedirect: null,
         },
         readiness: {
           ok: false,
@@ -201,6 +203,8 @@ export function fixtures(opts: { canEditMaster: boolean }) {
           next: "/products/fx-g1",
           keepsOldAddress: false,
           redirectsHere: [],
+          retiringRedirects: [],
+          canonicalRedirect: null,
         },
         readiness: {
           ok: false,

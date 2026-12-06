@@ -71,7 +71,7 @@ describe("SEO: no hard-coded UI text (ML-12d)", () => {
   const files = listFiles(ROOT, SEO_SCOPE);
 
   it("scans the whole area", () => {
-    expect(files.length).toBe(12);
+    expect(files.length).toBe(13);
   });
 
   it("records the English UI text of the area (baseline, private main fb6687d)", () => {

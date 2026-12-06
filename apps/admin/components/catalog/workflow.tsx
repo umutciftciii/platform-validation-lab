@@ -706,6 +706,7 @@ function SiteCard({
           }
           keepsOldAddress={site.addresses.keepsOldAddress}
           redirectsHere={site.addresses.redirectsHere}
+          retiringRedirects={site.addresses.retiringRedirects}
           className="text-xs"
         />
       ) : null}

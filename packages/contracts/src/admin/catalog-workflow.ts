@@ -43,6 +43,7 @@
  * "manual_review_required" }`). Whether visitors see a language stays `SiteLocale.public`.
  */
 import { z } from "zod";
+import { RedirectedReferenceSchema, RetiringRedirectSchema } from "./seo-references.js";
 import { UuidSchema } from "../auth/common.js";
 import { EMPTY_PRODUCT_SEO, ProductSeoSchema } from "../seo.js";
 import {
@@ -516,6 +517,10 @@ export const SitePublicationSchema = z.strictObject({
     next: z.string(),
     keepsOldAddress: z.boolean(),
     redirectsHere: z.array(z.string()).max(100),
+    /** DP-216: active manual or imported redirects at `next`; publishing switches them off. */
+    retiringRedirects: z.array(RetiringRedirectSchema).max(10).default([]),
+    /** DP-215: the listing's canonical override points at the source of an active redirect. */
+    canonicalRedirect: RedirectedReferenceSchema.nullable().default(null),
   }),
   readiness: PublicationReadinessSchema,
   /** ML-8b: the site's enabled languages, default first. */
