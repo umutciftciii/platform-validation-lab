@@ -48,12 +48,17 @@ docker image inspect "$DEV_IMAGE" >/dev/null 2>&1 ||
   die "$DEV_IMAGE is missing; build it once with: docker compose -f infra/docker/compose.yaml -f infra/docker/compose.dev.yaml --env-file .env.example build dev-install"
 
 ENV_FILE_TMP="$(mktemp)"
+# DP-472: passing or failing, nothing of the test project is left (containers, network, volumes).
 cleanup() {
   rm -f "$ENV_FILE_TMP"
-  test_compose down --remove-orphans >/dev/null 2>&1 || true
+  { test_teardown; docker_disk_summary; } 2>&9
   rm -rf "$LOCK_DIR"
 }
 trap cleanup EXIT
+# An interrupted run (Ctrl-C, kill, closed terminal) exits through the EXIT trap too, so it cleans up.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 info "starting the disposable test database"
 test_compose down --remove-orphans >/dev/null 2>&1 || true

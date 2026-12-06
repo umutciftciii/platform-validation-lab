@@ -253,6 +253,19 @@ bootstrap_promote() {
   fi
 }
 
+# End of every sync-main run (EXIT trap; success, refusal or failure): the temporary archive goes,
+# then DP-472 keeps the Docker disk bounded (hygiene.sh: old sha-tagged builds and staging copies,
+# old unshared Dream build cache; :current, :previous, :failed and images of containers are kept)
+# and prints the disk summary, while the heavy-job lock is still held. DREAM_HYGIENE=0: no pruning.
+sync_main_exit() {
+  rm -rf "${SYNC_WORK:-}"
+  {
+    if [[ "${DREAM_HYGIENE:-1}" != 0 ]]; then hygiene_prune apply || true; fi
+    docker_disk_summary || true
+  } 2>&9
+  rm -rf "$LOCK_DIR"
+}
+
 # sync-main [--sha <sha>] [--no-deploy | --bootstrap] [--check]: build one origin/main commit from an archive
 # (never the working tree), test the image in the disposable test project, back up the DEV data,
 # deploy, verify, then promote; on failure roll back the code (no migration applied) or stop
@@ -303,7 +316,7 @@ sync_main() {
 
   # 3. Isolated checkout: an archive of the commit in a temporary directory.
   SYNC_WORK="$(mktemp -d "${TMPDIR:-/tmp}/dream-sync-main.XXXXXX")"
-  trap 'rm -rf "$LOCK_DIR" "${SYNC_WORK:-}"' EXIT
+  trap sync_main_exit EXIT
   local work="$SYNC_WORK"
   mkdir "$work/src"
   git -C "$ROOT" archive --format=tar "$sha" | tar -x -C "$work/src" || die "git archive $sha12 failed"
@@ -330,9 +343,9 @@ sync_main() {
   # 5. Test the image in the disposable test project (tmpfs database, no ports, never DEV data).
   # The scripts of the same commit run, against this image.
   info "migration safety and role tests against $image (disposable test project)"
-  DP_TEST_APP_IMAGE="$image" "$work/src/tools/test/migration-safety-test.sh" ||
+  DREAM_DISK_SUMMARY=0 DP_TEST_APP_IMAGE="$image" "$work/src/tools/test/migration-safety-test.sh" ||
     die "migration safety tests failed for $image; nothing deployed"
-  DP_TEST_APP_IMAGE="$image" "$work/src/tools/test/db-roles-test.sh" ||
+  DREAM_DISK_SUMMARY=0 DP_TEST_APP_IMAGE="$image" "$work/src/tools/test/db-roles-test.sh" ||
     die "database role tests failed for $image; nothing deployed"
   # Test hook (DP-280 fixture only): the tests count as failed, so nothing is promoted or deployed.
   [[ "${DREAM_SYNC_FAULT:-}" != test ]] ||
