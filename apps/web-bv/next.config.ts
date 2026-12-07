@@ -49,6 +49,15 @@ const nextConfig: NextConfig = {
   // Preview links carry a signed token: never cached, never sent on as a referrer.
   headers() {
     return [
+      // DP-496: the legal texts' staging preview (404 unless switched on outside production).
+      {
+        source: "/preview/legal/:path*",
+        headers: [
+          { key: "Cache-Control", value: "no-store, max-age=0" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+        ],
+      },
       {
         source: "/preview/:token",
         headers: [

@@ -182,6 +182,8 @@ export const editor = {
     published: "Published {date} by {name}, from draft version {version}.",
     unpublished: "Unpublished {date} by {name}. Publish again to show the current draft.",
     unpublishedByFallback: "staff",
+    systemPublisher:
+      "“System” is the system owner account. Publish with your own staff account so the card names who published.",
     notOnSite: "Not on the site yet. The site shows nothing for this page.",
     saveFirst: "Save the draft first: preview and publishing use the saved version.",
     preview: "Preview draft",

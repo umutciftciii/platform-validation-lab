@@ -44,10 +44,15 @@ import {
   placeholdersIn,
   policyEvidenceText,
   openReviewMarkers,
+  legalPublishRefusal,
+  legalStagingPreviewFrom,
+  LEGAL_STAGING_PREVIEW_DOCUMENTS,
+  LEGAL_STAGING_PREVIEW_LOCALES,
   policyFromMarkup,
   policyPlaceholderProblem,
   policyToMarkup,
   publicationText,
+  type LegalStagingPreviewResponse,
   type LegalTextPreview,
   type LegalDocumentKey,
   type LegalTextHistoryResponse,
@@ -269,6 +274,40 @@ export class LegalTextsService {
     const scope = await this.sites.legalTexts(ctx);
     const t = await loadPublishedTexts(scope.db, scope.siteId);
     return { sets: t.sets, missingValues: t.missingValues, pendingReview: t.pendingReview };
+  }
+
+  /**
+   * DP-496: GET /api/v1/public/legal-texts/staging-preview (proxy key): the site's texts under
+   * review as staging shows them (contracts `legalStagingPreviewFrom`). A 404 unless the switch is
+   * on outside production (the config refuses it in production). Reads only; publishes nothing.
+   */
+  async stagingPreview(ctx: RequestContext): Promise<LegalStagingPreviewResponse> {
+    if (!this.config.legalStagingPreview || this.production) throw new ApiError("NOT_FOUND");
+    const site = ctx.app === "WEB_BV" ? "BV" : ctx.app === "WEB_CORPORATE" ? "CORPORATE" : null;
+    if (!site) throw new ApiError("NOT_FOUND");
+    const scope = await this.sites.legalTexts(ctx);
+    if (!scope.siteId) throw new ApiError("NOT_FOUND");
+    const siteId = scope.siteId;
+    const rows = await (scope.db as unknown as Tx).legalTextVersion.findMany({
+      where: {
+        key: { in: [...LEGAL_STAGING_PREVIEW_DOCUMENTS] },
+        locale: { in: [...LEGAL_STAGING_PREVIEW_LOCALES[site]] },
+        OR: [{ siteId }, { siteId: null, status: "PUBLISHED" }],
+      },
+      select: {
+        siteId: true,
+        key: true,
+        locale: true,
+        status: true,
+        version: true,
+        legalReview: true,
+        text: true,
+        sha256: true,
+        publishedAt: true,
+        updatedAt: true,
+      },
+    });
+    return legalStagingPreviewFrom(site, siteId, rows);
   }
 
   // --- admin -----------------------------------------------------------------------------------
@@ -670,13 +709,16 @@ export class LegalTextsService {
       const frozen = publicationText(cur.key, cur.text, { labels: labelsFor(cur.locale) });
       if (!frozen.ok) throw invalid("text", frozen.rule);
       const textChanged = frozen.text !== cur.text;
-      // LEGAL-FOOTER: production never publishes a text with an open legal-review point.
-      if (this.production && openReviewMarkers(cur.text).length > 0) {
-        throw conflict("open_review_markers", "text");
-      }
-      // B8: production publishes only approved words (filled-in values are new words).
-      if (this.production && (textChanged || cur.legalReview !== "APPROVED")) {
-        throw conflict("legal_review_required", "legalReview");
+      // LEGAL-FOOTER: production never publishes a text with an open legal-review point; B8:
+      // production publishes only approved words (filled-in values are new words).
+      const refusal = legalPublishRefusal({
+        production: this.production,
+        text: cur.text,
+        legalReview: cur.legalReview,
+        textChanged,
+      });
+      if (refusal) {
+        throw conflict(refusal, refusal === "open_review_markers" ? "text" : "legalReview");
       }
       const sameDay = await tx.legalTextVersion.count({
         where: {

@@ -4,12 +4,12 @@
  * screen follows for role grants (K2, SYSTEM_GRANTOR_LABEL). The owner's user id never leaves the
  * API in these fields; audit records keep the real actor.
  */
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from "@dream/contracts";
 import type { Db } from "./db.js";
 import { loadSystemOwnerId } from "./repository.js";
 
 /** The id that stands for the system owner in actor fields (the nil UUID: no user has it). */
-export const SYSTEM_ACTOR_ID = "00000000-0000-0000-0000-000000000000";
-export const SYSTEM_ACTOR_NAME = "System";
+export { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME };
 
 export interface ActorRef {
   id: string;

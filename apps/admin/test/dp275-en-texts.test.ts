@@ -23,6 +23,7 @@ import { DP342_CHANGED } from "./support/dp342-texts";
 import { UI1_CHANGED, ui1Added, ui1Removed } from "./support/ui1-texts";
 import { DP016_CHANGED, dp016Added } from "./support/dp016-texts";
 import { LF_CHANGED, lfAdded } from "./support/lf-texts";
+import { lsrAdded } from "./support/lsr-texts";
 import { mediaFinalAdded } from "./support/media-final-texts";
 import { dp039Added } from "./support/dp039-texts";
 import { dp464Added } from "./support/dp464-texts";
@@ -162,6 +163,17 @@ describe("LEGAL-FOOTER: the footer editor's social note (DP-490)", () => {
     }
     expect(Object.keys(before).filter(lfAdded)).toEqual([]);
     expect(Object.keys(now).filter(lfAdded)).toHaveLength(18);
+  });
+});
+
+describe("DP-499: the publication card explains the System publisher", () => {
+  it("adds one new message only", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    expect(Object.keys(before).filter(lsrAdded)).toEqual([]);
+    expect(Object.keys(now).filter(lsrAdded)).toEqual([
+      "content.editor.publication.systemPublisher",
+    ]);
   });
 });
 
@@ -397,7 +409,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !a11Added(k) &&
           !a12Added(k) &&
           !ui1Added(k) &&
-          !lfAdded(k),
+          !lfAdded(k) &&
+          !lsrAdded(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

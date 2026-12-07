@@ -252,6 +252,9 @@ services:
       # LEGAL-FOOTER: company mailboxes on the lead notification list are mailed only when "on"
       # (production, owner decision); never in local, DEV or staging.
       DP_LEAD_NOTIFICATION_EXTERNAL: "off"
+      # DP-496: the legal texts' staging preview (/preview/legal/…, TEST notice, publishes nothing).
+      # Staging only: the API refuses to start with it on in production.
+      DP_LEGAL_STAGING_PREVIEW: "on"
       DP_MAIL_FROM: ${DP_MAIL_FROM:-Dream Petroleum Staging <no-reply@staging.dream-petroleum.test>}
       DP_SMTP_HOST: mailpit
       DP_SMTP_PORT: "1025"
@@ -323,6 +326,8 @@ services:
       DP_PROXY_KEY_WEB_BV: ${DP_PROXY_KEY_WEB_BV}
       DP_PUBLIC_ORIGIN_BV: https://${STAGING_HOST}:${STAGING_PORT_BV:-8443}
       DP_SEO_INDEXING: "off"
+      # DP-496: shows /preview/legal/… (the API decides too).
+      DP_LEGAL_STAGING_PREVIEW: "on"
       # The edge (Caddy) appends the client address to X-Forwarded-For (DP-100).
       DP_TRUSTED_PROXY_HOPS: "1"
     depends_on:
@@ -345,8 +350,10 @@ services:
       DP_PROXY_KEY_WEB_CORPORATE: ${DP_PROXY_KEY_WEB_CORPORATE}
       DP_PUBLIC_ORIGIN_CORPORATE: https://${STAGING_HOST}:${STAGING_PORT_CORPORATE:-8444}
       DP_SEO_INDEXING: "off"
+      # DP-496: shows /preview/legal/… (the API decides too).
+      DP_LEGAL_STAGING_PREVIEW: "on"
       DP_TRUSTED_PROXY_HOPS: "1"
-      # No GA4 in staging (no cookie banner, nothing loaded).
+      # No GA4 in staging: nothing loaded, and (DP-498) no GA4 cookie listed or asked for.
       DP_GA4_MEASUREMENT_ID_CORPORATE: ""
     depends_on:
       api:
