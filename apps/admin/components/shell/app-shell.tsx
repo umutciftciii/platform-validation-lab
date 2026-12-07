@@ -80,7 +80,7 @@ export function AppShell({
           environmentLabel={environmentLabel}
         />
       </aside>
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[264px] lg:block">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-rail lg:block">
         <Sidebar
           isOwner={isOwner}
           reviewOnly={reviewOnly}
@@ -136,7 +136,7 @@ export function AppShell({
       </div>
 
       {/* DP-268: while the phone drawer is open the page behind it takes no focus. */}
-      <div className="md:pl-[76px] lg:pl-[264px]" inert={drawerOpen}>
+      <div className="md:pl-[76px] lg:pl-rail" inert={drawerOpen}>
         <header className="sticky top-0 z-20 border-b border-line bg-bg/85 backdrop-blur-md supports-[backdrop-filter]:bg-bg/70">
           <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-2.5 px-3 sm:h-16 sm:gap-3 sm:px-6 lg:px-10">
             <button

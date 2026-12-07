@@ -438,7 +438,7 @@ function RedirectForm({
     active !== (item?.active ?? true) ||
     note !== (item?.note ?? "");
   const input =
-    "h-10 w-full min-w-0 rounded-lg border border-line-strong bg-surface px-3 font-mono text-sm text-ink placeholder:text-ink-3 disabled:bg-surface-2 disabled:text-ink-3 aria-invalid:border-danger";
+    "h-control w-full min-w-0 rounded-lg border border-line-strong bg-surface px-3 font-mono text-sm text-ink placeholder:text-ink-3 disabled:bg-surface-2 disabled:text-ink-3 aria-invalid:border-danger";
 
   return (
     <Dialog

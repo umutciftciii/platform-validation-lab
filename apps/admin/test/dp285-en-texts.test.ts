@@ -17,7 +17,7 @@ const load = (dir: string): Record<string, string> =>
 describe("DP-285: staff-en changed only by the new error code", () => {
   it("one render gains the DATABASE_UNAVAILABLE entry; everything else is byte-identical", () => {
     const before = load("dp285-en");
-    const after = load("catalog-en");
+    const after = load("ui1-en");
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
     const key = "Staff client messages (EN) > explains every refusal a call can meet #1";
     const changed = Object.keys(before).filter((k) => before[k] !== after[k]);

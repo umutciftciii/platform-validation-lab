@@ -113,7 +113,7 @@ describe("DP-478: EN renders of the system owner area changed only where approve
       ),
     );
   const before = load("dp478-en");
-  const after = load("catalog-en");
+  const after = load("ui1-en");
   const OPEN =
     'class="space-y-3 rounded-xl border border-line bg-surface-2 p-4" aria-label="Confirm with your authenticator">';
   function approved(html: string): string {

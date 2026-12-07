@@ -4,10 +4,9 @@
  * and an empty queue have their own states. Users without catalogue access see why.
  */
 import Link from "next/link";
-import { ReviewQueueResponseSchema } from "@dream/contracts";
 import type { Translate } from "../../lib/i18n/types";
 import { getAdminLocale, getTranslator } from "../../lib/i18n/server";
-import { serverRead } from "../../lib/server-api";
+import { readReviewQueue } from "../../lib/overview-data";
 import { ReviewQueueList } from "../catalog/review-queue";
 import { Icon } from "../icons";
 import { EmptyState, ErrorState, Panel, Skeleton } from "../ui";
@@ -15,7 +14,7 @@ import { EmptyState, ErrorState, Panel, Skeleton } from "../ui";
 const SHOWN = 5;
 
 export async function ProductReviewPanel({ now }: { now: Date }) {
-  const queue = await serverRead("/api/v1/admin/catalog/review-queue", ReviewQueueResponseSchema);
+  const queue = await readReviewQueue();
   const [t, locale] = [await getTranslator(), await getAdminLocale()];
   const action = (
     <Link
@@ -35,8 +34,8 @@ export async function ProductReviewPanel({ now }: { now: Date }) {
           ? t("dashboard.review.descriptionTotal", { total: queue.data.total })
           : t("dashboard.review.description")
       }
-      action={queue.ok && queue.data.total > 0 ? action : undefined}
-      bodyClassName="px-0! pb-2! pt-3!"
+      footer={queue.ok && queue.data.total > 0 ? action : undefined}
+      bodyClassName="px-0! pb-0! pt-3!"
     >
       {!queue.ok ? (
         queue.status === 403 ? (

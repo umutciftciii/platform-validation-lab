@@ -223,7 +223,18 @@ describe("Recent activity (EN)", () => {
 
 describe("Quick actions (EN)", () => {
   it("renders every action (the same for every role)", () => {
-    expect(html(<QuickActions t={EN} />)).toContain("Invite a colleague");
+    expect(html(<QuickActions t={EN} />)).toContain("Plan a meeting");
+  });
+
+  // UI-1 (F-10): an action shows only when the session opens its screen; new leads are counted.
+  it("shows only the actions of the screens the session opens, with the new leads", () => {
+    const out = html(<QuickActions t={EN} screens={["leads", "content"]} newLeads={3} />);
+    expect(out).toContain('href="/content/new"');
+    expect(out).toContain('href="/leads"');
+    expect(out).not.toContain('href="/products/new"');
+    expect(out).not.toContain('href="/crm/calendar/new"');
+    expect(out).toContain("3 new waiting");
+    expect(html(<QuickActions t={EN} screens={[]} />)).toBe("");
   });
 });
 

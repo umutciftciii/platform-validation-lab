@@ -148,9 +148,7 @@ function Group({
         />
         <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="type-display text-[1.0625rem] font-semibold tracking-[-0.01em] text-ink">
-              {title}
-            </span>
+            <span className="type-section-title text-ink">{title}</span>
             <span className="tabular rounded-full bg-surface-2 px-2 text-xs text-ink-3 ring-1 ring-line">
               {count}
             </span>
@@ -293,10 +291,7 @@ export function ContentComparison({
     >
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 pt-5 sm:px-6">
         <div className="min-w-0">
-          <h2
-            id="proposal-title"
-            className="type-display text-[1.0625rem] font-semibold tracking-[-0.01em] text-ink"
-          >
+          <h2 id="proposal-title" className="type-section-title text-ink">
             {t("companyReview.comparison.title")}
           </h2>
           <p className="mt-0.5 text-sm text-ink-3">{t("companyReview.comparison.description")}</p>

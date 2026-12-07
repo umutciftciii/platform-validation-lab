@@ -23,9 +23,7 @@ export default async function CalendarCallbackPage() {
   const t = await getTranslator();
   return (
     <AuthFrame>
-      <h1 className="type-display mb-6 text-[2rem] font-semibold leading-tight text-ink">
-        {t("crmCalendarSync.callback.title")}
-      </h1>
+      <h1 className="type-display-title mb-6 text-ink">{t("crmCalendarSync.callback.title")}</h1>
       <CalendarCallback />
     </AuthFrame>
   );

@@ -11,7 +11,7 @@ import { Icon } from "../icons";
 import { buttonStyles, cx } from "../ui";
 
 export const AUTH_FIELD =
-  "block h-11 w-full rounded-lg border border-line-strong bg-surface px-3.5 text-[0.9375rem] text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] duration-150 hover:border-ink-3 focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15 aria-invalid:border-danger aria-invalid:focus:ring-danger/15";
+  "block h-11 w-full rounded-lg border border-line-strong bg-surface px-3.5 text-body text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] duration-150 hover:border-ink-3 focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15 aria-invalid:border-danger aria-invalid:focus:ring-danger/15";
 
 export function ErrorBox({ children }: { children: ReactNode }) {
   return (
@@ -216,7 +216,7 @@ export function Heading({
           {eyebrow}
         </p>
       ) : null}
-      <h1 className="type-display text-[2rem] font-semibold leading-tight text-ink">{title}</h1>
+      <h1 className="type-display-title text-ink">{title}</h1>
       {children ? <div className="mt-2 text-ink-2">{children}</div> : null}
     </header>
   );

@@ -28,7 +28,7 @@ const UNCHANGED = [
 
 describe("ADM-1: EN renders of the Overview changed only where the sample data was", () => {
   const before = load("adm1-en");
-  const after = load("catalog-en");
+  const after = load("ui1-en");
 
   it("keeps every render of the untouched widgets byte for byte", () => {
     const keys = Object.keys(before).filter((k) => UNCHANGED.some((p) => k.startsWith(p)));
