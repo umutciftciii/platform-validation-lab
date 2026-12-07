@@ -25,7 +25,7 @@ export const dashboard: Messages["dashboard"] = {
     noAccess: "Erişim yok",
     bySite: "{site} {count}",
     shareLabel: "Site başına: {parts}",
-    leads: { label: "Açık lead'ler", hint: "{count} yeni" },
+    leads: { label: "Açık talepler", hint: "{count} yeni" },
     customers: { label: "Müşteriler", hint: "CRM'deki firmalar" },
     tasks: { label: "Açık görevler", hint: "{overdue} gecikmiş · {mine} sizde" },
     products: { label: "Yayındaki ürünler", hint: "{listed} listelenmiş" },
@@ -35,7 +35,7 @@ export const dashboard: Messages["dashboard"] = {
     errorText: "Biraz sonra tekrar deneyin.",
     emptyTitle: "Rolleriniz için rakam yok",
     emptyText:
-      "Rolleriniz henüz hiçbir sitenin lead, müşteri, görev, ürün veya sayfalarını okumuyor.",
+      "Rolleriniz henüz hiçbir sitenin talep, müşteri, görev, ürün veya sayfalarını okumuyor.",
   },
   /** Son etkinlikler: okuyabildiğiniz denetim kaydının en yeni girişleri (olay kodları olduğu gibi). */
   activity: {
@@ -103,7 +103,7 @@ export const dashboard: Messages["dashboard"] = {
     newsValue: "{total} haberden {published} yayında",
     products: "Ürünler",
     productsValue: "{listed} listelenmişten {published} yayında",
-    leads: "Lead'ler",
+    leads: "Talepler",
     leadsValue: "{open} açık · {new} yeni",
     customers: "Müşteriler",
     tasks: "Görevler",

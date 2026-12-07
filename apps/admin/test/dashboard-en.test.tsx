@@ -10,7 +10,13 @@
 // state. This file was recorded again with ADM1_RECORD_EN=1; the ML-12e recording it replaces is
 // kept in fixtures/adm1-en, and test/adm1-en-texts.test.ts checks that every render of the
 // unchanged widgets is identical and that no sample data is left.
-import type { StaffSessionResponse } from "@dream/contracts";
+// DP-489: recorded again with DP489_RECORD_EN=1 (audit sentences, capability-based actions); the
+// UI-1 recording is kept in fixtures/ui1b-en and test/ui1b-en-texts.test.ts allows only those changes.
+import {
+  ADMIN_CRM_MEETINGS_API,
+  type AdminScreenId,
+  type StaffSessionResponse,
+} from "@dream/contracts";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTranslator } from "../lib/i18n/translate";
@@ -26,6 +32,10 @@ import {
 } from "./support/overview-fixtures";
 
 const REVIEW_QUEUE = "/api/v1/admin/catalog/review-queue";
+const CMS_CONTEXT = "/api/v1/admin/cms/context";
+const CATALOG_CONTEXT = "/api/v1/admin/catalog/context";
+const MEETINGS = `${ADMIN_CRM_MEETINGS_API}?upcoming=1`;
+const ALL_CAN = { content: true, products: true, meeting: true } as const;
 const reads = new Map<string, unknown>();
 const FAIL = Symbol("fail");
 const FORBIDDEN = Symbol("forbidden");
@@ -63,7 +73,8 @@ const { ActivityFeed, ActivityFeedSkeleton } =
 const { KpiStrip, KpiStripSkeleton } = await import("../components/dashboard/kpi-strip");
 const { ProductReviewPanel, ProductReviewSkeleton } =
   await import("../components/dashboard/product-review");
-const { QuickActions } = await import("../components/dashboard/quick-actions");
+const { QuickActions, QuickActionsLive, WritePageButton } =
+  await import("../components/dashboard/quick-actions");
 const { SessionCard } = await import("../components/dashboard/session-card");
 const { SiteStatusPanel, SiteStatusSkeleton } = await import("../components/dashboard/site-status");
 
@@ -115,6 +126,24 @@ const REVIEW_ITEMS = [
 ];
 
 const html = (node: ReactElement) => renderToStaticMarkup(node);
+
+/** DP-489: the answers the create capabilities are read from (CMS, catalogue, meetings). */
+function capabilities(can: { content: boolean; products: boolean; meeting: boolean }) {
+  const site = { id: BV_SITE.id, key: "BV", name: "Dream Petroleum BV" };
+  reads.set(CMS_CONTEXT, {
+    sites: [{ ...site, locale: "en", canEdit: can.content, canPublish: false }],
+  });
+  reads.set(CATALOG_CONTEXT, {
+    sites: [{ ...site, canEdit: can.products, canPublish: false }],
+    canEditMaster: can.products,
+    canApprove: false,
+  });
+  reads.set(MEETINGS, {
+    meetings: [],
+    truncated: false,
+    sites: [{ site, canManage: can.meeting, owners: [] }],
+  });
+}
 const overview = async () => html((await OverviewPage()) as ReactElement);
 const reviewPanel = async (now = NOW) => html((await ProductReviewPanel({ now })) as ReactElement);
 const section = (slug: string) => ({ params: Promise.resolve({ section: slug }) }) as never;
@@ -223,18 +252,66 @@ describe("Recent activity (EN)", () => {
 
 describe("Quick actions (EN)", () => {
   it("renders every action (the same for every role)", () => {
-    expect(html(<QuickActions t={EN} />)).toContain("Plan a meeting");
+    expect(html(<QuickActions t={EN} can={ALL_CAN} />)).toContain("Plan a meeting");
   });
 
   // UI-1 (F-10): an action shows only when the session opens its screen; new leads are counted.
   it("shows only the actions of the screens the session opens, with the new leads", () => {
-    const out = html(<QuickActions t={EN} screens={["leads", "content"]} newLeads={3} />);
+    const out = html(
+      <QuickActions t={EN} screens={["leads", "content"]} can={ALL_CAN} newLeads={3} />,
+    );
     expect(out).toContain('href="/content/new"');
     expect(out).toContain('href="/leads"');
     expect(out).not.toContain('href="/products/new"');
     expect(out).not.toContain('href="/crm/calendar/new"');
     expect(out).toContain("3 new waiting");
     expect(html(<QuickActions t={EN} screens={[]} />)).toBe("");
+  });
+
+  // DP-489 (UI-1a staging acceptance): the actions that create show only for a viewer who may
+  // create (the screens' own capabilities); reading a screen is not enough.
+  it("hides the actions the viewer may not create", () => {
+    const none = { content: false, products: false, meeting: false };
+    const hrefs = (out: string) => [...out.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    expect(hrefs(html(<QuickActions t={EN} can={none} />))).toEqual(["/leads"]);
+    expect(hrefs(html(<QuickActions t={EN} />))).toEqual(["/leads"]);
+    // A read-only viewer of content and products: nothing to create, no quick action.
+    expect(html(<QuickActions t={EN} screens={["content", "products"]} can={none} />)).toBe("");
+    expect(
+      hrefs(
+        html(
+          <QuickActions
+            t={EN}
+            screens={["content", "products", "crm"]}
+            can={{ content: true, products: false, meeting: true }}
+          />,
+        ),
+      ),
+    ).toEqual(["/content/new", "/crm/calendar/new"]);
+  });
+
+  it("reads the capabilities from the screens' own answers, deny by default", async () => {
+    const hrefs = async (screens?: AdminScreenId[]) =>
+      [
+        ...html((await QuickActionsLive({ screens })) as ReactElement).matchAll(/href="([^"]+)"/g),
+      ].map((m) => m[1]);
+    const write = async (screens?: AdminScreenId[]) =>
+      html(((await WritePageButton({ screens })) ?? <></>) as ReactElement);
+    capabilities({ content: true, products: true, meeting: true });
+    expect(await hrefs()).toEqual(["/content/new", "/products/new", "/leads", "/crm/calendar/new"]);
+    expect(await write()).toContain("Write a page");
+    // A screen the session does not open is not asked.
+    expect(await hrefs(["leads"])).toEqual(["/leads"]);
+    expect(await write(["leads", "crm"])).toBe("");
+    capabilities({ content: false, products: false, meeting: false });
+    expect(await hrefs()).toEqual(["/leads"]);
+    expect(await write()).toBe("");
+    // Refused or failed answers count as "may not".
+    reads.set(CMS_CONTEXT, FORBIDDEN);
+    reads.set(CATALOG_CONTEXT, FAIL);
+    reads.set(MEETINGS, FORBIDDEN);
+    expect(await hrefs()).toEqual(["/leads"]);
+    expect(await write()).toBe("");
   });
 });
 

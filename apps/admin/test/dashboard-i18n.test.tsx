@@ -63,7 +63,7 @@ const { ActivityFeed } = await import("../components/dashboard/activity-feed");
 const { KpiStrip } = await import("../components/dashboard/kpi-strip");
 const { ProductReviewPanel, ProductReviewSkeleton } =
   await import("../components/dashboard/product-review");
-const { QuickActions } = await import("../components/dashboard/quick-actions");
+const { QuickActions, WritePageButton } = await import("../components/dashboard/quick-actions");
 const { SessionCard } = await import("../components/dashboard/session-card");
 const { SiteStatusPanel } = await import("../components/dashboard/site-status");
 
@@ -216,7 +216,6 @@ describe("Overview page (TR)", () => {
     expect(tr).not.toContain("Örnek veri");
     expect(tr).toContain("İnceleme kuyruğu yükleniyor");
     expect(tr).toContain("Rakamlar yükleniyor");
-    expect(tr).toContain("Sayfa yaz");
     vi.setSystemTime(NOW);
     expect((await compare(page)).tr).toContain("İyi günler, Sanne");
   });
@@ -239,7 +238,9 @@ describe("Widgets (TR)", () => {
     reads.set(OVERVIEW_PATH, overviewData(BV_SITE, COM_SITE));
     const { tr } = await compare(async () => (await KpiStrip()) as ReactElement);
     expect(tr).toContain("Bir bakışta");
-    expect(tr).toContain("Açık lead&#x27;ler");
+    expect(tr).toContain("Açık talepler");
+    // Glossary: lead = talep; no visible Turkish text says "lead" (markup ids may).
+    expect(tr.replace(/<[^>]+>/g, " ")).not.toMatch(/lead/i);
     expect(tr).toContain("1.240");
     expect(tr).toContain("2 gecikmiş · 3 sizde");
     reads.set(OVERVIEW_PATH, overviewData(PRODUCTS_ONLY));
@@ -275,10 +276,30 @@ describe("Widgets (TR)", () => {
   });
 
   it("quick actions keep their links", async () => {
-    const { tr } = await compare((l) => <QuickActions t={T[l]} />);
+    const can = { content: true, products: true, meeting: true };
+    const { tr } = await compare((l) => <QuickActions t={T[l]} can={can} />);
     expect(tr).toContain("Hızlı işlemler");
     for (const href of ["/content/new", "/products/new", "/leads", "/crm/calendar/new"])
       expect(tr).toContain(`href="${href}"`);
+  });
+
+  // DP-489: the masthead's "Write a page" only for a viewer who may create a page.
+  it("write-a-page button: Turkish, only with content:edit", async () => {
+    const site = (canEdit: boolean) => ({
+      id: "0190f2a1-0000-7000-8000-000000000a01",
+      key: "BV",
+      name: "Dream Petroleum BV",
+      locale: "en",
+      canEdit,
+      canPublish: false,
+    });
+    const button = async () => ((await WritePageButton({})) ?? <></>) as ReactElement;
+    reads.set("/api/v1/admin/cms/context", { sites: [site(false), site(true)] });
+    const { tr } = await compare(button);
+    expect(tr).toContain("Sayfa yaz");
+    expect(tr).toContain('href="/content"');
+    reads.set("/api/v1/admin/cms/context", { sites: [site(false)] });
+    expect((await compare(button)).tr).toBe("");
   });
 
   it("session card: every variant, Turkish times", async () => {
