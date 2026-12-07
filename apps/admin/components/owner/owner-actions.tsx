@@ -79,8 +79,8 @@ export function StepUpPrompt({
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function verify() {
+    if (busy || !code.trim()) return;
     setBusy(true);
     setError(null);
     const up = await stepUp(code.replace(/\s/g, ""));
@@ -91,6 +91,10 @@ export function StepUpPrompt({
     }
     await retry();
     setBusy(false);
+  }
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    void verify();
   }
   if (variant === "dialog") {
     return (
@@ -122,9 +126,15 @@ export function StepUpPrompt({
       </DialogForm>
     );
   }
+  // CRM-EMAIL-MFA (DP-478): the inline prompt is NOT a <form>. Cards show it inside their own
+  // form (the e-mail provider and encryption key cards do), and a <form> inside a <form> breaks the
+  // page: the browser submits the inner form natively (a GET reload of the page, the typed values
+  // lost) and React's onSubmit never runs, so the code is never sent. A group with plain buttons
+  // works wherever it is placed; Enter in the code field verifies here and never submits a form
+  // around the prompt.
   return (
-    <form
-      onSubmit={submit}
+    <div
+      role="group"
       className="space-y-3 rounded-xl border border-line bg-surface-2 p-4"
       aria-label={t("owner.stepUp.form")}
     >
@@ -137,11 +147,21 @@ export function StepUpPrompt({
           className={FIELD}
           value={code}
           onChange={(e) => setCode(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            void verify();
+          }}
         />
       </Field>
       {error ? <FormMessage kind="error">{error}</FormMessage> : null}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={buttonStyles.primary} disabled={busy || !code.trim()}>
+        <button
+          type="button"
+          className={buttonStyles.primary}
+          disabled={busy || !code.trim()}
+          onClick={() => void verify()}
+        >
           {busy ? <Spinner size={14} /> : null}
           <span>{t("owner.stepUp.confirm")}</span>
         </button>
@@ -149,7 +169,7 @@ export function StepUpPrompt({
           {t("owner.stepUp.cancel")}
         </button>
       </div>
-    </form>
+    </div>
   );
 }
 

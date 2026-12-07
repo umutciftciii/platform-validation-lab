@@ -5,7 +5,7 @@
 // API, the step-up prompt and the success notice) plus the owner client's messages. Every render
 // goes through support/en-baseline-render: it is compared with the HTML recorded on private main
 // 10dec17 (before ML-12e) in fixtures/catalog-en/owner-en.json.gz (record with ML12E_RECORD_EN=1,
-// this file only).
+// this file only). DP-478 re-recorded the five step-up renders: the inline prompt is a group, not a form.
 //
 // The system owner is not the platform super admin: every owner route answers 404 to anyone but
 // the designated owner (a super admin included), so the owner pages call notFound() and the
