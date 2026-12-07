@@ -42,7 +42,7 @@ const ROW =
 describe("COM-1: EN renders changed only where approved", () => {
   it("seo-en: only the two descriptions name the chosen site", () => {
     const before = load("com1-en", "seo-en");
-    const after = load("catalog-en", "seo-en");
+    const after = load("ui1-en", "seo-en");
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
     let changed = 0;
     for (const key of Object.keys(before)) {

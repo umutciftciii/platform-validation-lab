@@ -10,6 +10,13 @@ export const dashboard = {
     greeting: "{greeting}, {name}",
     intro: "Live figures of the Dream Petroleum sites your roles can read.",
     writePage: "Write a page",
+    /** UI-1 (F-07): today's summary chips in the masthead, each opening its list. */
+    summary: "Today",
+    chips: {
+      newLeads: { one: "{count} new lead", other: "{count} new leads" },
+      overdueTasks: { one: "{count} overdue task", other: "{count} overdue tasks" },
+      review: { one: "{count} waiting for review", other: "{count} waiting for review" },
+    },
   },
   /**
    * The figures strip (components/dashboard/kpi-strip.tsx, ADM-1 / DP-083): live counts from
@@ -22,6 +29,8 @@ export const dashboard = {
     noAccess: "No access",
     /** One site's share of a reading: "Dream Petroleum BV 3". */
     bySite: "{site} {count}",
+    /** UI-1 (F-08): the accessible name of the per-site share bar. */
+    shareLabel: "Per site: {parts}",
     leads: { label: "Open leads", hint: "{count} new" },
     customers: { label: "Customers", hint: "Companies in the CRM" },
     tasks: { label: "Open tasks", hint: "{overdue} overdue · {mine} yours" },
@@ -51,13 +60,13 @@ export const dashboard = {
     errorText: "Try again in a moment.",
     loading: "Loading recent activity",
   },
-  /** Quick actions (components/dashboard/quick-actions.tsx), one per module. */
+  /** Quick actions (components/dashboard/quick-actions.tsx, UI-1 F-10), shown per screen access. */
   quickActions: {
     title: "Quick actions",
     content: { label: "Write a page", detail: "Draft for either site" },
-    products: { label: "Update a data sheet", detail: "Product specifications" },
-    staff: { label: "Invite a colleague", detail: "Staff account and role" },
-    audit: { label: "Open the audit log", detail: "Who changed what, when" },
+    products: { label: "Add a product", detail: "New product master" },
+    leads: { label: "Answer leads", detail: "Open requests", detailCount: "{count} new waiting" },
+    meeting: { label: "Plan a meeting", detail: "CRM calendar" },
   },
   /** The review queue panel (components/dashboard/product-review.tsx). */
   review: {

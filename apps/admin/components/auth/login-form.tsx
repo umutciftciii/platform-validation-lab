@@ -74,7 +74,7 @@ async function postJson(path: string, body: unknown): Promise<Response> {
 }
 
 const FIELD =
-  "block h-11 w-full rounded-lg border border-line-strong bg-surface px-3.5 text-[0.9375rem] text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] duration-150 hover:border-ink-3 focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15 aria-invalid:border-danger aria-invalid:focus:ring-danger/15";
+  "block h-11 w-full rounded-lg border border-line-strong bg-surface px-3.5 text-body text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] duration-150 hover:border-ink-3 focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15 aria-invalid:border-danger aria-invalid:focus:ring-danger/15";
 
 const noopSubscribe = () => () => {};
 let cookieProbe: boolean | undefined;

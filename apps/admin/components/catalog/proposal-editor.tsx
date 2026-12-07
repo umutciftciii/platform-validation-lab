@@ -139,10 +139,7 @@ export function ProposalTextEditor({
     >
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 pt-5 sm:px-6">
         <div className="min-w-0">
-          <h2
-            id="proposal-title"
-            className="type-display text-[1.0625rem] font-semibold tracking-[-0.01em] text-ink"
-          >
+          <h2 id="proposal-title" className="type-section-title text-ink">
             {t("companyReview.editor.title")}
           </h2>
           <p className="mt-0.5 text-sm text-ink-3">{t("companyReview.editor.description")}</p>

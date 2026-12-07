@@ -90,7 +90,8 @@ describe("Leads, Staff, Owner, Overview: no hard-coded UI text (ML-12e)", () => 
       owner: 9,
       // ADM-1: − lib/demo-data.ts; + the audit log and Sites pages and lib/audit-view.ts.
       // ML-ADMIN-B: + app/(console)/sites/[siteId]/ui-texts/[locale]/page.tsx.
-      dashboard: 14,
+      // UI-1: + components/dashboard/masthead-summary.tsx.
+      dashboard: 15,
     });
   });
 

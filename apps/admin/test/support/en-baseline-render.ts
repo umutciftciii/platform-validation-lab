@@ -73,6 +73,10 @@
 // "Add a Language column" choice; company-review-en, company-review-render and leads-en are
 // recorded again with A11_RECORD_EN=1 (only those files). The recordings they replace are kept in
 // fixtures/a11-en, and test/a11-en-texts.test.ts allows only those changes against them.
+// UI-1 (DP-483): the design system's type styles and control height replace free text sizes and
+// h-10 (classes only), and the overview gets its new cards (F-07, F-08, F-10, F-13 to F-15); every
+// EN render test is recorded again with UI1_RECORD_EN=1. The recording it replaces is kept in
+// fixtures/ui1-en, and test/ui1-en-texts.test.ts allows only those changes against it.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -107,7 +111,8 @@ const RECORD =
   process.env["ADM1_RECORD_EN"] === "1" ||
   process.env["COOKIE1_RECORD_EN"] === "1" ||
   process.env["DP016_RECORD_EN"] === "1" ||
-  process.env["A11_RECORD_EN"] === "1";
+  process.env["A11_RECORD_EN"] === "1" ||
+  process.env["UI1_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

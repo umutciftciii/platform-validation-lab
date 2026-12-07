@@ -18,16 +18,16 @@ const BUTTON_BASE =
 export const buttonStyles = {
   primary: cx(
     BUTTON_BASE,
-    "h-10 px-4 bg-petrol text-petrol-ink hover:bg-petrol-strong disabled:hover:bg-petrol shadow-[inset_0_-1px_0_rgb(0_0_0/0.14),0_1px_2px_rgb(0_0_0/0.08)]",
+    "h-control px-4 bg-petrol text-petrol-ink hover:bg-petrol-strong disabled:hover:bg-petrol shadow-[inset_0_-1px_0_rgb(0_0_0/0.14),0_1px_2px_rgb(0_0_0/0.08)]",
   ),
   secondary: cx(
     BUTTON_BASE,
-    "h-10 px-4 border border-line-strong bg-surface text-ink hover:border-ink-3 hover:bg-surface-2 disabled:hover:border-line-strong disabled:hover:bg-surface",
+    "h-control px-4 border border-line-strong bg-surface text-ink hover:border-ink-3 hover:bg-surface-2 disabled:hover:border-line-strong disabled:hover:bg-surface",
   ),
   /** DP-268: the confirm button of a destructive dialog (unpublish, delete, remove a role). */
   danger: cx(
     BUTTON_BASE,
-    "h-10 px-4 bg-danger text-surface hover:bg-danger/90 disabled:hover:bg-danger shadow-[inset_0_-1px_0_rgb(0_0_0/0.14),0_1px_2px_rgb(0_0_0/0.08)]",
+    "h-control px-4 bg-danger text-surface hover:bg-danger/90 disabled:hover:bg-danger shadow-[inset_0_-1px_0_rgb(0_0_0/0.14),0_1px_2px_rgb(0_0_0/0.08)]",
   ),
   ghost: cx(BUTTON_BASE, "h-9 px-3 text-ink-2 hover:bg-surface-2 hover:text-ink"),
   icon: cx(BUTTON_BASE, "size-9 text-ink-2 hover:bg-surface-2 hover:text-ink"),
@@ -45,6 +45,7 @@ export function Panel({
   className,
   bodyClassName,
   id,
+  footer,
 }: {
   title: string;
   description?: string;
@@ -53,6 +54,8 @@ export function Panel({
   className?: string;
   bodyClassName?: string;
   id?: string;
+  /** UI-1 (F-01): an optional strip under the body (a "see all" link, a count, paging). */
+  footer?: ReactNode;
 }) {
   const headingId = id ? `${id}-title` : undefined;
   return (
@@ -64,10 +67,7 @@ export function Panel({
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 pt-5 sm:px-6">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2
-              id={headingId}
-              className="type-display text-[1.0625rem] font-semibold tracking-[-0.01em] text-ink"
-            >
+            <h2 id={headingId} className="type-section-title text-ink">
               {title}
             </h2>
           </div>
@@ -76,6 +76,11 @@ export function Panel({
         {action}
       </header>
       <div className={cx("px-5 pb-5 pt-4 sm:px-6", bodyClassName)}>{children}</div>
+      {footer ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-2xl border-t border-line bg-surface-2/70 px-5 py-3 text-sm text-ink-3 sm:px-6">
+          {footer}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -114,11 +119,109 @@ export function Avatar({ name, size = "md" }: { name: string; size?: "sm" | "md"
       aria-hidden="true"
       className={cx(
         "inline-flex shrink-0 items-center justify-center rounded-full bg-surface-2 font-semibold text-ink-2 ring-1 ring-line",
-        size === "sm" ? "size-7 text-[0.6875rem]" : "size-9 text-xs",
+        size === "sm" ? "size-7 text-micro" : "size-9 text-xs",
       )}
     >
       {initials(name)}
     </span>
+  );
+}
+
+// --- UI-1: icon tiles and shares ---------------------------------------------------------
+
+export type TileTone = "petrol" | "amber" | "success" | "neutral";
+
+const TILE_TONES: Record<TileTone, string> = {
+  petrol: "text-tile-petrol",
+  amber: "text-tile-amber",
+  success: "text-tile-success",
+  neutral: "text-tile-neutral",
+};
+
+/**
+ * UI-1 (F-08, owner choice C): the icon that leads a card, a figure or a list row — a brand-navy
+ * tile with the quarter arcs of the DP ring in its corner, the icon in its tone. Decorative.
+ */
+export function IconTile({
+  icon,
+  tone = "petrol",
+  size = "md",
+  className,
+}: {
+  icon: IconKey;
+  tone?: TileTone;
+  size?: "sm" | "md";
+  className?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cx(
+        "inline-flex shrink-0 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08),0_6px_14px_-8px_var(--tile-to)]",
+        size === "sm" ? "size-8 rounded-lg" : "size-11 rounded-xl",
+        TILE_TONES[tone],
+        className,
+      )}
+    >
+      <span className="relative flex size-full items-center justify-center overflow-hidden rounded-[inherit] bg-linear-150 from-tile-from to-tile-to">
+        <svg
+          viewBox="0 0 48 48"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.2}
+          className="absolute inset-0 size-full"
+        >
+          <path d="M48 38a10 10 0 0 0-10 10" opacity={0.75} />
+          <path d="M48 33a15 15 0 0 0-15 15" opacity={0.45} />
+          <path d="M48 28a20 20 0 0 0-20 20" opacity={0.22} />
+        </svg>
+        <Icon name={icon} size={size === "sm" ? 16 : 21} strokeWidth={1.8} className="relative" />
+      </span>
+    </span>
+  );
+}
+
+/**
+ * UI-1 (F-08): two shares of one figure (BV and Corporate) as a bar, with a written legend so the
+ * colours are never the only cue. `parts` with a zero total draws an empty track.
+ */
+export function ShareBar({
+  parts,
+  label,
+}: {
+  parts: readonly { name: string; value: number; display: string }[];
+  label: string;
+}) {
+  const total = parts.reduce((sum, p) => sum + p.value, 0);
+  const tones = ["bg-petrol", "bg-chart-2"] as const;
+  return (
+    <div>
+      <div
+        role="img"
+        aria-label={label}
+        className="flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-surface-2"
+      >
+        {total > 0
+          ? parts.map((p, i) =>
+              p.value > 0 ? (
+                <span
+                  key={p.name}
+                  className={cx("block h-full", tones[i % tones.length])}
+                  style={{ width: `${(p.value / total) * 100}%` }}
+                />
+              ) : null,
+            )
+          : null}
+      </div>
+      <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-3" aria-hidden="true">
+        {parts.map((p, i) => (
+          <span key={p.name} className="tabular inline-flex items-center gap-1.5">
+            <span className={cx("size-2 rounded-[2px]", tones[i % tones.length])} />
+            {p.display}
+          </span>
+        ))}
+      </p>
+    </div>
   );
 }
 

@@ -32,7 +32,7 @@ const TEXTS = Object.values(DP016_CHANGED).map(([was, is]) => [escape(was), esca
 
 describe("DP-016: EN renders changed only where approved", () => {
   const before = load("dp016-en", "content-en");
-  const after = load("catalog-en", "content-en");
+  const after = load("ui1-en", "content-en");
 
   it("adds the Media tab and the library button and rewords the two hints, nothing else", () => {
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());

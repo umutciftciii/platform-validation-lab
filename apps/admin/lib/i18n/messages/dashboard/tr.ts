@@ -11,6 +11,12 @@ export const dashboard: Messages["dashboard"] = {
     greeting: "{greeting}, {name}",
     intro: "Rollerinizin okuyabildiği Dream Petroleum sitelerinin güncel rakamları.",
     writePage: "Sayfa yaz",
+    summary: "Bugün",
+    chips: {
+      newLeads: { one: "{count} yeni talep", other: "{count} yeni talep" },
+      overdueTasks: { one: "{count} gecikmiş görev", other: "{count} gecikmiş görev" },
+      review: { one: "{count} inceleme bekliyor", other: "{count} inceleme bekliyor" },
+    },
   },
   /** Rakam şeridi (ADM-1 / DP-083): okuyabildiğiniz sitelerin canlı sayıları. */
   kpi: {
@@ -18,6 +24,7 @@ export const dashboard: Messages["dashboard"] = {
     description: "Okuyabildiğiniz sitelerin güncel rakamları",
     noAccess: "Erişim yok",
     bySite: "{site} {count}",
+    shareLabel: "Site başına: {parts}",
     leads: { label: "Açık lead'ler", hint: "{count} yeni" },
     customers: { label: "Müşteriler", hint: "CRM'deki firmalar" },
     tasks: { label: "Açık görevler", hint: "{overdue} gecikmiş · {mine} sizde" },
@@ -49,9 +56,13 @@ export const dashboard: Messages["dashboard"] = {
   quickActions: {
     title: "Hızlı işlemler",
     content: { label: "Sayfa yaz", detail: "Her iki site için taslak" },
-    products: { label: "Bilgi föyü güncelle", detail: "Ürün teknik özellikleri" },
-    staff: { label: "Çalışma arkadaşı davet et", detail: "Personel hesabı ve rolü" },
-    audit: { label: "Denetim kaydını aç", detail: "Kim neyi ne zaman değiştirdi" },
+    products: { label: "Ürün ekle", detail: "Yeni ürün ana kaydı" },
+    leads: {
+      label: "Talepleri yanıtla",
+      detail: "Açık talepler",
+      detailCount: "{count} yeni bekliyor",
+    },
+    meeting: { label: "Toplantı planla", detail: "CRM takvimi" },
   },
   /** İnceleme kuyruğu paneli (ML-12a/b terimleri). */
   review: {

@@ -955,10 +955,7 @@ function DocumentCard({
         <TypeBadge type={doc.type} />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3
-              id={`${id}-title`}
-              className="min-w-0 break-words text-[0.9375rem] font-semibold text-ink"
-            >
+            <h3 id={`${id}-title`} className="min-w-0 break-words text-body font-semibold text-ink">
               {doc.title}
             </h3>
             <PolicyPill policy={doc.accessPolicy} />

@@ -295,7 +295,7 @@ export function PageEditor({
                   hint={t("content.editor.page.addressSlugHint")}
                 >
                   <div className="flex items-center">
-                    <span className="inline-flex h-10 items-center rounded-l-lg border border-r-0 border-line-strong bg-surface-2 px-3 font-mono text-sm text-ink-3">
+                    <span className="inline-flex h-control items-center rounded-l-lg border border-r-0 border-line-strong bg-surface-2 px-3 font-mono text-sm text-ink-3">
                       {article ? "/news/" : "/"}
                     </span>
                     <input

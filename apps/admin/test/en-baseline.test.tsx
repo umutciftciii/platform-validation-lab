@@ -82,7 +82,8 @@ const NOTIFICATION_SETTINGS_ITEM =
 
 /**
  * Removes the ML-11 language switch (and its phone-only row), the DP-273 theme-switch tabindex,
- * the ML-13b Translations and DP-298 Legal texts navigation entries and text-node separators.
+ * the ML-13b Translations and DP-298 Legal texts navigation entries and text-node separators,
+ * and UI-1's design tokens (folded back to the free sizes they replaced).
  */
 export function normalize(html: string): string {
   return (
@@ -111,6 +112,23 @@ export function normalize(html: string): string {
         "$1",
       )
       .replaceAll("<!-- -->", "")
+      // UI-1 (DP-483, F-01 to F-04): the design system's tokens replace free sizes; classes only,
+      // folded back to the values they stand for (globals.css).
+      .replace(/class="[^"]*"/g, (attr) =>
+        attr
+          .replace(
+            "type-display-title mt-4 text-white",
+            "type-display mt-4 text-[2.75rem] font-semibold text-white",
+          )
+          .replace(
+            /type-display-title (mt-2 )?text-ink/,
+            "type-display $1text-[2rem] font-semibold text-ink",
+          )
+          .replace(/(?<=[" ])text-body(?=[" ])/g, "text-[0.9375rem]")
+          .replace(/(?<=[" ])h-control(?=[" ])/g, "h-10")
+          .replace(/(?<=[" ])w-rail(?=[" ])/g, "w-[264px]")
+          .replace(/(?<=[" ])lg:pl-rail(?=[" ])/g, "lg:pl-[264px]"),
+      )
   );
 }
 

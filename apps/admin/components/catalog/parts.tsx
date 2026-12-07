@@ -14,7 +14,7 @@ import { cx, StatusPill, type PillTone } from "../ui";
 
 /** Text inputs and selects of the console's forms (same look as the sign-in form). */
 export const FIELD =
-  "block h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-[0.9375rem] text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] duration-150 hover:border-ink-3 focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15 aria-invalid:border-danger aria-invalid:focus:ring-danger/15 disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-ink-3";
+  "block h-control w-full rounded-lg border border-line-strong bg-surface px-3 text-body text-ink placeholder:text-ink-3 transition-[border-color,box-shadow] duration-150 hover:border-ink-3 focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15 aria-invalid:border-danger aria-invalid:focus:ring-danger/15 disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-ink-3";
 export const TEXTAREA = cx(FIELD, "h-auto min-h-28 py-2 leading-relaxed");
 
 export function Field({
@@ -67,7 +67,7 @@ export function PageHeader({
       ) : null}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <h1 className="type-display flex items-center gap-3 text-[1.625rem] font-semibold text-ink sm:text-[2rem]">
+          <h1 className="type-page-title flex items-center gap-3 text-ink">
             <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-petrol-soft text-petrol-strong ring-1 ring-inset ring-petrol/25">
               <Icon name={icon} size={21} />
             </span>
