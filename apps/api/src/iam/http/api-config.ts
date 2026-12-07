@@ -9,6 +9,8 @@
  * | IAM_MFA_ENC_KEYS, IAM_HMAC_KEY    | TOTP encryption keyring, HMAC key (auth/secrets.ts)          |
  * | DP_DEPLOY_ENV                     | local (default) / staging / production                       |
  * | DP_API_REQUIRE_TLS                | true: serve HTTPS only; mandatory in staging and production |
+ * | DP_LEGAL_STAGING_PREVIEW          | DP-496: "on" serves the legal texts' staging preview; refused |
+ * |                                   | (the API does not start) with DP_DEPLOY_ENV=production       |
  * | DP_API_TLS_CERT_FILE / _KEY_FILE  | PEM files for HTTPS (required with DP_API_REQUIRE_TLS=true)  |
  * | DP_ALLOWED_ORIGINS_{ADMIN,WEB_BV,WEB_CORPORATE} | comma-separated origins for CSRF (D4)      |
  * | DP_ADMIN_BASE_URL                 | origin of the admin app, for enrolment and reset links      |
@@ -16,6 +18,7 @@
  * |                                   | (default: the first DP_ALLOWED_ORIGINS_<APP> entry)          |
  */
 import { readFileSync } from "node:fs";
+import { legalStagingPreviewSwitch } from "@dream/contracts";
 import { loadAuthSecrets, type AuthSecrets } from "../auth/secrets.js";
 import { AUTH_APPS, parseProxyKeys, type AuthAppValue, type ProxyKeyring } from "./proxy-keys.js";
 
@@ -39,6 +42,8 @@ export interface ApiConfig {
   adminBaseUrl: string;
   /** DP-039 (ADR-037): origin of each public site, for the member verification and reset links. */
   siteBaseUrls: Readonly<Record<"WEB_BV" | "WEB_CORPORATE", string>>;
+  /** DP-496: the legal texts' staging preview answers (never in production). */
+  legalStagingPreview: boolean;
 }
 
 export const DEFAULT_ORIGINS: Readonly<Record<AuthAppValue, readonly string[]>> = {
@@ -142,6 +147,13 @@ export function loadApiConfig(
   readFile?: (path: string) => Buffer,
 ): ApiConfig {
   const deployEnv = deployEnvOf(env);
+  // DP-496: unapproved legal texts are never served by a production API, not even as a preview.
+  const legalStagingPreview = legalStagingPreviewSwitch(env["DP_LEGAL_STAGING_PREVIEW"]);
+  if (legalStagingPreview && deployEnv === "production") {
+    throw new ApiConfigError(
+      "DP_LEGAL_STAGING_PREVIEW=on is refused when DP_DEPLOY_ENV=production",
+    );
+  }
   if (deployEnv !== "local") {
     for (const name of SECRET_VARIABLES) {
       if (PLACEHOLDER.test(env[name] ?? "")) {
@@ -172,7 +184,16 @@ export function loadApiConfig(
     const first = [...allowedOrigins[app]][0] ?? (DEFAULT_ORIGINS[app][0] as string);
     siteBaseUrls[app] = parseOrigin(env[variable]?.trim() || first, variable, deployEnv);
   }
-  return { deployEnv, proxyKeys, secrets, tls, allowedOrigins, adminBaseUrl, siteBaseUrls };
+  return {
+    deployEnv,
+    proxyKeys,
+    secrets,
+    tls,
+    allowedOrigins,
+    adminBaseUrl,
+    siteBaseUrls,
+    legalStagingPreview,
+  };
 }
 
 /** Nest injection token of the validated configuration. */

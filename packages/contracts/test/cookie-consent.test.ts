@@ -10,6 +10,7 @@ import {
   CONSENT_COOKIE,
   CookieSettingsContentSchema,
   LEGAL_DOCUMENTS,
+  NECESSARY_ONLY_COOKIE_TEXT,
   NO_GRANTS,
   PublicCookieSettingsResponseSchema,
   applyCookieGrants,
@@ -21,6 +22,7 @@ import {
   cmsTranslationProposal,
   consentCookieAssignment,
   cookieConsentRevision,
+  cookieSettingsForEnvironment,
   cookiePolicyPublication,
   cookiesToRemove,
   effectiveGrants,
@@ -29,6 +31,7 @@ import {
   ga4MeasurementId,
   ga4ScriptUrl,
   grantsFor,
+  isGa4InventoryCookie,
   legalDocumentSiteOnly,
   offeredCategories,
   optionalCategoriesInUse,
@@ -394,5 +397,52 @@ describe("COOKIE-1 translations", () => {
     expect(blank.cookies.map((c) => c.name)).toEqual(BV.cookies.map((c) => c.name));
     expect(blank.banner.title).toBe("");
     expect(CookieSettingsContentSchema.safeParse(blank).success).toBe(false);
+  });
+});
+
+// DP-498: the Corporate banner named Google Analytics on staging, where GA4 has no measurement id.
+describe("cookie settings of the environment (DP-498)", () => {
+  const corporate = (locale: "en" | "tr") =>
+    publicCookieSettings(
+      locale,
+      locale === "en"
+        ? COOKIE_SETTINGS_SEEDS["corporate.site-cookies"].content
+        : (COOKIE_SETTINGS_PROPOSALS["corporate.site-cookies"]?.["tr"]
+            ?.content as CookieSettingsContent),
+      null,
+    );
+
+  it("without GA4 lists no GA4 cookie, asks nothing and never names Google Analytics", () => {
+    for (const locale of ["en", "tr"] as const) {
+      const published = corporate(locale);
+      expect(published.banner.text).toMatch(/Google Analytics/);
+      expect(offeredCategories(published)).toEqual(["analytics"]);
+      const s = cookieSettingsForEnvironment(published, { ga4: false });
+      expect(s.cookies.some(isGa4InventoryCookie)).toBe(false);
+      expect(s.cookies.length).toBeGreaterThan(0); // the necessary ones stay listed
+      expect(offeredCategories(s)).toEqual([]);
+      expect(s.categories.find((c) => c.key === "analytics")?.inUse).toBe(false);
+      expect(s.revision).toBe("1-0");
+      expect(s.banner.text).toBe(NECESSARY_ONLY_COOKIE_TEXT[locale]);
+      expect(s.banner.text).not.toMatch(/Google|Analytics/);
+      expect(PublicCookieSettingsResponseSchema.safeParse({ settings: s }).success).toBe(true);
+    }
+  });
+
+  it("with GA4 configured keeps the settings and the consent unchanged", () => {
+    const published = corporate("en");
+    expect(cookieSettingsForEnvironment(published, { ga4: true })).toBe(published);
+  });
+
+  it("leaves a site without GA4 cookies (BV) as it is", () => {
+    const bv = publicCookieSettings("en", COOKIE_SETTINGS_SEEDS["bv.site-cookies"].content, null);
+    expect(cookieSettingsForEnvironment(bv, { ga4: false })).toBe(bv);
+  });
+
+  it("recognises only GA4's own cookie names", () => {
+    expect(isGa4InventoryCookie({ name: "_ga", match: "exact" })).toBe(true);
+    expect(isGa4InventoryCookie({ name: "_ga_", match: "prefix" })).toBe(true);
+    expect(isGa4InventoryCookie({ name: "_gat", match: "exact" })).toBe(false);
+    expect(isGa4InventoryCookie({ name: "dp_consent", match: "exact" })).toBe(false);
   });
 });

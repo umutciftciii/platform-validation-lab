@@ -166,6 +166,25 @@ export function openReviewMarkers(text: string): string[] {
   return [...text.matchAll(LEGAL_REVIEW_MARKER)].map((m) => (m[1] as string).trim());
 }
 
+/**
+ * Why production refuses to publish a draft (LEGAL-FOOTER, ML-ADMIN-B B8), or null. Production
+ * never publishes a text that still carries a `[[LEGAL-REVIEW: …]]` point, nor words that are not
+ * approved (values filled in at publication are new words). Outside production nothing here
+ * refuses: local and staging may publish drafts to look at them (DP-496 adds a separate staging
+ * preview that publishes nothing).
+ */
+export function legalPublishRefusal(input: {
+  production: boolean;
+  text: string;
+  legalReview: "REQUIRED" | "APPROVED";
+  textChanged: boolean;
+}): "open_review_markers" | "legal_review_required" | null {
+  if (!input.production) return null;
+  if (openReviewMarkers(input.text).length > 0) return "open_review_markers";
+  if (input.textChanged || input.legalReview !== "APPROVED") return "legal_review_required";
+  return null;
+}
+
 export const SITE_ONLY_LEGAL_DOCUMENTS: readonly LegalDocumentKey[] = ["COOKIE_POLICY"];
 export const legalDocumentSiteOnly = (key: LegalDocumentKey): boolean =>
   SITE_ONLY_LEGAL_DOCUMENTS.includes(key);

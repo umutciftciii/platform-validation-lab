@@ -1,6 +1,11 @@
 "use client";
 
-import type { CmsPage, CmsPageResponse, CmsPreviewResponse } from "@dream/contracts";
+import {
+  isSystemActor,
+  type CmsPage,
+  type CmsPageResponse,
+  type CmsPreviewResponse,
+} from "@dream/contracts";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { callCms } from "../../lib/cms-client";
@@ -117,6 +122,12 @@ export function PublicationPanel({
         ) : (
           <p className="text-ink-3">{t("content.editor.publication.notOnSite")}</p>
         )}
+        {p && isSystemActor(p.status === "PUBLISHED" ? p.publishedBy : p.unpublishedBy) ? (
+          // DP-499: "System" is the owner (DP-111 rule, kept); say so instead of a bare word.
+          <p className="text-xs text-ink-3" data-testid="system-publisher-hint">
+            {t("content.editor.publication.systemPublisher")}
+          </p>
+        ) : null}
         {dirty ? (
           <p className="rounded-lg bg-amber-soft px-3 py-2 text-amber-ink">
             {t("content.editor.publication.saveFirst")}

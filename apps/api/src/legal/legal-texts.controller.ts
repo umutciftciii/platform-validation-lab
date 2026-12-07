@@ -14,6 +14,7 @@ import type {
   LegalTextHistoryResponse,
   LegalTextVersionResponse,
   LegalTextsOverview,
+  LegalStagingPreviewResponse,
   PublicLegalTextsResponse,
 } from "@dream/contracts";
 import { Ctx, type RequestContext } from "../iam/http/request-context.js";
@@ -131,5 +132,13 @@ export class PublicLegalTextsController {
   @Header("Cache-Control", "no-store")
   snapshot(@Ctx() ctx: RequestContext): Promise<PublicLegalTextsResponse> {
     return this.texts.publicSnapshot(ctx);
+  }
+
+  /** DP-496: the staging preview of the texts under review (404 unless switched on, never prod). */
+  @Get("staging-preview")
+  @Header("Cache-Control", "no-store")
+  @Header("X-Robots-Tag", "noindex, nofollow")
+  stagingPreview(@Ctx() ctx: RequestContext): Promise<LegalStagingPreviewResponse> {
+    return this.texts.stagingPreview(ctx);
   }
 }

@@ -124,6 +124,7 @@ import {
   LEGAL_TEXTS,
   LEAD_TEXT_ARCHIVE,
   LeadConsentsResponseSchema,
+  LegalStagingPreviewResponseSchema,
   LegalTextVersionResponseSchema,
   LegalTextsOverviewSchema,
   PRIVACY_POLICY_SECTIONS,
@@ -588,6 +589,8 @@ beforeAll(async () => {
     DP_CALENDAR_ENC_KEYS: `1:${randomBytes(32).toString("base64url")}`,
     DP_CALENDAR_SYNC_INTERVAL_SECONDS: "0",
     DP_CALENDAR_INVITES: "off",
+    // DP-496: the legal texts' staging preview (allowed outside production; tested below).
+    DP_LEGAL_STAGING_PREVIEW: "on",
   });
   delete process.env["DP_DEPLOY_ENV"];
   const factory = (await import(pathToFileURL(path.join(API_DIR, "dist/app.factory.js")).href)) as {
@@ -5875,6 +5878,93 @@ describe("ML-ADMIN-B legal texts per site and their approval (DP-437)", () => {
     await expect(asApp.legalTextReviewEvent.delete({ where: { id: ev.id } })).rejects.toThrow(
       /permission denied/i,
     );
+  });
+});
+
+describe("DP-496 legal texts' staging preview", () => {
+  const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+  const DRAFT =
+    "[[LEGAL-REVIEW: test point — staging preview]] [NL-TEST] Cookieverklaring van de testomgeving.\n\nLaatst bijgewerkt: [[LEGAL-REVIEW: datum]]";
+  const preview = async (site: Site) =>
+    parse(
+      await fetch(`${base}/api/v1/public/legal-texts/staging-preview`, {
+        headers: { "x-dp-proxy-key": KEY[site] },
+      }),
+    );
+  async function admin(method: string, p: string, body?: unknown): Promise<Res> {
+    const headers: Record<string, string> = {
+      "x-dp-proxy-key": TEST_KEYS.admin,
+      "x-dp-client-ip": "10.20.30.44",
+      cookie: `__Host-dp_admin_session=${root.token}`,
+    };
+    if (method !== "GET") headers["origin"] = ADMIN_ORIGIN;
+    if (body !== undefined) headers["content-type"] = "application/json";
+    return parse(
+      await fetch(`${base}/api/v1/admin${p}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+    );
+  }
+
+  it("shows the site's own draft without its review markers; stores, publishes and serves nothing else", async () => {
+    const snapshotBefore = JSON.stringify(
+      (
+        await parse(
+          await fetch(`${base}/api/v1/public/legal-texts`, {
+            headers: { "x-dp-proxy-key": KEY.bv },
+          }),
+        )
+      ).body,
+    );
+    const created = await admin("POST", "/legal-texts/drafts", {
+      key: "COOKIE_POLICY",
+      locale: "nl",
+      text: DRAFT,
+      siteId: BV,
+    });
+    expect(created.status, JSON.stringify(created.body).slice(0, 400)).toBeLessThan(300);
+    const draft = LegalTextVersionResponseSchema.parse(created.body).version;
+
+    const res = await preview("bv");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("x-robots-tag")).toMatch(/noindex/);
+    const body = LegalStagingPreviewResponseSchema.parse(res.body);
+    expect(body).toMatchObject({ site: "BV", hostingAssumption: "TR" });
+    const doc = body.documents.find((d) => d.key === "COOKIE_POLICY" && d.locale === "nl");
+    expect(doc).toMatchObject({
+      source: "draft",
+      version: null,
+      legalReview: "REQUIRED",
+      sha256: sha(DRAFT),
+      openPoints: 2,
+      text: "[NL-TEST] Cookieverklaring van de testomgeving.",
+    });
+    expect(JSON.stringify(body)).not.toContain("LEGAL-REVIEW");
+
+    // Corporate's key never sees BV's draft.
+    const com = LegalStagingPreviewResponseSchema.parse((await preview("com")).body);
+    expect(com.site).toBe("CORPORATE");
+    expect(JSON.stringify(com)).not.toContain("[NL-TEST]");
+    // The admin key is no site: not found.
+    expect((await preview("admin")).status).toBe(404);
+
+    // Nothing changed: the draft keeps its words and markers, the forms' snapshot is the same.
+    const stored = await owner.legalTextVersion.findUniqueOrThrow({ where: { id: draft.id } });
+    expect(stored).toMatchObject({ status: "DRAFT", text: DRAFT, legalReview: "REQUIRED" });
+    const snapshotAfter = JSON.stringify(
+      (
+        await parse(
+          await fetch(`${base}/api/v1/public/legal-texts`, {
+            headers: { "x-dp-proxy-key": KEY.bv },
+          }),
+        )
+      ).body,
+    );
+    expect(snapshotAfter).toBe(snapshotBefore);
+    expect(snapshotAfter).not.toContain("[NL-TEST]");
   });
 });
 

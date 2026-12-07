@@ -7,12 +7,17 @@
  * Fail closed: while the API cannot answer, the fragment is not published in the language or the
  * answer does not match the contract, there are no settings — no banner, nothing optional runs,
  * no "Cookie settings" link and no cookie policy page.
+ *
+ * DP-498: the settings are those of this environment (`cookieSettingsForEnvironment`): while
+ * `DP_GA4_MEASUREMENT_ID_CORPORATE` is empty the GA4 cookies are left out of the banner, the
+ * settings dialog and the cookie policy's inventory.
  */
 import { cache } from "react";
 import {
   PUBLIC_COOKIE_SETTINGS_API,
   PublicCookieSettingsResponseSchema,
   cookiePolicyPublication,
+  cookieSettingsForEnvironment,
   ga4MeasurementId,
   privacyDeployEnv,
   type PublicCookieSettings,
@@ -35,7 +40,10 @@ export const cookieSettings = cache(
       console.error("cookie settings: the response does not match the contract");
       return null;
     }
-    return parsed.data.settings;
+    // DP-498: without a GA4 measurement id the GA4 cookies are never set: not listed, not asked
+    // for, and the banner does not name Google Analytics.
+    const settings = parsed.data.settings;
+    return settings ? cookieSettingsForEnvironment(settings, { ga4: ga4Id() !== null }) : null;
   },
 );
 
