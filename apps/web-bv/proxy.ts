@@ -44,11 +44,13 @@
  *    is a 404 while it has no product, and the document form checks the product in its language.
  *    A language that is not public stays a 404 under its whole prefix, as before.
  */
+import { legalStagingPreviewHas, legalStagingPreviewRoute } from "@dream/contracts";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getProductDocuments, listProducts } from "@/lib/catalog-api";
 import { cookiePolicyAvailable } from "@/lib/cookie-settings";
-import type { RouteLocale } from "@/lib/locale-routing";
+import { legalPreview } from "@/lib/legal-preview";
+import { DEFAULT_LOCALE, isRouteLocale, type RouteLocale } from "@/lib/locale-routing";
 import { sitePrivacyNow } from "@/lib/legal-texts-api";
 import { NOT_FOUND_LOCALE_HEADER, NOT_FOUND_TARGET } from "@/lib/not-found";
 import { decideRequest, type ProxyDeps } from "@/lib/proxy-routes";
@@ -75,6 +77,8 @@ export const config = {
     "/",
     "/((?!_next/|__dp/|api/|cms-media/|media/|preview/|lead-form/|product-documents/|product-images/).+)",
     "/:path+/",
+    // LEGAL-PREVIEW-FINAL: the legal texts' staging preview (real 404s, see `legalPreviewAnswer`).
+    "/preview/legal/:path*",
   ],
 };
 
@@ -105,7 +109,27 @@ async function deps(): Promise<ProxyDeps> {
   };
 }
 
+/**
+ * LEGAL-PREVIEW-FINAL (DP-496 acceptance): the legal texts' staging preview answers a REAL 404.
+ * Its pages stream (Suspense), so their own `notFound()` came too late for the status (HTTP 200,
+ * a "soft 404"). Decided here before rendering: a language this site's preview does not have, an
+ * unknown document or a deeper path without any read; otherwise the preview's one API read (none
+ * where it is off or in production: `legalPreview` answers null, every address is a 404). The 404
+ * is the site's own page; the pages keep their `notFound()` as a second guard. Null: not a
+ * preview address.
+ */
+async function legalPreviewAnswer(request: NextRequest): Promise<NextResponse | null> {
+  const route = legalStagingPreviewRoute(request.nextUrl.pathname, "BV");
+  if (!route) return null;
+  const preview = route.kind === "not-found" ? null : await legalPreview();
+  if (legalStagingPreviewHas(preview, route)) return NextResponse.next();
+  const locale = route.kind !== "not-found" && isRouteLocale(route.locale) ? route.locale : null;
+  return notFound(request, locale ?? DEFAULT_LOCALE);
+}
+
 export async function proxy(request: NextRequest): Promise<NextResponse> {
+  const legal = await legalPreviewAnswer(request);
+  if (legal) return legal;
   const { pathname, search } = request.nextUrl;
   const decision = await decideRequest(pathname, search, request.method, await deps());
   switch (decision.action) {
