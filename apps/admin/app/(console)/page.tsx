@@ -1,17 +1,16 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
 import { ActivityFeed, ActivityFeedSkeleton } from "../../components/dashboard/activity-feed";
 import { KpiStrip, KpiStripSkeleton } from "../../components/dashboard/kpi-strip";
 import { MastheadSummary } from "../../components/dashboard/masthead-summary";
-import { QuickActions, QuickActionsLive } from "../../components/dashboard/quick-actions";
+import { QuickActionsLive, WritePageButton } from "../../components/dashboard/quick-actions";
 import {
   ProductReviewPanel,
   ProductReviewSkeleton,
 } from "../../components/dashboard/product-review";
 import { SessionCard } from "../../components/dashboard/session-card";
 import { SiteStatusPanel, SiteStatusSkeleton } from "../../components/dashboard/site-status";
-import { Icon, RingMotif } from "../../components/icons";
+import { RingMotif } from "../../components/icons";
 import { formatLongDate, greeting } from "../../lib/format";
 import { ADMIN_TIME_ZONE } from "../../lib/i18n/config";
 import { getAdminLocale, getTranslator } from "../../lib/i18n/server";
@@ -64,13 +63,10 @@ export default async function OverviewPage() {
               <MastheadSummary />
             </Suspense>
           </div>
-          <Link
-            href="/content"
-            className="inline-flex h-control w-fit shrink-0 select-none items-center justify-center gap-2 rounded-lg bg-white px-4 text-sm font-semibold text-[#0b1b2e] shadow-[0_1px_2px_rgb(0_0_0/0.2)] transition-[background-color,transform] duration-150 ease-out-soft hover:bg-[#e3ecf3] active:translate-y-px"
-          >
-            <Icon name="plus" size={17} />
-            {t("dashboard.overview.writePage")}
-          </Link>
+          {/* DP-489: only for a viewer who may create a page (streams; nothing while unknown). */}
+          <Suspense fallback={null}>
+            <WritePageButton screens={screens} />
+          </Suspense>
         </div>
       </header>
 
@@ -80,7 +76,8 @@ export default async function OverviewPage() {
         <KpiStrip />
       </Suspense>
 
-      <Suspense fallback={<QuickActions t={t} screens={screens} locale={locale} />}>
+      {/* DP-489: the actions depend on the viewer's capabilities, so nothing shows until known. */}
+      <Suspense fallback={null}>
         <QuickActionsLive screens={screens} />
       </Suspense>
 

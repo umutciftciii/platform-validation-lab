@@ -13,6 +13,8 @@
 //   - F-08: each figure's per-site share bar is named "Per site: …";
 //   - one new test (quick actions per screen) adds its renders.
 // Nothing else was added, removed or reworded.
+// DP-489: dashboard-en was recorded again; the UI-1 recording this test checks is kept in
+// fixtures/ui1b-en (test/ui1b-en-texts.test.ts checks the DP-489 changes against it).
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +51,9 @@ function texts(html: string): string[] {
   return [...out];
 }
 
+/** Where the UI-1 recording of a file is now (DP-489 recorded dashboard-en again). */
+const UI1 = (file: string) => (file === "dashboard-en" ? "ui1b-en" : "catalog-en");
+
 const FILES = readdirSync(path.join(FIXTURES, "ui1-en"))
   .filter((f) => f.endsWith(".json.gz"))
   .map((f) => f.replace(/\.json\.gz$/, ""));
@@ -79,7 +84,7 @@ describe("UI-1: EN renders changed only where approved", () => {
 
   it.each(FILES.filter((f) => f !== "dashboard-en"))("%s: only classes changed", (file) => {
     const before = load("ui1-en", file);
-    const after = load("catalog-en", file);
+    const after = load(UI1(file), file);
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
     for (const key of Object.keys(before))
       expect(withoutClasses(after[key]!), key).toBe(withoutClasses(before[key]!));
@@ -87,7 +92,7 @@ describe("UI-1: EN renders changed only where approved", () => {
 
   it("dashboard-en: only the approved texts changed", () => {
     const before = load("ui1-en", "dashboard-en");
-    const after = load("catalog-en", "dashboard-en");
+    const after = load(UI1("dashboard-en"), "dashboard-en");
     const added = Object.keys(after).filter((k) => !(k in before));
     expect(Object.keys(before).filter((k) => !(k in after))).toEqual([]);
     expect(added.length).toBeGreaterThan(0);
@@ -116,7 +121,7 @@ describe("UI-1: EN renders changed only where approved", () => {
 
   it("dashboard-en: every audit code of the old render is still there", () => {
     const before = load("ui1-en", "dashboard-en");
-    const after = load("catalog-en", "dashboard-en");
+    const after = load(UI1("dashboard-en"), "dashboard-en");
     for (const [key, html] of Object.entries(before))
       for (const m of html.matchAll(/<code[^>]*>([a-z_]+\.[a-z_.]+)<\/code>/g))
         expect(after[key]!, key).toContain(m[1]!);
