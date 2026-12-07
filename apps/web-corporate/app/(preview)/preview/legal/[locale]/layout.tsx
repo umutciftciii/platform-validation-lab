@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 /**
  * DP-496: the root layout of the legal texts' staging preview (`/preview/legal/<locale>/…`), as
- * web-bv's: a technical address (the proxy leaves `/preview/` alone), never indexed or cached. The
+ * web-bv's: a technical address (the proxy only decides its real 404s), never indexed or cached. The
  * pages answer 404 unless the preview is switched on outside production.
  */
 /** The preview's languages are known at build time (a root parameter; others are a 404). */
