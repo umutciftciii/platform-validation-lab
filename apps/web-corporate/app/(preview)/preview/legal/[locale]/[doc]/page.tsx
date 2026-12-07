@@ -13,6 +13,8 @@ type Params = PageProps<"/preview/legal/[locale]/[doc]">["params"];
  * DP-496: one legal text under review as staging shows it (TEST notice, no review markers, the
  * temporary hosting assumption). A 404 where the preview is off, in production, or for a document
  * or language this site's preview does not have. Read per request (inside Suspense).
+ * LEGAL-PREVIEW-FINAL: the HTTP 404 itself comes from proxy.ts (`legalPreviewAnswer`) before
+ * rendering; the `notFound()` here only guards a request the proxy did not see.
  */
 export default function LegalPreviewDocument({ params }: { params: Params }) {
   return (

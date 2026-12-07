@@ -9,8 +9,11 @@ import {
   legalPublishRefusal,
   legalStagingPreviewDocumentOf,
   legalStagingPreviewEnabled,
+  legalPreviewRepeatsTitle,
   legalStagingPreviewFrom,
+  legalStagingPreviewHas,
   legalStagingPreviewLabels,
+  legalStagingPreviewRoute,
   stagingPreviewText,
   type LegalStagingPreviewRow,
 } from "../src/index.js";
@@ -196,5 +199,123 @@ describe("production publish gate stays closed (LEGAL-FOOTER, B8)", () => {
         textChanged: true,
       }),
     ).toBeNull();
+  });
+});
+
+// LEGAL-PREVIEW-FINAL: the proxy's real 404s and the page's one main heading.
+describe("preview addresses (LEGAL-PREVIEW-FINAL)", () => {
+  const all = (site: "BV" | "CORPORATE", folder: "bv" | "corporate") =>
+    legalStagingPreviewFrom(
+      site,
+      "s",
+      LEGAL_STAGING_PREVIEW_DOCUMENTS.flatMap((key) =>
+        (site === "BV" ? ["en", "nl"] : ["tr", "en"]).map((locale) => ({
+          siteId: "s",
+          key,
+          locale,
+          status: "DRAFT" as const,
+          version: null,
+          legalReview: "REQUIRED" as const,
+          text: draft(folder, key, locale),
+          sha256: "a".repeat(64),
+          publishedAt: null,
+          updatedAt: new Date("2026-12-08T10:00:00Z"),
+        })),
+      ),
+    );
+
+  it("tells the site's own addresses from everything else", () => {
+    expect(legalStagingPreviewRoute("/en/privacy", "BV")).toBeNull();
+    expect(legalStagingPreviewRoute("/preview/catalog/x", "BV")).toBeNull();
+    expect(legalStagingPreviewRoute("/preview/legalx", "BV")).toBeNull();
+    // The trailing-slash 308 answers first.
+    expect(legalStagingPreviewRoute("/preview/legal/en/", "BV")).toBeNull();
+    expect(legalStagingPreviewRoute("/preview/legal/en", "BV")).toEqual({
+      kind: "index",
+      locale: "en",
+    });
+    expect(legalStagingPreviewRoute("/preview/legal/nl/privacy", "BV")).toEqual({
+      kind: "document",
+      locale: "nl",
+      key: "PRIVACY_POLICY",
+    });
+    expect(legalStagingPreviewRoute("/preview/legal/tr/cookies", "CORPORATE")).toEqual({
+      kind: "document",
+      locale: "tr",
+      key: "COOKIE_POLICY",
+    });
+  });
+
+  it("answers 404 for another site's language, an unknown document or a deeper path", () => {
+    for (const p of [
+      "/preview/legal",
+      "/preview/legal/tr",
+      "/preview/legal/tr/privacy",
+      "/preview/legal/de/privacy",
+      "/preview/legal/EN/privacy",
+      "/preview/legal/en/terms",
+      "/preview/legal/en/PRIVACY_POLICY",
+      "/preview/legal/en/privacy/x",
+    ]) {
+      expect(legalStagingPreviewRoute(p, "BV"), p).toEqual({ kind: "not-found" });
+    }
+    expect(legalStagingPreviewRoute("/preview/legal/nl/privacy", "CORPORATE")).toEqual({
+      kind: "not-found",
+    });
+    expect(legalStagingPreviewRoute("/preview/legal/nl", "CORPORATE")).toEqual({
+      kind: "not-found",
+    });
+  });
+
+  it("has the 16 pages of the drafts, and none without an answer or a document", () => {
+    let pages = 0;
+    for (const [site, folder, locales] of SITES) {
+      const preview = all(site, folder);
+      for (const locale of locales) {
+        expect(legalStagingPreviewHas(preview, { kind: "index", locale })).toBe(true);
+        for (const key of LEGAL_STAGING_PREVIEW_DOCUMENTS) {
+          const route = { kind: "document", locale, key } as const;
+          expect(legalStagingPreviewHas(preview, route), `${site} ${key} ${locale}`).toBe(true);
+          expect(legalStagingPreviewHas(null, route)).toBe(false);
+          pages += 1;
+        }
+      }
+      const without = { ...preview, documents: preview.documents.slice(1) };
+      const gone = preview.documents[0];
+      if (!gone) throw new Error("no document");
+      expect(
+        legalStagingPreviewHas(without, { kind: "document", locale: gone.locale, key: gone.key }),
+      ).toBe(false);
+      expect(legalStagingPreviewHas(preview, { kind: "not-found" })).toBe(false);
+      expect(
+        legalStagingPreviewHas({ ...preview, documents: [] }, { kind: "index", locale: "en" }),
+      ).toBe(false);
+    }
+    expect(pages).toBe(16);
+  });
+
+  it("leaves out only the policy heading that repeats the page title (BV EN/NL, Corporate TR/EN)", () => {
+    for (const [site, folder, locales] of SITES) {
+      const preview = all(site, folder);
+      for (const locale of locales) {
+        const doc = preview.documents.find(
+          (d) => d.key === "PRIVACY_POLICY" && d.locale === locale,
+        );
+        const title = legalStagingPreviewLabels(locale).documents.PRIVACY_POLICY;
+        expect(doc?.sections, `${site} ${locale}`).toBeTruthy();
+        expect(legalPreviewRepeatsTitle(title, doc?.sections ?? null), `${site} ${locale}`).toBe(
+          true,
+        );
+        // Only the first section: the numbered sections keep their headings.
+        expect(legalPreviewRepeatsTitle(title, doc?.sections?.slice(1) ?? null)).toBe(false);
+      }
+    }
+    expect(legalPreviewRepeatsTitle("Privacy Policy", [{ title: "1. Who is responsible" }])).toBe(
+      false,
+    );
+    expect(legalPreviewRepeatsTitle("Privacy Policy", [{ title: "Policy" }])).toBe(false);
+    expect(legalPreviewRepeatsTitle("Privacy Policy", [{ title: "Privacy Pol" }])).toBe(false);
+    expect(legalPreviewRepeatsTitle("Privacy Policy", null)).toBe(false);
+    expect(legalPreviewRepeatsTitle("Privacy Policy", [])).toBe(false);
   });
 });

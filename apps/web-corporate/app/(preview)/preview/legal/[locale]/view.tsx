@@ -2,6 +2,7 @@ import {
   LEGAL_STAGING_PREVIEW_PATH,
   LEGAL_STAGING_PREVIEW_SLUGS,
   interpolateLegalPreview,
+  legalPreviewRepeatsTitle,
   legalStagingPreviewLabels,
   type LegalStagingPreviewDocumentView,
   type LegalStagingPreviewResponse,
@@ -19,6 +20,11 @@ export function LegalPreviewView({
 }) {
   const ui = legalStagingPreviewLabels(locale);
   const docs = preview.documents.filter((d) => d.locale === locale);
+  // LEGAL-PREVIEW-FINAL: one main heading. The policy's opening section repeats the title (its
+  // paragraphs stay; only that heading is left out, the H1 says it).
+  const skipFirstHeading = doc
+    ? legalPreviewRepeatsTitle(ui.documents[doc.key], doc.sections)
+    : false;
   return (
     <main className="container-site section">
       <div className="prose-width">
@@ -57,9 +63,9 @@ export function LegalPreviewView({
           <article className="legal-preview-article">
             <h1>{ui.documents[doc.key]}</h1>
             {doc.sections
-              ? doc.sections.map((s) => (
+              ? doc.sections.map((s, n) => (
                   <section key={s.id} id={s.id}>
-                    <h2>{s.title}</h2>
+                    {n === 0 && skipFirstHeading ? null : <h2>{s.title}</h2>}
                     {s.paragraphs.map((p, i) => (
                       <p key={i}>{p}</p>
                     ))}

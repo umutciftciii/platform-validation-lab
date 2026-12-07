@@ -305,3 +305,75 @@ export function interpolateLegalPreview(
 ): string {
   return label.replace(/\{(\w+)\}/g, (m, k: string) => values[k] ?? m);
 }
+
+// --- LEGAL-PREVIEW-FINAL: real 404s and one main heading ------------------------------------------
+
+/** An address of the preview as the site's proxy reads it before the page renders. */
+export type LegalStagingPreviewRoute =
+  | { kind: "index"; locale: string }
+  | { kind: "document"; locale: string; key: LegalStagingPreviewDocument }
+  | { kind: "not-found" };
+
+/**
+ * The preview address `pathname` names for `site` (pure; null when it is not a preview address,
+ * or ends in a slash: the proxy's trailing-slash 308 answers that one first). The pages stream
+ * (cacheComponents + Suspense), so a `notFound()` inside them is a "soft 404" (HTTP 200 with the
+ * not-found view): the proxy answers the 404 before rendering instead. A language this site's
+ * preview does not have (BV `tr`, Corporate `nl`), an unknown document or a deeper path is
+ * `not-found` without any read; whether the preview answers at all and has the document in that
+ * language is the proxy's one API read (`legalStagingPreviewHas`).
+ */
+export function legalStagingPreviewRoute(
+  pathname: string,
+  site: "BV" | "CORPORATE",
+): LegalStagingPreviewRoute | null {
+  const base = LEGAL_STAGING_PREVIEW_PATH;
+  if (pathname !== base && !pathname.startsWith(`${base}/`)) return null;
+  if (pathname.endsWith("/")) return null;
+  const parts = pathname.slice(base.length + 1).split("/");
+  const [locale, slug, ...rest] = parts;
+  const locales: readonly string[] = LEGAL_STAGING_PREVIEW_LOCALES[site];
+  if (!locale || !locales.includes(locale) || rest.length > 0) return { kind: "not-found" };
+  if (slug === undefined) return { kind: "index", locale };
+  const key = legalStagingPreviewDocumentOf(slug);
+  return key ? { kind: "document", locale, key } : { kind: "not-found" };
+}
+
+/**
+ * Whether the preview's answer has a page for `route` (pure): the index while the language has at
+ * least one document, a document while it has that document in that language. A preview that did
+ * not answer (switched off, production, a failed read) has none: every address is a 404.
+ */
+export function legalStagingPreviewHas(
+  preview: LegalStagingPreviewResponse | null,
+  route: LegalStagingPreviewRoute,
+): boolean {
+  if (!preview || route.kind === "not-found") return false;
+  if (route.kind === "index") return preview.documents.some((d) => d.locale === route.locale);
+  return preview.documents.some((d) => d.key === route.key && d.locale === route.locale);
+}
+
+const fold = (s: string) =>
+  s
+    .normalize("NFKC")
+    .toLocaleLowerCase("tr")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/**
+ * Whether the policy's first section only repeats the page's main heading (pure). The drafts open
+ * with a `## Privacy Policy` section (`## Gizlilik Politikası` under Corporate's "Gizlilik
+ * Politikası ve KVKK Aydınlatma Metni"), so the page showed the title twice. Such a section keeps
+ * its id and every paragraph and list item; only its heading is left out (the page's H1 says it).
+ * The stored text is not touched.
+ */
+export function legalPreviewRepeatsTitle(
+  title: string,
+  sections: readonly { title: string }[] | null,
+): boolean {
+  const first = sections?.[0];
+  if (!first) return false;
+  const page = fold(title);
+  const head = fold(first.title);
+  return head.length > 0 && (page === head || page.startsWith(`${head} `));
+}

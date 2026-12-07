@@ -12,7 +12,8 @@ export const metadata: Metadata = {
 
 /**
  * DP-496: the root layout of the legal texts' staging preview (`/preview/legal/<locale>/…`). A
- * technical address (the proxy never routes it), never indexed or cached (next.config headers,
+ * technical address (the proxy only decides its real 404s), never indexed or cached (next.config
+ * headers,
  * robots.txt disallows everything on staging). The pages answer 404 unless the preview is switched
  * on outside production.
  */

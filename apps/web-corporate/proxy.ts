@@ -11,9 +11,11 @@
  *    hop on the site's public origin, anything else is the site's 404 (HTTP 404, noindex).
  *  - Fail open: while the API cannot answer, the page renders and does its own checks.
  */
+import { legalStagingPreviewHas, legalStagingPreviewRoute } from "@dream/contracts";
 import { NextResponse, type NextRequest } from "next/server";
 
-import type { RouteLocale } from "@/lib/locale-routing";
+import { legalPreview } from "@/lib/legal-preview";
+import { DEFAULT_LOCALE, isRouteLocale, type RouteLocale } from "@/lib/locale-routing";
 import { NOT_FOUND_LOCALE_HEADER, NOT_FOUND_TARGET } from "@/lib/not-found";
 import { cookiePolicyAvailable } from "@/lib/cookie-settings";
 import { sitePrivacy } from "@/lib/privacy";
@@ -30,7 +32,13 @@ function notFound(request: NextRequest, locale: RouteLocale): NextResponse {
 export const config = {
   // Every address except the framework, the API routes and static media; the proxy decides which
   // ones need an API call (most need none). Technical prefixes: TECHNICAL_PREFIXES (tested).
-  matcher: ["/", "/((?!_next/|__dp/|api/|cms-media/|media/|preview/).+)", "/:path+/"],
+  // LEGAL-PREVIEW-FINAL: the legal texts' staging preview too (real 404s, `legalPreviewAnswer`).
+  matcher: [
+    "/",
+    "/((?!_next/|__dp/|api/|cms-media/|media/|preview/).+)",
+    "/:path+/",
+    "/preview/legal/:path*",
+  ],
 };
 
 async function deps(): Promise<ProxyDeps> {
@@ -52,7 +60,27 @@ async function deps(): Promise<ProxyDeps> {
   };
 }
 
+/**
+ * LEGAL-PREVIEW-FINAL (DP-496 acceptance): the legal texts' staging preview answers a REAL 404.
+ * Its pages stream (Suspense), so their own `notFound()` came too late for the status (HTTP 200,
+ * a "soft 404"). Decided here before rendering: a language this site's preview does not have, an
+ * unknown document or a deeper path without any read; otherwise the preview's one API read (none
+ * where it is off or in production: `legalPreview` answers null, every address is a 404). The 404
+ * is the site's own page; the pages keep their `notFound()` as a second guard. Null: not a
+ * preview address.
+ */
+async function legalPreviewAnswer(request: NextRequest): Promise<NextResponse | null> {
+  const route = legalStagingPreviewRoute(request.nextUrl.pathname, "CORPORATE");
+  if (!route) return null;
+  const preview = route.kind === "not-found" ? null : await legalPreview();
+  if (legalStagingPreviewHas(preview, route)) return NextResponse.next();
+  const locale = route.kind !== "not-found" && isRouteLocale(route.locale) ? route.locale : null;
+  return notFound(request, locale ?? DEFAULT_LOCALE);
+}
+
 export async function proxy(request: NextRequest): Promise<NextResponse> {
+  const legal = await legalPreviewAnswer(request);
+  if (legal) return legal;
   const { pathname, search } = request.nextUrl;
   const decision = await decideRequest(pathname, search, request.method, await deps());
   switch (decision.action) {
