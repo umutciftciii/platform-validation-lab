@@ -150,13 +150,10 @@ export const en = {
         label: "Owner console",
         summary: "Module switches and the protected audit trail (system owner only).",
       },
-      emailIntegrations: {
-        label: "E-mail integrations",
-        summary: "The platform's Google and Microsoft OAuth applications (system owner only).",
-      },
-      emailSending: {
-        label: "E-mail sending",
-        summary: "Who CRM e-mail may be sent to: test or live mode (system owner only).",
+      emailSettings: {
+        label: "E-mail settings",
+        summary:
+          "Encryption, Google and Microsoft applications, send policy and diagnosis (system owner only).",
       },
     },
   },

@@ -250,26 +250,16 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         ownerOnly: true,
       },
       {
-        // EMAIL-SETUP E1 (ADR-032 D20): the platform's OAuth applications of the e-mail
-        // integration (System administration → E-mail integrations).
-        id: "emailIntegrations",
-        slug: "owner/email-integrations",
-        href: "/owner/email-integrations",
-        label: en.nav.items.emailIntegrations.label,
+        // CRM-EMAIL-UX (ADR-032 D26): the platform's e-mail set-up in one place — encryption,
+        // the OAuth applications (formerly E-mail integrations), the send policy (formerly
+        // E-mail sending) and the diagnosis: CRM → E-mail → Settings. Reachable from here also
+        // while the e-mail module is switched off (the owner prepares the set-up first).
+        id: "emailSettings",
+        slug: "crm/email/configuration",
+        href: "/crm/email/configuration",
+        label: en.nav.items.emailSettings.label,
         icon: "inbox",
-        summary: en.nav.items.emailIntegrations.summary,
-        ready: true,
-        ownerOnly: true,
-      },
-      {
-        // DP-391 (ADR-032 D24): the platform's send policy (System administration → E-mail
-        // sending): TEST / LIVE and the allowed recipients.
-        id: "emailSending",
-        slug: "owner/email-sending",
-        href: "/owner/email-sending",
-        label: en.nav.items.emailSending.label,
-        icon: "inbox",
-        summary: en.nav.items.emailSending.summary,
+        summary: en.nav.items.emailSettings.summary,
         ready: true,
         ownerOnly: true,
       },

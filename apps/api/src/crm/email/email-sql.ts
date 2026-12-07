@@ -766,3 +766,56 @@ export async function sqlReadSyncDone(
       ${JSON.stringify(input.results)}::jsonb) AS "n"`;
   return Number(rows[0]?.n ?? 0);
 }
+
+// --- CRM-EMAIL-UX (ADR-032 D26): the keyring's ciphertexts (migration crm_email_ux_keyring) -----
+
+export type KeyringItemKind = "mailbox" | "oauth_state" | "provider_secret";
+
+/** One ciphertext DP_EMAIL_ENC_KEYS protects, with what its additional data is built from. */
+export interface KeyringItem {
+  kind: KeyringItemKind;
+  id: string;
+  siteId: string | null;
+  provider: CrmMailboxProvider | null;
+  address: string | null;
+  ownerUserId: string | null;
+  ciphertext: string;
+}
+
+/** The system owner's session context only (no rows for anyone else). */
+export async function sqlKeyringInventory(tx: Db): Promise<KeyringItem[]> {
+  const rows = await tx.$queryRaw<
+    {
+      kind: KeyringItemKind;
+      id: string;
+      site_id: string | null;
+      provider: CrmMailboxProvider | null;
+      address: string | null;
+      owner_user_id: string | null;
+      ciphertext: string;
+    }[]
+  >`SELECT kind, id, site_id::text AS site_id, provider, address,
+           owner_user_id::text AS owner_user_id, ciphertext
+    FROM email_keyring_inventory()`;
+  return rows.map((r) => ({
+    kind: r.kind,
+    id: r.id,
+    siteId: r.site_id,
+    provider: r.provider,
+    address: r.address,
+    ownerUserId: r.owner_user_id,
+    ciphertext: r.ciphertext,
+  }));
+}
+
+/** Compare-and-swap of one ciphertext; false when it changed meanwhile (or not the owner). */
+export async function sqlKeyringRewrite(
+  tx: Db,
+  item: { kind: KeyringItemKind; id: string },
+  oldCiphertext: string,
+  newCiphertext: string,
+): Promise<boolean> {
+  const [r] = await tx.$queryRaw<{ ok: boolean }[]>`
+    SELECT email_keyring_rewrite(${item.kind}, ${item.id}, ${oldCiphertext}, ${newCiphertext}) AS "ok"`;
+  return r?.ok === true;
+}

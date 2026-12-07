@@ -39,6 +39,7 @@ export * from "./admin/crm.js";
 export * from "./admin/crm-email.js";
 export * from "./admin/email-integrations.js";
 export * from "./admin/email-send-policy.js";
+export * from "./admin/email-keyring.js";
 export * from "./admin/crm-meetings.js";
 export * from "./admin/crm-calendar-sync.js";
 export * from "./admin/crm-tasks.js";

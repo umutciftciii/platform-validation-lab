@@ -15,7 +15,7 @@
 // site isolation, no-escalation, step-up scope, audit and the retired approval workflow.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -62,6 +62,9 @@ import {
   EmailIntegrationChangeResponseSchema,
   EmailIntegrationDiagnosisSchema,
   EmailIntegrationsResponseSchema,
+  EmailKeyringChangeResponseSchema,
+  EmailKeyringStatusSchema,
+  EmailKeyringVerifyResponseSchema,
   EmailSendPolicyResponseSchema,
   CrmEmailReadResponseSchema,
   CrmMailboxResponseSchema,
@@ -173,6 +176,8 @@ for (const shared of [
 }
 const ENV_BACKUP = { ...process.env };
 const MEDIA_DIR = mkdtempSync(path.join(tmpdir(), "dp-leads-media-"));
+// CRM-EMAIL-UX: the protected key file of the e-mail keyring (the API writes only there).
+const KEYRING_DIR = mkdtempSync(path.join(tmpdir(), "dp-leads-keyring-"));
 
 interface App {
   listen(port: number, host: string): Promise<unknown>;
@@ -576,6 +581,7 @@ beforeAll(async () => {
     DP_EMAIL_TRANSPORT: "fake",
     DP_EMAIL_ENC_KEYS: `1:${randomBytes(32).toString("base64url")}`,
     DP_EMAIL_SYNC_INTERVAL_SECONDS: "0",
+    DP_EMAIL_KEYRING_DIR: KEYRING_DIR,
     // CRM R2: the in-process fake calendar provider; the worker runs only when a test asks, and
     // invitations stay off for the deployment (nobody can be invited from a test).
     DP_CALENDAR_TRANSPORT: "fake",
@@ -623,6 +629,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app?.close();
   rmSync(MEDIA_DIR, { recursive: true, force: true });
+  rmSync(KEYRING_DIR, { recursive: true, force: true });
   await owner?.$disconnect();
   await asApp?.$disconnect();
   for (const k of Object.keys(process.env)) if (!(k in ENV_BACKUP)) delete process.env[k];
@@ -17673,6 +17680,197 @@ describe("DP-039/DP-040 customer membership: registration, sign-in, admin decisi
         where: { requestId: { in: left.map((r) => r.id) } },
       });
       expect(leftDownloads.every((d) => d.operationKey === null)).toBe(true);
+    });
+  });
+});
+
+describe("CRM-EMAIL-UX the e-mail keyring from the admin panel: owner only, check, rotation, roll-back (ADR-032 D26)", () => {
+  let god: Staff; // the designated system owner, fresh step-up
+  let staleGod: Staff; // the same owner, MFA verified two hours ago
+  let crmUser: Staff;
+  const keyring = (who: Staff, method: "GET" | "POST", p = "", body?: unknown) =>
+    who.admin(method, `/owner/email-keyring${p}`, body);
+  const rule = (body: unknown) =>
+    (ErrorBodySchema.parse(body).error.details[0] as { rule?: string } | undefined)?.rule;
+  const versions = async () => {
+    const rows = await owner.$queryRaw<{ v: string | null }[]>`
+      SELECT substring("tokenCiphertext" FROM '^v([0-9]+):') AS v FROM "CrmMailbox"
+      WHERE "tokenCiphertext" IS NOT NULL
+      UNION ALL SELECT substring("secretCiphertext" FROM '^v([0-9]+):') FROM "EmailProviderSetting"
+      WHERE "secretCiphertext" IS NOT NULL
+      UNION ALL SELECT substring("verifierCiphertext" FROM '^v([0-9]+):') FROM "CrmMailboxOAuthState"`;
+    return [...new Set(rows.map((r) => r.v))].sort();
+  };
+
+  beforeAll(async () => {
+    const designated = await owner.systemOwner.findFirstOrThrow({ select: { userId: true } });
+    god = await staff("ux-god", [], root.userId, designated.userId);
+    staleGod = await staff("ux-god-stale", [], root.userId, designated.userId, {
+      mfaVerifiedAt: new Date(Date.now() - 2 * 3_600_000),
+    });
+    crmUser = await staff("ux-crm", [], root.userId, undefined, { memberships: [BV] });
+    await assignRole(crmUser, "sales_crm_user", BV);
+  });
+
+  it("exists for the system owner only (404 + audit), also at the database", async () => {
+    for (const who of [crmUser, reviewer, root]) {
+      expect((await keyring(who, "GET")).status, who.name).toBe(404);
+      expect(
+        (await keyring(who, "POST", "/rotate", { mode: "generate", reason: "try" })).status,
+      ).toBe(404);
+    }
+    expect(await lastAudit("owner.access_denied")).toMatchObject({
+      outcome: "DENIED",
+      resourceId: "email_keyring",
+    });
+    // The functions give staff nothing and change nothing.
+    expect(
+      await appIn(
+        { staff: crmUser.token },
+        (tx) => tx.$queryRaw`SELECT * FROM email_keyring_inventory()`,
+      ),
+    ).toEqual([]);
+    const [one] = await owner.$queryRaw<{ id: string; c: string }[]>`
+      SELECT "id"::text AS id, "tokenCiphertext" AS c FROM "CrmMailbox" WHERE "tokenCiphertext" IS NOT NULL LIMIT 1`;
+    expect(one, "earlier blocks connected mailboxes").toBeDefined();
+    const refused = await appIn(
+      { staff: crmUser.token },
+      (tx) =>
+        tx.$queryRaw<
+          { ok: boolean }[]
+        >`SELECT email_keyring_rewrite('mailbox', ${one?.id}, ${one?.c}, 'v9:aa:bb:cc') AS ok`,
+    );
+    expect(refused[0]?.ok).toBe(false);
+    // dp_app cannot read the ciphertext columns itself.
+    await rejectsDb(
+      appIn({ staff: god.token }, (tx) => tx.$queryRaw`SELECT "tokenCiphertext" FROM "CrmMailbox"`),
+      /permission denied/,
+    );
+    // The owner's compare-and-swap: a stale `old` changes nothing; not secret-box text is refused.
+    const stale = await appIn(
+      { staff: god.token },
+      (tx) =>
+        tx.$queryRaw<
+          { ok: boolean }[]
+        >`SELECT email_keyring_rewrite('mailbox', ${one?.id}, 'v1:x:y:z', 'v9:aa:bb:cc') AS ok`,
+    );
+    expect(stale[0]?.ok).toBe(false);
+    await rejectsDb(
+      appIn(
+        { staff: god.token },
+        (tx) =>
+          tx.$queryRaw`SELECT email_keyring_rewrite('mailbox', ${one?.id}, ${one?.c}, 'plain text')`,
+      ),
+      /not a secret-box ciphertext/,
+    );
+    const still = await owner.crmMailbox.findUniqueOrThrow({ where: { id: one?.id as string } });
+    expect(still.tokenCiphertext).toBe(one?.c);
+  });
+
+  it("shows the environment keyring with every record readable; set-up keeps the existing key", async () => {
+    const r = await keyring(god, "GET");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const st = EmailKeyringStatusSchema.parse(r.body);
+    expect(st).toMatchObject({
+      state: "ready",
+      source: "environment",
+      current: 1,
+      store: { configured: true, writable: true, present: false, problem: null },
+      records: { notCurrent: 0, unknownVersion: 0 },
+      canSetUp: false,
+      canRotate: true,
+      canRollBack: false,
+      restartRequired: false,
+    });
+    expect(st.records.total).toBeGreaterThan(0);
+    const v = EmailKeyringVerifyResponseSchema.parse((await keyring(god, "POST", "/verify")).body);
+    expect(v.ok, JSON.stringify(v)).toBe(true);
+    expect(v.records.every((x) => x.readable === x.total)).toBe(true);
+    const setUp = await keyring(god, "POST", "/setup", { mode: "generate", reason: "second key" });
+    expect(setUp.status).toBe(409);
+    expect(rule(setUp.body)).toBe("already_configured");
+  });
+
+  it("rotates with a fresh step-up: new version in the key file, every record re-encrypted, no key in any answer or audit", async () => {
+    const stale = await keyring(staleGod, "POST", "/rotate", {
+      mode: "generate",
+      reason: "rotation",
+    });
+    expect(stale.status).toBe(403);
+    expect(ErrorBodySchema.parse(stale.body).error.code).toBe("AUTH_STEP_UP_REQUIRED");
+    expect(await versions()).toEqual(["1"]);
+
+    const r = await keyring(god, "POST", "/rotate", {
+      mode: "generate",
+      reason: "Yearly rotation",
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const res = EmailKeyringChangeResponseSchema.parse(r.body);
+    expect(res.rewrite?.failed).toBe(0);
+    expect(res.status).toMatchObject({
+      current: 2,
+      source: "both",
+      canRollBack: true,
+      records: { notCurrent: 0 },
+    });
+    expect(await versions()).toEqual(["2"]);
+    const file = path.join(KEYRING_DIR, "email-keyring.json");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const key = (JSON.parse(readFileSync(file, "utf8")) as { keys: { key: string }[] }).keys[0]
+      ?.key as string;
+    expect(key).toHaveLength(43);
+    expect(JSON.stringify(r.body)).not.toContain(key);
+    expect(JSON.stringify((await keyring(god, "GET")).body)).not.toContain(key);
+    const audit = await lastAudit("owner.email_keyring_rotated");
+    expect(audit).toMatchObject({
+      outcome: "SUCCESS",
+      actorUserId: god.userId,
+      scopeType: "PLATFORM",
+    });
+    expect(audit?.stream).toBe("PROTECTED");
+    const text = JSON.stringify(audit, (_k, x: unknown) =>
+      typeof x === "bigint" ? x.toString() : x,
+    );
+    expect(text).not.toContain(key);
+    expect(text).not.toContain(res.fingerprint as string);
+    // Everything still works with the new version: the check decrypts every record, and the
+    // stored OAuth client secrets still resolve (no "secret_unreadable").
+    const v = EmailKeyringVerifyResponseSchema.parse((await keyring(god, "POST", "/verify")).body);
+    expect(v.ok, JSON.stringify(v)).toBe(true);
+    const integ = EmailIntegrationsResponseSchema.parse(
+      (await god.admin("GET", "/owner/email-integrations")).body,
+    );
+    expect(integ.providers.flatMap((p) => p.problems)).toEqual([]);
+  });
+
+  it("rolls the rotation back: version 2 withdrawn (kept), records back on version 1", async () => {
+    const r = await keyring(god, "POST", "/rollback", {
+      version: 2,
+      reason: "Roll back the rotation",
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const res = EmailKeyringChangeResponseSchema.parse(r.body);
+    expect(res.rewrite?.failed).toBe(0);
+    expect(res.status).toMatchObject({ current: 1, canRollBack: false });
+    expect(res.status.versions.find((x) => x.version === 2)).toMatchObject({
+      withdrawn: true,
+      records: 0,
+    });
+    expect(await versions()).toEqual(["1"]);
+    const file = JSON.parse(readFileSync(path.join(KEYRING_DIR, "email-keyring.json"), "utf8")) as {
+      keys: { version: number; withdrawnAt: string | null }[];
+    };
+    expect(file.keys).toEqual([
+      expect.objectContaining({ version: 2, withdrawnAt: expect.any(String) }),
+    ]);
+    const again = await keyring(god, "POST", "/rollback", { version: 1, reason: "Not possible" });
+    expect(again.status).toBe(409);
+    expect(rule(again.body)).toBe("nothing_to_roll_back");
+    expect(
+      EmailKeyringVerifyResponseSchema.parse((await keyring(god, "POST", "/verify")).body).ok,
+    ).toBe(true);
+    expect(await lastAudit("owner.email_keyring_rolled_back")).toMatchObject({
+      outcome: "SUCCESS",
     });
   });
 });

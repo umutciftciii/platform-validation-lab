@@ -158,7 +158,8 @@ DEV_CACHE_VOLUME_KEYS=(
   dev-turbo-contracts dev-turbo-content-schema dev-turbo-test-utils
 )
 # Data volumes no reset may ever remove (a second guard on top of the allow-list).
-PROTECTED_VOLUME_KEYS=(postgres-data postgres-data-dev media-data dev-media tls-ca-dev tls-config-dev)
+# CRM-EMAIL-UX: + the e-mail key files (they decrypt the databases' mailbox tokens).
+PROTECTED_VOLUME_KEYS=(postgres-data postgres-data-dev media-data dev-media tls-ca-dev tls-config-dev email-keyring email-keyring-dev)
 
 # dev reset --yes (DP-283). Refuses, changing nothing, unless every container of this project
 # (running or stopped) belongs to the dev mode: a local or prod container (including the local

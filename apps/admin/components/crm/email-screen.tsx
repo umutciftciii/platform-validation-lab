@@ -10,10 +10,12 @@
  *
  * Unread received e-mail is bold with a dot (and "Unread" for screen readers); each row shows the
  * sender (Sent: the recipients), subject, preview, date and its CRM state. Opening a received
- * e-mail marks it read (MarkRead). Connecting accounts, synchronisation and the set-up are on
- * E-mail settings (/crm/email/settings), not here; the send policy is the system owner's.
+ * e-mail marks it read (MarkRead). CRM-EMAIL-UX (ADR-032 D26): the screen sits under the E-mail
+ * tabs (Inbox: inbox + To link; Sent: sent + Outbox); connecting accounts and synchronisation are
+ * the Accounts tab (/crm/email/accounts), the platform set-up the owner's Settings tab.
  */
 import Link from "next/link";
+import { EmailTabs } from "./email-tabs";
 import { notFound } from "next/navigation";
 import {
   ADMIN_CRM_EMAIL_API,
@@ -731,18 +733,23 @@ export async function MailScreen({
             </Link>
           ) : null}
           <RefreshButton />
-          <Link href="/crm/email/settings" className={buttonStyles.secondary}>
-            <Icon name="settings" size={16} />
-            <span>{t("crmEmail.client.settings")}</span>
-          </Link>
         </span>
       }
+    />
+  );
+  const tabs = (
+    <EmailTabs
+      current={folder === "sent" || folder === "outbox" ? "sent" : "inbox"}
+      t={t}
+      isOwner={session.isSystemOwner === true}
+      moduleOn
     />
   );
   if (!res.ok) {
     return (
       <div className="space-y-6">
         {header(null)}
+        {tabs}
         <div className="rounded-2xl border border-dashed border-line-strong bg-surface">
           <ErrorState title={t("crmEmail.page.loadFailed")}>
             {t("crm.common.tryAgainLater")}
@@ -761,11 +768,12 @@ export async function MailScreen({
     return (
       <div className="space-y-6">
         {header(overview)}
+        {tabs}
         <div className="rounded-2xl border border-dashed border-line-strong bg-surface">
           <EmptyState
             icon="mail"
             title={t("crmEmail.client.noAccount")}
-            action={{ href: "/crm/email/settings", label: t("crmEmail.client.toSettings") }}
+            action={{ href: "/crm/email/accounts", label: t("crmEmail.client.toSettings") }}
           >
             {t("crmEmail.client.noAccountText")}
           </EmptyState>
@@ -803,6 +811,7 @@ export async function MailScreen({
   return (
     <div className="space-y-5">
       {header(overview)}
+      {tabs}
       {!overview.setup.ready ? (
         <p
           key="setup"
@@ -810,7 +819,7 @@ export async function MailScreen({
           className="rounded-xl border border-amber/40 bg-amber-soft px-4 py-3 text-sm text-ink"
         >
           <span>{t("crmEmail.client.notReady")}</span>{" "}
-          <Link href="/crm/email/settings" className="font-medium underline underline-offset-2">
+          <Link href="/crm/email/accounts" className="font-medium underline underline-offset-2">
             {t("crmEmail.client.notReadyLink")}
           </Link>
         </p>

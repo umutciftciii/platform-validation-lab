@@ -254,7 +254,7 @@ function html(node: ReactElement, locale: AdminLocale = "en"): string {
 }
 
 // DP-391: the accounts are on E-mail settings; the review list is the "To link" mailbox view.
-const { default: EmailSettingsPage } = await import("../app/(console)/crm/email/settings/page");
+const { default: EmailSettingsPage } = await import("../app/(console)/crm/email/accounts/page");
 const { default: ReviewPage } = await import("../app/(console)/crm/email/review/page");
 const { default: InboxPage } = await import("../app/(console)/crm/email/inbox/page");
 const { default: EmailMessagePage } = await import("../app/(console)/crm/email/messages/[id]/page");
@@ -285,7 +285,7 @@ const page = async (locale: AdminLocale = "en") => {
 describe("CRM-6 the e-mail integration page", () => {
   it("shows the providers (one not configured), the mailboxes and the review list", async () => {
     const out = await page();
-    expect(out).toContain("E-mail settings");
+    expect(out).toContain(">Accounts<");
     expect(out).toContain("Gmail / Google Workspace");
     expect(out).toContain("Not available yet: your administrator has not set up this provider.");
     expect(out).toContain("Connect with Gmail");
@@ -317,7 +317,7 @@ describe("CRM-6 the e-mail integration page", () => {
 
   it("is translated into Turkish", async () => {
     const out = await page("tr");
-    expect(out).toContain("E-posta ayarları");
+    expect(out).toContain(">Hesaplar<");
     expect(out).toContain("Henüz kullanılamıyor");
     expect(out).toContain("Gmail ile bağlan");
     expect(out).toContain("Hesaplarım");
