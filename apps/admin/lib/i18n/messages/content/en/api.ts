@@ -78,6 +78,7 @@ export const api = {
     noScriptLinks: "noScriptLinks",
     legal: "legal",
     social: "social",
+    registration: "registration",
     children: "children",
     links: "links",
     label: "label",

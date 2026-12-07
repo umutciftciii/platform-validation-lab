@@ -154,6 +154,18 @@ export const LEGAL_DOCUMENTS: Readonly<Record<LegalDocumentKey, LegalDocumentDef
  * COOKIE-1 (ADR-035): texts that exist only as a site's own version (no shared version): the API
  * refuses a shared draft (`site_required`, also a database CHECK) and the admin offers none.
  */
+/**
+ * LEGAL-FOOTER (2026-12-07): an open point a lawyer must settle, written into a draft's words as
+ * `[[LEGAL-REVIEW: what to decide]]` (e.g. the hosting country, standard contractual clauses).
+ * A draft that still carries one cannot be approved, and production never publishes it.
+ */
+export const LEGAL_REVIEW_MARKER = /\[\[LEGAL-REVIEW:([^\]]*)\]\]/g;
+
+/** The open legal-review points of a text, in order (their wording, trimmed). */
+export function openReviewMarkers(text: string): string[] {
+  return [...text.matchAll(LEGAL_REVIEW_MARKER)].map((m) => (m[1] as string).trim());
+}
+
 export const SITE_ONLY_LEGAL_DOCUMENTS: readonly LegalDocumentKey[] = ["COOKIE_POLICY"];
 export const legalDocumentSiteOnly = (key: LegalDocumentKey): boolean =>
   SITE_ONLY_LEGAL_DOCUMENTS.includes(key);

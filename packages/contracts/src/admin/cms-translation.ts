@@ -168,7 +168,8 @@ const BLANK: TextMap = (_slot, value) => (value === null ? null : "");
  * Menu texts (labels, column and contact titles, address-free notes, the footer's headline, intro
  * and copyright, the "not ready" note). Targets, URLs and switches are structure. ML-7: the
  * company's contact details are shared by every language and stay as they are: company name,
- * address lines, the telephone number and e-mail address shown, and the names of social networks.
+ * address lines, the telephone number and e-mail address shown, the names of social networks and
+ * (FOOTER-REG) the registration lines.
  */
 const MENU_TEXT_KEYS = new Set([
   "label",
@@ -185,6 +186,7 @@ const MENU_SHARED = [
   /^contact\.addressLines\.\d+\.text$/,
   /^contact\.(phone|email)\.label$/,
   /^social\.\d+\.label$/,
+  /^registration\.\d+\.label$/,
 ];
 function mapMenu(value: Json, path: string, fn: TextMap): Json {
   if (Array.isArray(value)) return value.map((v, i) => mapMenu(v, join(path, `${i}`), fn));

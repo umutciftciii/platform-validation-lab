@@ -13,6 +13,9 @@
  *  - no settings / notifications switched off → SKIPPED `disabled`
  *  - nobody on the list reads the site's leads now (lead:read, checked by the database on every
  *    run, so revoked staff stop getting mail at once) → SKIPPED `no_recipients`
+ *  - LEGAL-FOOTER: company mailboxes on the list (DP-223) are added to the recipients only where
+ *    DP_LEAD_NOTIFICATION_EXTERNAL=on (default off: local, DEV and staging never mail them); a
+ *    list of mailboxes only, with delivery off → SKIPPED `external_off`
  *  - otherwise one e-mail to the eligible people → SENT, or on failure a retry after 1, 5, 15
  *    and 60 minutes; a permanent failure or the fifth failed attempt → FAILED.
  *
@@ -119,6 +122,11 @@ export class LeadNotificationSender implements OnApplicationBootstrap, OnModuleD
     return Number.isFinite(n) && n >= 0 ? n : 30;
   }
 
+  /** LEGAL-FOOTER: DP_LEAD_NOTIFICATION_EXTERNAL — "on" mails company mailboxes; else "off". */
+  static externalDelivery(env: NodeJS.ProcessEnv = process.env): "off" | "on" {
+    return env["DP_LEAD_NOTIFICATION_EXTERNAL"] === "on" ? "on" : "off";
+  }
+
   onApplicationBootstrap(): void {
     const seconds = LeadNotificationSender.intervalSeconds();
     if (seconds === 0) return;
@@ -193,9 +201,11 @@ export class LeadNotificationSender implements OnApplicationBootstrap, OnModuleD
     if (this.mail.transport === "off") return this.skip(row, "transport_off");
     const setting = await this.prisma.leadNotificationSetting.findUnique({
       where: { siteId: row.siteId },
-      select: { enabled: true, recipientUserIds: true },
+      select: { enabled: true, recipientUserIds: true, externalEmails: true },
     });
     if (!setting?.enabled) return this.skip(row, "disabled");
+    const external = LeadNotificationSender.externalDelivery() === "on";
+    const mailboxes = external ? setting.externalEmails : [];
     const eligible = await notificationEligible(
       this.prisma as unknown as Db,
       row.siteId,
@@ -206,7 +216,14 @@ export class LeadNotificationSender implements OnApplicationBootstrap, OnModuleD
       select: { id: true, email: true },
       orderBy: { id: "asc" },
     });
-    if (people.length === 0) return this.skip(row, "no_recipients");
+    if (people.length === 0 && mailboxes.length === 0) {
+      return this.skip(
+        row,
+        !external && setting.externalEmails.length > 0 ? "external_off" : "no_recipients",
+      );
+    }
+    // One address once (a staff user may also be a listed mailbox).
+    const to = [...new Set([...people.map((p) => p.email.toLowerCase()), ...mailboxes])];
     const site = await this.prisma.site.findUniqueOrThrow({
       where: { id: row.siteId },
       select: { name: true },
@@ -216,7 +233,7 @@ export class LeadNotificationSender implements OnApplicationBootstrap, OnModuleD
     try {
       await this.mail.send(
         notificationMail({
-          to: people.map((p) => p.email),
+          to,
           siteName: site.name,
           receivedAt: row.createdAt,
           leadUrl: `${this.config.adminBaseUrl}/leads/${row.leadId}`,
@@ -259,7 +276,7 @@ export class LeadNotificationSender implements OnApplicationBootstrap, OnModuleD
         status: "SENT",
         attempts: attempt,
         sentAt: this.clock.now(),
-        recipientCount: people.length,
+        recipientCount: to.length,
         reason: null,
         lockedUntil: null,
       },
@@ -268,6 +285,7 @@ export class LeadNotificationSender implements OnApplicationBootstrap, OnModuleD
       attempts: attempt,
       transport: this.mail.transport,
       recipientUserIds: people.map((p) => p.id),
+      externalRecipientCount: mailboxes.length,
     });
     return "sent";
   }

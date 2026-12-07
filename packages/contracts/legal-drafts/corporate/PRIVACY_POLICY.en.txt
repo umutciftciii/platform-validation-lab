@@ -1,0 +1,83 @@
+## Privacy Policy {#privacy-policy}
+
+At Dream Petroleum Kimya Sanayi Ticaret Limited Şirketi, we respect the privacy of visitors to dreampetroleum.com. This policy summarises how your information is handled when you use the Site.
+
+## What we collect {#what-we-collect}
+
+[[LEGAL-REVIEW: analytics — this sentence is true only while Google Analytics 4 stays switched off for dreampetroleum.com (DP_GA4_MEASUREMENT_ID_CORPORATE empty); if GA4 is enabled, the text must describe GA4 and consent]] Only the information you send us through our forms (name, email, phone, company, job title, country, your message) and the technical information needed to run the Site securely (IP address, date/time, strictly necessary cookies). The Site does not use analytics or advertising trackers.
+
+## How we use it {#how-we-use-it}
+
+To answer your requests, send offers and product documents, manage our business relationship, keep the Site secure and meet our legal obligations. Newsletters and marketing emails are sent only with your explicit consent.
+
+## Who we share it with {#who-we-share-it-with}
+
+We do not sell your information. We share it only with our hosting, CRM and email providers, with our group company Dream Petroleum B.V. where needed, and with competent authorities when required by law.
+
+## How we protect it {#how-we-protect-it}
+
+We limit access to authorised staff, encrypt Site traffic with SSL and require our service providers to apply appropriate security measures.
+
+## Your rights {#your-rights}
+
+Your rights and how to exercise them are explained in our Privacy Notice. Questions: info@dreampetroleum.com
+
+## Changes {#changes}
+
+We may update this policy; the current version is always published on this page.
+
+Last updated: [[LEGAL-REVIEW: publication date — enter the date of publication]]
+
+## Privacy Notice under the KVKK {#kvkk-privacy-notice}
+
+As Dream Petroleum Kimya Sanayi Ticaret Limited Şirketi (the "Company"), acting as data controller under Turkish Personal Data Protection Law No. 6698 ("KVKK"), we process personal data collected through dreampetroleum.com (the "Site") as explained below.
+
+## 1. Data controller {#kvkk-data-controller}
+
+- Dream Petroleum Kimya Sanayi Ticaret Limited Şirketi
+- Address: Fulya Mah. Büyükdere Cad. Quasar Plaza No:76 İç Kapı No:197 Şişli/İstanbul, Türkiye
+- Trade Registry No: 1003079
+- Email: info@dreampetroleum.com
+
+## 2. Personal data we process {#kvkk-personal-data}
+
+- Identity: first name, last name
+- Contact: email address, phone number
+- Professional: company, job title, country
+- Customer transaction: content of requests, questions and messages; products of interest and document requests
+- Marketing: consent to commercial electronic messages and consent records
+- Transaction security: IP address, date/time, strictly necessary cookies and log records
+
+## 3. Purposes and legal grounds {#kvkk-purposes}
+
+Purpose — Legal ground (KVKK Art. 5(2)):
+
+- Responding to contact form and product document requests, preparing offers — Necessary for entering into or performing a contract (c); legitimate interest (f)
+- Managing customer and supplier relationships through our CRM — Entering into or performing a contract (c); legitimate interest (f)
+- Keeping the Site secure and meeting legal obligations — Legal obligation (ç); legitimate interest (f)
+- Protecting our rights in legal disputes — Establishing, exercising or defending a right (e)
+- Sending newsletters and commercial electronic messages — Explicit consent (Art. 5(1)) and consent under Law No. 6563
+
+## 4. Transfers {#kvkk-transfers}
+
+Your data may be shared, only for the purposes above, with our hosting, CRM and email service providers, business partners, legal and financial advisers, and competent public authorities upon request.
+
+[[LEGAL-REVIEW: hosting country — keep only one of Option A and Option B, after the production hosting location of the Site and the CRM is confirmed; delete the other option and its label]] [[LEGAL-REVIEW: transfers abroad — confirm that the KVKK Art. 9 standard contracts are signed and notified to the Authority]] Option A – server in Türkiye: The servers of the Site and our CRM are located in Türkiye. Where your request needs to be handled by our group company Dream Petroleum B.V. in the Netherlands, your data may be transferred abroad under the standard contracts announced by the Personal Data Protection Board, in line with KVKK Art. 9.
+
+Option B – server abroad: The servers of the Site and our CRM are located in [COUNTRY]. Your data is therefore transferred abroad to our hosting provider and, where needed, to our group company Dream Petroleum B.V. (Netherlands), under the standard contracts announced by the Personal Data Protection Board, in line with KVKK Art. 9.
+
+## 5. How we collect data {#kvkk-collection}
+
+Electronically and partly by automated means, through the contact, document request and newsletter forms on the Site, email correspondence and strictly necessary cookies.
+
+## 6. Retention {#kvkk-retention}
+
+Form requests: 2 years. Newsletter subscriptions: until you withdraw consent. Customer and supplier records: 10 years after the business relationship ends. Data is then deleted, destroyed or anonymised.
+
+## 7. Your rights under KVKK Art. 11 {#kvkk-rights}
+
+You may ask us whether your personal data is processed; request information about it; learn the purpose of processing and whether it is used accordingly; know the third parties in Türkiye or abroad to whom it is transferred; request correction of incomplete or inaccurate data; request deletion or destruction under KVKK Art. 7 and notification of these actions to third parties; object to an outcome against you arising solely from automated analysis; and claim compensation for damage caused by unlawful processing.
+
+## 8. How to apply {#kvkk-how-to-apply}
+
+Send your request in writing to the address above, or from an email address registered with us to info@dreampetroleum.com, with information identifying you. Requests are answered free of charge within 30 days at the latest.

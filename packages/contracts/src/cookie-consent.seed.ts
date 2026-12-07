@@ -9,7 +9,9 @@
  *
  * Inventory as found by COOKIE-1 (2026-12-03):
  *  - BV sets necessary cookies only: the choice cookie and, after the document request form, a
- *    short-lived HttpOnly download grant per document (`dp_dlg_<id>`, `__Secure-` on https). No
+ *    short-lived HttpOnly download grant per document (`dp_dlg_<id>`, `__Secure-` on https);
+ *    since DP-039 also the customer account's sign-in (`__Host-dp_member_session`, only after a
+ *    registered customer signs in; added to the inventory 2026-12-07). No
  *    analytics, no marketing, no third-party script, no localStorage. Its banner therefore does
  *    not appear (nothing optional to ask about); the categories stay described for later use.
  *  - Corporate sets the choice cookie and, only after consent, the Google Analytics 4 cookies
@@ -93,6 +95,18 @@ const BV_EN: CookieSettingsContent = {
       purpose:
         "The same download permission on a secure (https) connection. Not readable by scripts.",
     },
+    {
+      // LEGAL-FOOTER (2026-12-07): the customer account's sign-in (DP-039), set only when a
+      // registered customer signs in; ends at sign-out, after 7 days without use, at most 30 days.
+      name: "__Host-dp_member_session",
+      match: "exact",
+      category: "necessary",
+      provider: "Dream Petroleum BV",
+      party: "first",
+      duration: "30 days at most (7 days without use)",
+      purpose:
+        "Keeps a registered customer signed in to the customer account. Only set when you sign in. Not readable by scripts.",
+    },
   ],
 };
 
@@ -162,6 +176,12 @@ const BV_NL: CookieSettingsContent = {
       duration: "15 minuten",
       purpose:
         "Dezelfde downloadtoestemming via een beveiligde (https-)verbinding. Niet leesbaar voor scripts.",
+    },
+    {
+      ...(BV_EN.cookies[3] as CookieSettingsContent["cookies"][number]),
+      duration: "maximaal 30 dagen (7 dagen zonder gebruik)",
+      purpose:
+        "Houdt een geregistreerde klant ingelogd in het klantaccount. Wordt alleen geplaatst wanneer u inlogt. Niet leesbaar voor scripts.",
     },
   ],
 };

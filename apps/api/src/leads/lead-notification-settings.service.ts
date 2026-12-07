@@ -24,6 +24,7 @@ import type { RequestContext } from "../iam/http/request-context.js";
 import { StaffAccessService, type AccessSite, type StaffAccess } from "../iam/staff/access.js";
 import type { LeadStaffUser } from "../iam/lead-assignees.js";
 import { MAIL_SENDER, type MailSender } from "../notifications/mail.js";
+import { LeadNotificationSender } from "./lead-notification-sender.service.js";
 
 const MANAGE = "lead:manage";
 const RECENT_DAYS = 30;
@@ -47,6 +48,7 @@ interface SettingRow {
   siteId: string;
   enabled: boolean;
   recipientUserIds: string[];
+  externalEmails: string[];
   version: number;
   updatedAt: Date;
   updatedById: string | null;
@@ -85,6 +87,7 @@ export class LeadNotificationSettingsService {
           siteId: true,
           enabled: true,
           recipientUserIds: true,
+          externalEmails: true,
           version: true,
           updatedAt: true,
           updatedById: true,
@@ -131,6 +134,7 @@ export class LeadNotificationSettingsService {
           };
         }),
         candidates: eligible.map((u) => ({ id: u.id, displayName: u.displayName, email: u.email })),
+        externalEmails: row?.externalEmails ?? [],
         version: row?.version ?? 0,
         updatedAt: row?.updatedAt.toISOString() ?? null,
         updatedBy: row?.updatedById
@@ -147,7 +151,11 @@ export class LeadNotificationSettingsService {
   async get(ctx: RequestContext): Promise<LeadNotificationSettingsResponse> {
     const access = await this.access.begin(ctx);
     const sites = await this.managedSites(access);
-    return { transport: this.mail.transport, sites: await this.view(access, sites) };
+    return {
+      transport: this.mail.transport,
+      externalDelivery: LeadNotificationSender.externalDelivery(),
+      sites: await this.view(access, sites),
+    };
   }
 
   async save(
@@ -177,8 +185,10 @@ export class LeadNotificationSettingsService {
     const eligible = new Set(candidates.map((u) => u.id));
     const current = await access.db(scope).leadNotificationSetting.findUnique({
       where: { siteId },
-      select: { version: true, recipientUserIds: true, enabled: true },
+      select: { version: true, recipientUserIds: true, externalEmails: true, enabled: true },
     });
+    const externals = input.externalEmails;
+    const keptExternal = new Set(current?.externalEmails ?? []);
     const kept = new Set(current?.recipientUserIds ?? []);
     const notEligible = wanted.filter((id) => !eligible.has(id) && !kept.has(id));
     if (notEligible.length > 0) {
@@ -195,6 +205,7 @@ export class LeadNotificationSettingsService {
         const data = {
           enabled: input.enabled,
           recipientUserIds: wanted,
+          externalEmails: externals,
           updatedById: access.userId,
         };
         if (current) {
@@ -220,6 +231,10 @@ export class LeadNotificationSettingsService {
             recipientUserIds: wanted,
             added: wanted.filter((id) => !kept.has(id)),
             removed: [...kept].filter((id) => !wanted.includes(id)),
+            // LEGAL-FOOTER: company mailboxes (configuration, never a visitor's data).
+            externalEmails: externals,
+            externalAdded: externals.filter((e) => !keptExternal.has(e)),
+            externalRemoved: [...keptExternal].filter((e) => !externals.includes(e)),
             version: input.version + 1,
             accessAssignmentIds: access.grantRefs(MANAGE, [siteId]),
           },

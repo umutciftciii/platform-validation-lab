@@ -15,6 +15,8 @@
 // Nothing else was added, removed or reworded.
 // DP-489: dashboard-en was recorded again; the UI-1 recording this test checks is kept in
 // fixtures/ui1b-en (test/ui1b-en-texts.test.ts checks the DP-489 changes against it).
+// LEGAL-FOOTER: content-en and leads-en were recorded again; their UI-1 recordings are kept in
+// fixtures/lf-en (test/lf-en-texts.test.ts checks the LEGAL-FOOTER changes against them).
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,8 +53,16 @@ function texts(html: string): string[] {
   return [...out];
 }
 
-/** Where the UI-1 recording of a file is now (DP-489 recorded dashboard-en again). */
-const UI1 = (file: string) => (file === "dashboard-en" ? "ui1b-en" : "catalog-en");
+/**
+ * Where the UI-1 recording of a file is now (DP-489 recorded dashboard-en again, LEGAL-FOOTER
+ * content-en and leads-en).
+ */
+const UI1 = (file: string) =>
+  file === "dashboard-en"
+    ? "ui1b-en"
+    : file === "content-en" || file === "leads-en"
+      ? "lf-en"
+      : "catalog-en";
 
 const FILES = readdirSync(path.join(FIXTURES, "ui1-en"))
   .filter((f) => f.endsWith(".json.gz"))

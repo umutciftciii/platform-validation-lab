@@ -74,6 +74,8 @@ export const MENU_LIMITS = {
   columnLinks: 10,
   social: 8,
   legal: 4,
+  /** FOOTER-REG: company registration lines (e.g. KvK, BTW) of the BV footer. */
+  registration: 4,
   label: 80,
 } as const;
 
@@ -194,6 +196,15 @@ const FooterV2Schema = z.strictObject({
     )
     .max(MENU_LIMITS.social)
     .default([]),
+  /**
+   * FOOTER-REG: the company's registration details shown in the BV footer (e.g. "KvK" 42118986,
+   * "BTW" NL869815246B01). Shared by every language (ML-7 rule for company details). The
+   * Corporate footer refuses them (`bv_only`): the details belong to Dream Petroleum B.V.
+   */
+  registration: z
+    .array(z.strictObject({ label: text(40), value: text(60) }))
+    .max(MENU_LIMITS.registration)
+    .default([]),
   copyright: text(200),
   /** The Privacy Policy link is hidden by the site where the policy is not published (DP-095). */
   legal: z.array(MenuLinkSchema).max(MENU_LIMITS.legal),
@@ -276,8 +287,15 @@ export const BvNavMenuSchema = z.preprocess(upgradeNavContent, NavV2Schema);
 /** The footer content: version 2, or version 1 read as version 2. */
 export const BvFooterMenuSchema = z.preprocess(upgradeFooterContent, FooterV2Schema);
 
+/** FOOTER-REG: the Corporate footer — the same content without registration lines. */
+export const CorporateFooterMenuSchema = BvFooterMenuSchema.refine(
+  (c) => c.registration.length === 0,
+  { path: ["registration"], message: "bv_only" },
+);
+
 export function cmsMenuSchema(key: CmsMenuKey) {
-  return cmsMenuKind(key) === "nav" ? BvNavMenuSchema : BvFooterMenuSchema;
+  if (cmsMenuKind(key) === "nav") return BvNavMenuSchema;
+  return key === CORPORATE_FOOTER_KEY ? CorporateFooterMenuSchema : BvFooterMenuSchema;
 }
 
 // --- walking the links of a menu ---------------------------------------------------------------
@@ -397,6 +415,8 @@ export const BvFooterPublicSchema = z.strictObject({
   social: z.array(
     z.strictObject({ network: z.enum(MENU_SOCIAL_NETWORKS), label: z.string(), href: z.string() }),
   ),
+  /** FOOTER-REG: empty on Corporate; absent in content from before FOOTER-REG. */
+  registration: z.array(z.strictObject({ label: z.string(), value: z.string() })).default([]),
   copyright: z.string(),
   legal: z.array(MenuPublicLinkSchema),
   pendingNote: z.string(),
@@ -479,6 +499,7 @@ export function menuPublicFooter(c: BvFooterMenu, resolve: MenuResolve): BvFoote
     social: c.social
       .filter((s) => s.visible)
       .map((s) => ({ network: s.network, label: s.label, href: s.url })),
+    registration: c.registration.map((r) => ({ label: r.label, value: r.value })),
     copyright: c.copyright,
     legal: c.legal
       .filter((l) => l.visible)

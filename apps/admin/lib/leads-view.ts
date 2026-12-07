@@ -61,6 +61,8 @@ export const NOTIFICATION_REASONS = [
   "disabled",
   "no_recipients",
   "transport_off",
+  // LEGAL-FOOTER: company mailboxes only, not delivered in this environment.
+  "external_off",
   "smtp_auth",
   "smtp_rejected",
   "smtp_deferred",

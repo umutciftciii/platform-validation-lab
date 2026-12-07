@@ -72,7 +72,9 @@ export function describePath(path: string, t: Translate = browserT()): string {
       field: words(path.slice(4)).split(".").join(t("content.api.path.separator")),
     });
   // DP-219: menu paths such as content.items.2.children.0.target.
-  const menu = /^content\.(items|columns|noScriptLinks|legal|social)\.(\d+)(.*)$/.exec(path);
+  const menu = /^content\.(items|columns|noScriptLinks|legal|social|registration)\.(\d+)(.*)$/.exec(
+    path,
+  );
   if (menu) {
     const rest = (menu[3] ?? "").replace(/\.(\d+)/g, (_, i: string) => ` ${Number(i) + 1}`);
     return t("content.api.path.menu", {
