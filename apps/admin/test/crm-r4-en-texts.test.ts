@@ -28,7 +28,9 @@ function approved(html: string): string {
 
 describe("CRM R4: EN renders of the Owner Console changed only where approved", () => {
   const before = load("crmr4-en", "owner-en");
-  const after = load("catalog-en", "owner-en");
+  // The recording R4 made, kept by DP-478 when it recorded owner-en again (its own change, the
+  // step-up prompt as a group, is checked in crm-email-mfa-step-up.test.tsx).
+  const after = load("dp478-en", "owner-en");
 
   it("keeps every render and changes only the texts that named God Mode", () => {
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
