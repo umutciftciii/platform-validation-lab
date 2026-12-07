@@ -25,7 +25,7 @@ export default async function SectionPage({ params }: PageProps<"/[section]">) {
   return (
     <div className="space-y-8">
       <header>
-        <h1 className="type-display flex items-center gap-3 text-[1.75rem] font-semibold text-ink sm:text-[2rem]">
+        <h1 className="type-page-title flex items-center gap-3 text-ink">
           <span className="inline-flex size-10 items-center justify-center rounded-xl bg-petrol-soft text-petrol-strong ring-1 ring-inset ring-petrol/25">
             <Icon name={icon} size={21} />
           </span>

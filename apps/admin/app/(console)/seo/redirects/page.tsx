@@ -107,7 +107,7 @@ export default async function RedirectsPage({ searchParams }: PageProps<"/seo/re
     </Link>
   );
   const field =
-    "h-10 min-w-0 rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink";
+    "h-control min-w-0 rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink";
 
   return (
     <div className="space-y-6 sm:space-y-8">

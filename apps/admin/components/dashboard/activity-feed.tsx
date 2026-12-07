@@ -1,12 +1,14 @@
 /**
  * ADM-1: recent activity — the newest entries of the audit log the viewer reads (GET
- * /api/v1/admin/audit, DP-070). Event codes are shown as they are (glossary: audit event codes
- * stay unchanged); a refusal or failure carries its outcome. No access, empty, error and loading
+ * /api/v1/admin/audit, DP-070). UI-1 (F-14): each entry reads as a sentence ("Sanne published a
+ * page"); the event code itself is unchanged and stays the sentence's tooltip (and the audit log's
+ * filter), and a code without a sentence shows as it is. A refusal or failure carries its outcome. No access, empty, error and loading
  * have their own states.
  */
 import Link from "next/link";
 import type { AuditEventItem } from "@dream/contracts";
 import { relativeTime } from "../../lib/format";
+import { auditPhrase } from "../../lib/i18n/audit-phrases";
 import { getAdminLocale, getTranslator } from "../../lib/i18n/server";
 import type { Translate } from "../../lib/i18n/types";
 import { readRecentAudit } from "../../lib/overview-data";
@@ -44,7 +46,7 @@ export async function ActivityFeed({ now }: { now: Date }) {
       id="activity"
       title={t("dashboard.activity.title")}
       description={t("dashboard.activity.description")}
-      action={action}
+      footer={action}
       bodyClassName="pt-2"
     >
       {!res.ok ? (
@@ -65,6 +67,7 @@ export async function ActivityFeed({ now }: { now: Date }) {
         <ol className="relative">
           {res.data.items.map((ev, i) => {
             const kind = kindOf(ev);
+            const phrase = auditPhrase(ev.action, locale);
             const at = new Date(ev.occurredAt);
             const actor =
               ev.actor ??
@@ -88,9 +91,13 @@ export async function ActivityFeed({ now }: { now: Date }) {
                   <Icon name={kind.icon} size={15} />
                 </span>
                 <div className="min-w-0 flex-1 pt-1">
-                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-ink-2">
+                  <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-ink-2">
                     <span className="font-medium text-ink">{actor}</span>
-                    <code className="break-all font-mono text-xs text-ink-2">{ev.action}</code>
+                    {phrase ? (
+                      <span title={ev.action}>{phrase}</span>
+                    ) : (
+                      <code className="break-all font-mono text-xs text-ink-2">{ev.action}</code>
+                    )}
                     {ev.outcome !== "SUCCESS" ? (
                       <StatusPill tone={ev.outcome === "DENIED" ? "amber" : "danger"}>
                         {t(`auditLog.outcome.${ev.outcome}`)}

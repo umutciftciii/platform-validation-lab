@@ -156,7 +156,7 @@ export function TranslationActions({
               hint={t("content.editor.translationActions.slugHint")}
             >
               <div className="flex items-center rounded-lg">
-                <span className="inline-flex h-10 items-center rounded-l-lg border border-r-0 border-line-strong bg-surface-2 px-3 font-mono text-sm text-ink-3">
+                <span className="inline-flex h-control items-center rounded-l-lg border border-r-0 border-line-strong bg-surface-2 px-3 font-mono text-sm text-ink-3">
                   {`/${locale}${slugPrefix}`}
                 </span>
                 <input
@@ -185,7 +185,7 @@ export function TranslationActions({
                 setError(null);
                 setIssues([]);
               }}
-              className={cx(buttonStyles.secondary, "h-10")}
+              className={cx(buttonStyles.secondary, "h-control")}
             >
               <span>{t("content.editor.translationActions.cancel")}</span>
             </button>

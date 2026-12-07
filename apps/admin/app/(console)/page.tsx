@@ -3,7 +3,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ActivityFeed, ActivityFeedSkeleton } from "../../components/dashboard/activity-feed";
 import { KpiStrip, KpiStripSkeleton } from "../../components/dashboard/kpi-strip";
-import { QuickActions } from "../../components/dashboard/quick-actions";
+import { MastheadSummary } from "../../components/dashboard/masthead-summary";
+import { QuickActions, QuickActionsLive } from "../../components/dashboard/quick-actions";
 import {
   ProductReviewPanel,
   ProductReviewSkeleton,
@@ -26,11 +27,12 @@ export default async function OverviewPage() {
   const session = await requireStaffSession();
   const now = new Date();
   const [t, locale] = [await getTranslator(), await getAdminLocale()];
+  const screens = session.features?.screens;
   const firstName =
     session.user.displayName?.split(/\s+/)[0] ?? session.user.email.split("@")[0] ?? "";
 
   return (
-    <div className="space-y-5 sm:space-y-8">
+    <div className="space-y-5 sm:space-y-6">
       {/* Masthead: the brand navy and ring motif of the sign-in page, so the console opens in the
           Dream Petroleum identity rather than a generic white page. */}
       <header className="on-rail relative isolate overflow-hidden rounded-2xl bg-masthead px-5 py-5 text-rail-ink shadow-panel ring-1 ring-inset ring-white/5 sm:px-8 sm:py-8">
@@ -49,7 +51,7 @@ export default async function OverviewPage() {
               <span className="h-px w-4 bg-brand" aria-hidden="true" />
               {formatLongDate(now, ADMIN_TIME_ZONE, locale)}
             </p>
-            <h1 className="type-display mt-2 text-[1.625rem] font-semibold text-white sm:text-[2.5rem]">
+            <h1 className="type-display-title mt-2 text-white">
               {t("dashboard.overview.greeting", {
                 greeting: greeting(now, ADMIN_TIME_ZONE, locale),
                 name: firstName,
@@ -58,10 +60,13 @@ export default async function OverviewPage() {
             <p className="mt-1.5 hidden max-w-[60ch] text-sm text-rail-ink-dim sm:block">
               {t("dashboard.overview.intro")}
             </p>
+            <Suspense fallback={null}>
+              <MastheadSummary />
+            </Suspense>
           </div>
           <Link
             href="/content"
-            className="inline-flex h-10 w-fit shrink-0 select-none items-center justify-center gap-2 rounded-lg bg-white px-4 text-sm font-semibold text-[#0b1b2e] shadow-[0_1px_2px_rgb(0_0_0/0.2)] transition-[background-color,transform] duration-150 ease-out-soft hover:bg-[#e3ecf3] active:translate-y-px"
+            className="inline-flex h-control w-fit shrink-0 select-none items-center justify-center gap-2 rounded-lg bg-white px-4 text-sm font-semibold text-[#0b1b2e] shadow-[0_1px_2px_rgb(0_0_0/0.2)] transition-[background-color,transform] duration-150 ease-out-soft hover:bg-[#e3ecf3] active:translate-y-px"
           >
             <Icon name="plus" size={17} />
             {t("dashboard.overview.writePage")}
@@ -75,10 +80,13 @@ export default async function OverviewPage() {
         <KpiStrip />
       </Suspense>
 
-      <QuickActions t={t} />
+      <Suspense fallback={<QuickActions t={t} screens={screens} locale={locale} />}>
+        <QuickActionsLive screens={screens} />
+      </Suspense>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+      {/* UI-1: the 12-column grid of the design system, 8 + 4. */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="space-y-5 lg:col-span-8">
           <Suspense fallback={<ProductReviewSkeleton t={t} />}>
             <ProductReviewPanel now={now} />
           </Suspense>
@@ -86,7 +94,7 @@ export default async function OverviewPage() {
             <ActivityFeed now={now} />
           </Suspense>
         </div>
-        <div className="space-y-6">
+        <div className="space-y-5 lg:col-span-4">
           <SessionCard session={session} now={now} t={t} locale={locale} />
           <Suspense fallback={<SiteStatusSkeleton t={t} />}>
             <SiteStatusPanel />

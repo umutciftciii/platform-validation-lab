@@ -33,10 +33,10 @@ export function AuthFrame({
             <span className="h-px w-5 bg-brand" aria-hidden="true" />
             {t("auth.adminConsole")}
           </p>
-          <p className="type-display mt-4 text-[2.75rem] font-semibold text-white">
+          <p className="type-display-title mt-4 text-white">
             {rail === "enrol" ? t("enrol.railTitle") : t("auth.railTitle")}
           </p>
-          <p className="mt-4 text-[0.9375rem] leading-relaxed text-rail-ink-dim">
+          <p className="mt-4 text-body leading-relaxed text-rail-ink-dim">
             {rail === "enrol" ? t("enrol.railText") : t("auth.railText")}
           </p>
         </div>

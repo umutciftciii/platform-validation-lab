@@ -618,7 +618,7 @@ function EditForm({
 
   const tooLong = i.maxLength !== null && text.length > i.maxLength;
   const fieldClass =
-    "block h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15 aria-invalid:border-danger";
+    "block h-control w-full rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15 aria-invalid:border-danger";
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="sr-only">

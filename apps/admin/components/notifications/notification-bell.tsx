@@ -181,7 +181,7 @@ export function NotificationBell({
           <span
             key="badge"
             aria-hidden="true"
-            className="absolute -right-0.5 -top-0.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-petrol px-1 text-[11px] font-semibold leading-[18px] tabular-nums text-petrol-ink ring-2 ring-bg"
+            className="absolute -right-0.5 -top-0.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-petrol px-1 text-micro font-semibold leading-[18px] tabular-nums text-petrol-ink ring-2 ring-bg"
           >
             {unread > 99 ? "99+" : unread}
           </span>

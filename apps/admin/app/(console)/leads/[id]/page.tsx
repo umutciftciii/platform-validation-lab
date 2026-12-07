@@ -88,7 +88,7 @@ function Pipeline({ status, t }: { status: LeadStatus; t: Translate }) {
             >
               <span
                 className={cx(
-                  "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[0.6875rem] tabular-nums",
+                  "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-micro tabular-nums",
                   current
                     ? "bg-petrol text-petrol-ink"
                     : done

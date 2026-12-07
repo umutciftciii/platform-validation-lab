@@ -107,7 +107,7 @@ export function Sidebar({
                       />
                       <span className={compact ? "sr-only" : "truncate"}>{label}</span>
                       {!item.ready && !compact ? (
-                        <span className="ml-auto rounded border border-rail-line px-1.5 text-[0.625rem] font-medium uppercase tracking-wider text-rail-ink-dim">
+                        <span className="ml-auto rounded border border-rail-line px-1.5 text-micro font-medium uppercase tracking-wider text-rail-ink-dim">
                           {t("shell.soon")}
                         </span>
                       ) : null}

@@ -34,7 +34,7 @@ describe("A1.1: EN renders changed only where approved", () => {
     "%s: only the filtered lists' proposal links carry the filters",
     (file) => {
       const before = load("a11-en", file);
-      const after = load("catalog-en", file);
+      const after = load("ui1-en", file);
       expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
       const changed = Object.keys(before).filter((k) => after[k] !== before[k]);
       expect(changed.length).toBeGreaterThan(0);
@@ -51,7 +51,7 @@ describe("A1.1: EN renders changed only where approved", () => {
 
   it("leads-en: only the export bar's Language column choice is new", () => {
     const before = load("a11-en", "leads-en");
-    const after = load("catalog-en", "leads-en");
+    const after = load("ui1-en", "leads-en");
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
     const changed = Object.keys(before).filter((k) => after[k] !== before[k]);
     expect(changed.length).toBeGreaterThan(0);

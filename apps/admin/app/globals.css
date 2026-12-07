@@ -41,6 +41,16 @@
   --success-soft: #e3f3ea;
   --danger: #b42318;
   --danger-soft: #fdecea;
+  /* UI-1 (F-04): the second data series (Corporate share, comparison line); always with a legend. */
+  --chart-2: #7c95ab;
+  /* UI-1 (icon tiles, owner choice C): a brand-navy tile with the DP ring motif; the icon takes
+     its tone in a shade that reads on navy (lifted a step in the dark theme). */
+  --tile-from: #16304a;
+  --tile-to: #0b1b2e;
+  --tile-petrol: #5bb8c8;
+  --tile-success: #5cc28f;
+  --tile-amber: #f2a43a;
+  --tile-neutral: #b7c6d4;
   --brand: #f17d21;
   --rail: #0b1b2e;
   --rail-2: #13263b;
@@ -52,6 +62,8 @@
   --masthead: #0b1b2e;
   --shadow-panel: 0 1px 0 rgb(15 26 36 / 0.04), 0 12px 32px -18px rgb(15 26 36 / 0.18);
   --shadow-raised: 0 18px 48px -12px rgb(11 27 46 / 0.28), 0 2px 6px rgb(11 27 46 / 0.06);
+  /* UI-1 (F-03): a clickable card (figure, quick action) lifted on hover. */
+  --shadow-hover: 0 1px 0 rgb(15 26 36 / 0.04), 0 18px 40px -20px rgb(11 93 107 / 0.35);
 }
 
 :root[data-theme="dark"] {
@@ -76,6 +88,10 @@
   --success-soft: #10261c;
   --danger: #f2877d;
   --danger-soft: #2c1513;
+  --chart-2: #4a6178;
+  /* UI-1: the icon tile is lifted a step so it still reads on the dark cards. */
+  --tile-from: #24486b;
+  --tile-to: #15304b;
   --rail: #07121f;
   --rail-2: #10202f;
   --rail-line: #1a2b3d;
@@ -84,6 +100,7 @@
   --masthead: #102538;
   --shadow-panel: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 16px 40px -24px rgb(0 0 0 / 0.8);
   --shadow-raised: 0 24px 60px -16px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-hover: 0 18px 44px -22px rgb(0 0 0 / 0.9);
 }
 
 @theme inline {
@@ -108,6 +125,13 @@
   --color-danger-soft: var(--danger-soft);
   --color-surface-raised: var(--surface-raised);
   --color-brand: var(--brand);
+  --color-chart-2: var(--chart-2);
+  --color-tile-from: var(--tile-from);
+  --color-tile-to: var(--tile-to);
+  --color-tile-petrol: var(--tile-petrol);
+  --color-tile-success: var(--tile-success);
+  --color-tile-amber: var(--tile-amber);
+  --color-tile-neutral: var(--tile-neutral);
   --color-rail-accent: var(--rail-accent);
   --color-masthead: var(--masthead);
   --color-rail: var(--rail);
@@ -117,6 +141,21 @@
   --color-rail-ink-dim: var(--rail-ink-dim);
   --shadow-panel: var(--shadow-panel);
   --shadow-raised: var(--shadow-raised);
+  --shadow-hover: var(--shadow-hover);
+  /* UI-1 (F-03): one radius scale — controls 10px (rounded-lg), inner boxes 12px (rounded-xl),
+     cards 16px (rounded-2xl). */
+  --radius-lg: 0.625rem;
+  /* UI-1 (F-02): named small sizes in place of text-[…]: body (form values), caption, micro. */
+  /* UI-1 (F-03): the height of a button or a form control (h-control). */
+  --spacing-control: 2.375rem;
+  /* UI-1 (F-03): the desktop navigation rail (w-rail, pl-rail). */
+  --spacing-rail: 16rem;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.55;
+  --text-caption: 0.8125rem;
+  --text-caption--line-height: 1.25rem;
+  --text-micro: 0.6875rem;
+  --text-micro--line-height: 1rem;
   --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -147,6 +186,51 @@ body {
 
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * UI-1 (F-02): the type scale. Pages use these instead of free sizes (text-[…]).
+ * display-title: the overview masthead only. page-title: the one h1 of a page.
+ * section-title: a card's h2. stat: a figure on a card.
+ */
+.type-display-title {
+  font-size: 2.125rem;
+  line-height: 2.375rem;
+  font-weight: 600;
+  font-stretch: 112%;
+  letter-spacing: -0.02em;
+}
+.type-page-title {
+  font-size: 1.5rem;
+  line-height: 1.875rem;
+  font-weight: 600;
+  font-stretch: 112%;
+  letter-spacing: -0.02em;
+}
+.type-section-title {
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  font-stretch: 112%;
+  letter-spacing: -0.01em;
+}
+.type-stat {
+  font-size: 1.875rem;
+  line-height: 2.125rem;
+  font-weight: 600;
+  font-stretch: 112%;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 639px) {
+  .type-display-title {
+    font-size: 1.625rem;
+    line-height: 2rem;
+  }
+  .type-page-title {
+    font-size: 1.375rem;
+    line-height: 1.75rem;
+  }
 }
 
 /* Small uppercase label: table heads, KPI captions, rail group names. */

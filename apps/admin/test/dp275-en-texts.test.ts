@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import { CRMR4_CHANGED } from "./support/crmr4-texts";
 import { ADM1_CHANGED, adm1Added, adm1Removed } from "./support/adm1-texts";
 import { DP342_CHANGED } from "./support/dp342-texts";
+import { UI1_CHANGED, ui1Added, ui1Removed } from "./support/ui1-texts";
 import { DP016_CHANGED, dp016Added } from "./support/dp016-texts";
 import { mediaFinalAdded } from "./support/media-final-texts";
 import { dp039Added } from "./support/dp039-texts";
@@ -170,7 +171,7 @@ describe("ADM-1: the overview without sample data, Sites and Audit built (DP-083
       expect(now[k], k).toBe(is);
     }
     const removed = Object.keys(before).filter((k) => !(k in now));
-    expect(removed.every(adm1Removed)).toBe(true);
+    expect(removed.every((k) => adm1Removed(k) || ui1Removed(k))).toBe(true);
     expect(removed.some((k) => k.startsWith("dashboard.demo."))).toBe(true);
     expect(Object.values(now).filter((v) => /sample data/i.test(v))).toEqual([]);
   });
@@ -196,6 +197,20 @@ describe("CRM R4: no “God Mode” in the console's texts (item 7A)", () => {
       expect(now[k], k).toBe(is);
     }
     expect(Object.values(now).filter((v) => v.includes("God Mode"))).toEqual([]);
+  });
+});
+
+describe("UI-1: the overview's quick actions (F-10)", () => {
+  it("changes exactly the data sheet action into Add a product, removes two actions", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    for (const [k, [was, is]] of Object.entries(UI1_CHANGED)) {
+      expect(before[k], k).toBe(was);
+      expect(now[k], k).toBe(is);
+    }
+    const removed = Object.keys(before).filter((k) => ui1Removed(k));
+    expect(removed).toHaveLength(4);
+    for (const k of removed) expect(now[k], k).toBeUndefined();
   });
 });
 
@@ -226,7 +241,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !(k in CRMR4_CHANGED) &&
           !(k in DP342_CHANGED) &&
           !(k in ADM1_CHANGED) &&
-          !(k in DP016_CHANGED),
+          !(k in DP016_CHANGED) &&
+          !(k in UI1_CHANGED),
       )
       .sort();
     expect(changed).toEqual([
@@ -243,7 +259,11 @@ describe("DP-275: the English dictionary changed only where approved", () => {
 
   it("removes nothing and adds only DP-270's message", () => {
     // ADM-1 removes the sample data's texts (and nothing else).
-    expect(Object.keys(before).filter((k) => !(k in now) && !adm1Removed(k))).toEqual([]);
+    expect(
+      Object.keys(before).filter((k) => !(k in now) && !adm1Removed(k) && !ui1Removed(k)),
+    ).toEqual([]);
+    // UI-1 adds new overview texts only (and changes UI1_CHANGED).
+    expect(Object.keys(before).filter(ui1Added)).toEqual([]);
     // ML-13b (DP-244) adds a new screen: its own module and its navigation entry, nothing else.
     const ml13b = (k: string) =>
       k.startsWith("translationPackages.") || k.startsWith("nav.items.translations.");
@@ -360,7 +380,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !dp039Added(k) &&
           !dp464Added(k) &&
           !a11Added(k) &&
-          !a12Added(k),
+          !a12Added(k) &&
+          !ui1Added(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",
@@ -415,7 +436,7 @@ describe("DP-270/272/275: EN renders changed only where approved", () => {
           ? "com1-en"
           : A11_REPLACED.includes(file)
             ? "a11-en"
-            : "catalog-en",
+            : "ui1-en",
         file,
       );
       expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
