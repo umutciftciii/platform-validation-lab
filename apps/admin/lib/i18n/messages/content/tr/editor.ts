@@ -183,6 +183,8 @@ export const editor: Messages["content"]["editor"] = {
     unpublished:
       "{date} tarihinde {name} tarafından yayından kaldırıldı. Mevcut taslağı göstermek için yeniden yayınlayın.",
     unpublishedByFallback: "personel",
+    systemPublisher:
+      "“System”, sistem sahibi hesabıdır. Kartta yayımlayanın adının görünmesi için kendi personel hesabınızla yayımlayın.",
     notOnSite: "Henüz sitede değil. Site bu sayfa için hiçbir şey göstermiyor.",
     saveFirst: "Önce taslağı kaydedin: önizleme ve yayın kaydedilmiş sürümü kullanır.",
     preview: "Taslağı önizle",

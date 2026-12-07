@@ -133,6 +133,23 @@ describe("start-up configuration (NT-L4, AC-PX-8, NT-P13)", () => {
     expect(() => loadApiConfig(env({ DP_DEPLOY_ENV: "test" }))).toThrow(/DP_DEPLOY_ENV/);
   });
 
+  it("DP-496: the legal staging preview is off by default and refused in production", () => {
+    expect(loadApiConfig(env()).legalStagingPreview).toBe(false);
+    expect(loadApiConfig(env({ DP_LEGAL_STAGING_PREVIEW: "on" })).legalStagingPreview).toBe(true);
+    expect(loadApiConfig(env({ DP_LEGAL_STAGING_PREVIEW: "yes" })).legalStagingPreview).toBe(false);
+    expect(() =>
+      loadApiConfig(env({ DP_DEPLOY_ENV: "production", DP_LEGAL_STAGING_PREVIEW: "on" })),
+    ).toThrow(/DP_LEGAL_STAGING_PREVIEW=on is refused when DP_DEPLOY_ENV=production/);
+    // Only the staging stack switches it on; every other compose file leaves it off.
+    const docker = path.resolve(SRC, "../../../infra/docker");
+    for (const file of readdirSync(docker).filter((f) => /^compose.*\.ya?ml$/.test(f))) {
+      const on = /DP_LEGAL_STAGING_PREVIEW:\s*"?on"?/.test(
+        readFileSync(path.join(docker, file), "utf8"),
+      );
+      expect(on, file).toBe(file === "compose.staging.yaml");
+    }
+  });
+
   it("refuses the .env.example and test placeholders outside local development", () => {
     const placeholder = "change-me-prod-admin-proxy-key-local-000000";
     expect(() =>

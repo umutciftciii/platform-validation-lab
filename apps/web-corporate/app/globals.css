@@ -3444,3 +3444,49 @@
     animation: none;
   }
 }
+
+/* DP-496: the legal texts' staging preview (/preview/legal/…). */
+@layer components {
+  .legal-preview-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1.5rem;
+    font-size: 0.875rem;
+  }
+  .legal-preview-link {
+    border: 1px solid var(--color-line, #d7dde3);
+    border-radius: 999px;
+    padding: 0.25rem 0.75rem;
+  }
+  .legal-preview-link[aria-current="page"] {
+    border-color: currentColor;
+    font-weight: 600;
+  }
+  .legal-preview-article {
+    margin-top: 2rem;
+  }
+  .legal-preview-article h1 {
+    font-size: clamp(1.6rem, 4vw, 2.4rem);
+    line-height: 1.15;
+  }
+  .legal-preview-article section {
+    margin-top: 2rem;
+  }
+  .legal-preview-article h2 {
+    font-size: 1.25rem;
+    margin-bottom: 0.5rem;
+  }
+  .legal-preview-article p,
+  .legal-preview-article li {
+    margin-top: 0.75rem;
+    line-height: 1.65;
+  }
+  .legal-preview-article ul {
+    list-style: disc;
+    padding-left: 1.25rem;
+  }
+  .legal-preview-pre {
+    white-space: pre-line;
+  }
+}

@@ -444,6 +444,63 @@ export function expireCookieAssignments(name: string, hostname: string): string[
   return out;
 }
 
+// --- integrations that are not configured (DP-498) -----------------------------------------------
+
+/** GA4's own first-party cookies (`_ga`, `_ga_<container>`), as the Corporate inventory lists them. */
+export function isGa4InventoryCookie(item: Pick<CookieInventoryItem, "name" | "match">): boolean {
+  return item.name === "_ga" || (item.match === "prefix" && item.name === "_ga_");
+}
+
+/**
+ * DP-498: the banner text of a site that sets necessary cookies only, per language. Used when the
+ * inventory's only optional cookies belong to an integration that is not configured in this
+ * environment, so the editor's text (which names that integration) would describe cookies the site
+ * never sets.
+ */
+export const NECESSARY_ONLY_COOKIE_TEXT: Readonly<Record<string, string>> = {
+  en: "This site uses only the cookies that are necessary for it to work, such as the one that remembers your cookie choice. We use no analytics or advertising cookies. You can see the details at any time under “Cookie settings”.",
+  tr: "Bu site yalnızca çalışması için gerekli olan çerezleri, örneğin çerez tercihinizi hatırlayan çerezi kullanır. Analitik veya reklam çerezi kullanmıyoruz. Ayrıntıları istediğiniz zaman “Çerez ayarları” bölümünde görebilirsiniz.",
+  nl: "Deze website gebruikt alleen cookies die nodig zijn om de website te laten werken, zoals de cookie die uw cookiekeuze onthoudt. Wij gebruiken geen analytische of advertentiecookies. U kunt de details altijd bekijken onder “Cookie-instellingen”.",
+};
+
+/**
+ * DP-498: the published settings as this environment actually behaves. While GA4 has no
+ * measurement id (`ga4MeasurementId` null) its cookies are never set, so they leave the inventory,
+ * `analytics` stops being in use (no banner, nothing to consent to, nothing offered) and, when no
+ * optional category is left, the banner text says so in the page's language. With GA4 configured
+ * the settings are returned unchanged: the consent (banner, Consent Mode, opt-out) stays as it is.
+ */
+export function cookieSettingsForEnvironment(
+  settings: PublicCookieSettings,
+  opts: { ga4: boolean },
+): PublicCookieSettings {
+  if (opts.ga4) return settings;
+  const cookies = settings.cookies.filter((c) => !isGa4InventoryCookie(c));
+  if (cookies.length === settings.cookies.length) return settings;
+  const inUse = new Set<CookieCategoryKey>(optionalCategoriesInUse(cookies));
+  const scope = optionalCategoriesInUse(cookies)
+    .map((k) => CATEGORY_CODE[k])
+    .join("");
+  const number = settings.revision.split("-")[0] as string;
+  const base = settings.locale.split("-")[0] as string;
+  return {
+    ...settings,
+    revision: `${number}-${scope || "0"}`,
+    banner:
+      inUse.size === 0
+        ? {
+            ...settings.banner,
+            text: NECESSARY_ONLY_COOKIE_TEXT[base] ?? (NECESSARY_ONLY_COOKIE_TEXT["en"] as string),
+          }
+        : settings.banner,
+    categories: settings.categories.map((c) => ({
+      ...c,
+      inUse: c.key === "necessary" || inUse.has(c.key),
+    })),
+    cookies,
+  };
+}
+
 // --- Google Analytics 4 (Corporate, COM-6) ------------------------------------------------------
 
 export const GA4_SCRIPT_ORIGIN = "https://www.googletagmanager.com";
