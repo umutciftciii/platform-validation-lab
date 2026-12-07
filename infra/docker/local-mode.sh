@@ -21,6 +21,8 @@ BACKUP_ROOT="${DP_BACKUP_DIR:-$(cd "$ROOT/.." && pwd)/dream-petroleum-backups}"
 PG_CONTAINER="$CONTAINER_PREFIX-postgres"
 PG_IMAGE="postgres:17.11-alpine"
 DEV_MEDIA_VOLUME="${PROJECT}_dev-media"
+# CRM-EMAIL-UX (ADR-032 D26): the DEV e-mail key file (keys set up or rotated in the panel).
+DEV_EMAIL_KEYRING_VOLUME="${PROJECT}_email-keyring-dev"
 # Services the local mode recreates on a promotion; postgres and admin-tls keep running.
 LOCAL_APP_SERVICES=(migrate api web-bv web-corporate admin)
 # Services stopped on a safe stop: everything that serves requests. Postgres stays up (data intact,
@@ -38,7 +40,7 @@ log_history() { # one line per promotion/rollback; no secrets
 }
 
 # Volumes a mode attaches that another mode also uses (dev and local share the DEV data).
-shared_volumes() { echo "${PROJECT}_postgres-data-dev $DEV_MEDIA_VOLUME ${PROJECT}_tls-ca-dev ${PROJECT}_tls-config-dev"; }
+shared_volumes() { echo "${PROJECT}_postgres-data-dev $DEV_MEDIA_VOLUME ${PROJECT}_tls-ca-dev ${PROJECT}_tls-config-dev $DEV_EMAIL_KEYRING_VOLUME"; }
 
 # ADR-029 D3: a DEV data volume is never attached to containers of two modes. Fails if any
 # container (running or stopped, any project) that is not a container of `mode` in this project
@@ -129,14 +131,25 @@ backup_dev_data() {
     -v "$DEV_MEDIA_VOLUME:/media:ro" "$PG_IMAGE" tar -C /media -cf - . >"$dir/media.tar" ||
     die "media backup failed; see $dir"
   n_media="$(tar -tf "$dir/media.tar" | grep -vc '/$' || true)"
+  # CRM-EMAIL-UX: the e-mail key file belongs with the dump (it decrypts its mailbox tokens). Only
+  # when the volume exists (no panel-made key yet: the keys are in .env only).
+  local keyring_files=""
+  if docker volume inspect "$DEV_EMAIL_KEYRING_VOLUME" >/dev/null 2>&1; then
+    docker run --rm --network none --memory 64m --memory-swap 64m \
+      --label "com.dream-petroleum.platform=backup" \
+      -v "$DEV_EMAIL_KEYRING_VOLUME:/keyring:ro" "$PG_IMAGE" tar -C /keyring -cf - . >"$dir/email-keyring.tar" ||
+      die "e-mail key file backup failed; see $dir"
+    keyring_files="email-keyring.tar"
+  fi
   sum="$(sha256_tool)"
-  (cd "$dir" && $sum db.dump roles.sql migrations.txt media.tar >SHA256SUMS)
+  (cd "$dir" && $sum db.dump roles.sql migrations.txt media.tar $keyring_files >SHA256SUMS)
   {
     echo "label: $label"
     echo "created: $(utc_stamp)"
     echo "database: DEV (volume ${PROJECT}_postgres-data-dev), pg_dump -Fc, $(wc -c <"$dir/db.dump" | tr -d ' ') bytes"
     echo "applied migrations: $(wc -l <"$dir/migrations.txt" | tr -d ' ')"
     echo "media: volume $DEV_MEDIA_VOLUME, $n_media files, $(wc -c <"$dir/media.tar" | tr -d ' ') bytes"
+    echo "e-mail key file: ${keyring_files:-none (volume $DEV_EMAIL_KEYRING_VOLUME does not exist)}"
     echo "running image: $(image_sha "$LOCAL_REPO:current")"
     echo "restore: owner decision only (ADR-029 D6); see docs/adr/ADR-029-local-production-mode.md"
   } >"$dir/MANIFEST.txt"

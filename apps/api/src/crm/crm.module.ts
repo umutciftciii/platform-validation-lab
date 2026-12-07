@@ -17,6 +17,13 @@ import { EmailGateGuard } from "./email/email-gate.guard.js";
 import { OwnerEmailIntegrationsController } from "./email/email-integrations.controller.js";
 import { EmailIntegrationsService } from "./email/email-integrations.service.js";
 import { OwnerEmailSendPolicyController } from "./email/send-policy.controller.js";
+import { OwnerEmailKeyringController } from "./email/email-keyring.controller.js";
+import {
+  EMAIL_KEYRING_STORE,
+  EmailKeyringService,
+  type KeyringStoreHandle,
+} from "./email/email-keyring.service.js";
+import { KeyringFileStore, KeyringStoreError, type StoredKey } from "./email/keyring-store.js";
 import { EmailSendPolicyService } from "./email/send-policy.service.js";
 import { EmailProviderClients } from "./email/provider-settings.js";
 import { CrmEmailService } from "./email/email.service.js";
@@ -66,6 +73,7 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     AdminCrmEmailController,
     OwnerEmailIntegrationsController,
     OwnerEmailSendPolicyController,
+    OwnerEmailKeyringController,
     AdminCrmCalendarController,
   ],
   providers: [
@@ -77,9 +85,29 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     CrmMeetingsService,
     CrmTasksService,
     {
+      // CRM-EMAIL-UX (ADR-032 D26): the protected key file (DP_EMAIL_KEYRING_DIR), read once at
+      // start-up; a damaged file is reported on the panel and its keys are not used.
+      provide: EMAIL_KEYRING_STORE,
+      useFactory: (): KeyringStoreHandle => {
+        const store = KeyringFileStore.fromEnv(process.env);
+        let bootKeys: StoredKey[] = [];
+        let bootProblem: KeyringStoreHandle["bootProblem"] = null;
+        try {
+          bootKeys = store.readSync();
+        } catch (error) {
+          bootProblem =
+            error instanceof KeyringStoreError && error.code === "malformed"
+              ? "malformed"
+              : "unreadable";
+        }
+        return { store, bootKeys, bootProblem };
+      },
+    },
+    {
       provide: EMAIL_CONFIG,
-      inject: [API_CONFIG],
-      useFactory: (api: ApiConfig) => loadEmailConfigSafe(process.env, api.adminBaseUrl),
+      inject: [API_CONFIG, EMAIL_KEYRING_STORE],
+      useFactory: (api: ApiConfig, keys: KeyringStoreHandle) =>
+        loadEmailConfigSafe(process.env, api.adminBaseUrl, keys.bootKeys),
     },
     {
       provide: MAIL_ADAPTERS,
@@ -91,6 +119,7 @@ import { CrmTimelineService } from "./crm-timeline.service.js";
     EmailProviderClients,
     EmailIntegrationsService,
     EmailSendPolicyService,
+    EmailKeyringService,
     CrmEmailService,
     CrmEmailSendService,
     // EMAIL-SETUP E2 (ADR-032 D21): IMAP / SMTP mailboxes (settings form).

@@ -238,6 +238,8 @@ services:
       DP_EMAIL_MICROSOFT_CLIENT_SECRET: ${DEV_DP_EMAIL_MICROSOFT_CLIENT_SECRET:-}
       DP_EMAIL_MICROSOFT_TENANT: ${DEV_DP_EMAIL_MICROSOFT_TENANT:-}
       DP_EMAIL_REDIRECT_BASE_URL: ${DEV_DP_EMAIL_REDIRECT_BASE_URL:-}
+      # CRM-EMAIL-UX (ADR-032 D26): the DEV e-mail key store (see email-keyring-dev below).
+      DP_EMAIL_KEYRING_DIR: /run/dp-secrets/email
       DP_EMAIL_SEND_ALLOWLIST: ${DEV_DP_EMAIL_SEND_ALLOWLIST:-}
       DP_EMAIL_SYNC_INTERVAL_SECONDS: ${DEV_DP_EMAIL_SYNC_INTERVAL_SECONDS:-}
       DP_EMAIL_INITIAL_DAYS: ${DEV_DP_EMAIL_INITIAL_DAYS:-}
@@ -275,6 +277,7 @@ services:
       - dev-turbo-content-schema:/repo/packages/content-schema/.turbo
       - dev-turbo-test-utils:/repo/packages/test-utils/.turbo
       - dev-media:/data/media
+      - email-keyring-dev:/run/dp-secrets/email
     depends_on: *after-install
     # tsc --watch recompiles src/ into dist/; node --watch restarts the server on dist changes.
     # tsc polls the bind-mounted sources: per-file inotify watches are lost when an editor saves
@@ -422,6 +425,9 @@ services:
 volumes:
   postgres-data-dev:
   dev-media:
+  # CRM-EMAIL-UX: the DEV e-mail key file (belongs with postgres-data-dev: the key decrypts its
+  # mailbox tokens). Not "dev-" prefixed on purpose, like the TLS CA: `dev reset` removes caches.
+  email-keyring-dev:
   dev-pnpm-store:
   dev-turbo:
   dev-nm-root:

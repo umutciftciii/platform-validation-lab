@@ -1516,6 +1516,7 @@ describe("CRM-1 static rules", () => {
       "lib/crm-calendar-sync-client.ts",
       "lib/crm-tasks-client.ts",
       "lib/oauth-return.ts",
+      "lib/email-keyring-client.ts",
     ]);
     // CRM-2 adds the people, history, note and lead panels (4 components); CRM-3 the layout,
     // the people list and profile, the section bar, tabs, lead records and contact history (7);
@@ -1537,7 +1538,9 @@ describe("CRM-1 static rules", () => {
     // DP-391: the Inbox, Sent, To link, Sending status and E-mail settings pages, the mail client
     // screen and its browser actions (+7).
     // DP-404: the CRM's own notification list moved to the notification center (−1).
-    expect(files.length).toBe(69);
+    // CRM-EMAIL-UX: the Accounts and Settings pages, the e-mail tabs, the encryption panel and
+    // the keyring client (+5).
+    expect(files.length).toBe(74);
     expect(scanFiles(ROOT, files)).toEqual([]);
   });
 });

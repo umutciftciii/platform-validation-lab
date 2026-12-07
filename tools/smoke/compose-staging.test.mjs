@@ -117,7 +117,8 @@ test("media in S3, mail captured over STARTTLS, integrations and AI off", () => 
   assert.match(api, /DP_MAIL_TRANSPORT: smtp/);
   assert.match(api, /DP_SMTP_HOST: mailpit/);
   assert.match(api, /DP_SMTP_SECURITY: starttls/);
-  assert.match(api, /DP_EMAIL_TRANSPORT: "off"/);
+  // CRM-EMAIL-UX: e-mail off by default; the operator may set DP_EMAIL_TRANSPORT in .env.staging.
+  assert.match(api, /DP_EMAIL_TRANSPORT: \$\{DP_EMAIL_TRANSPORT:-off\}/);
   assert.match(api, /DP_CALENDAR_TRANSPORT: "off"/);
   // AI off by default; an acceptance run may choose fake (the API refuses live outside local).
   assert.match(api, /DP_AI_TRANSPORT: \$\{DP_AI_TRANSPORT:-off\}/);
@@ -198,4 +199,25 @@ test("DP-422: the edge serves the tailnet certificate read-only, staging CA as f
   assert.match(sh, /up -d --no-deps --force-recreate edge/);
   // The key never reaches stdout/stderr: tailscale cert output is discarded.
   assert.match(sh, /--key-file "\$d\/edge\.key\.new" "\$STAGING_HOST" >\/dev\/null 2>&1/);
+});
+
+test("CRM-EMAIL-UX: DP_EMAIL_* only, the key store on its own volume, the API's only", () => {
+  const api = body("api");
+  // The DEV_ prefix is the local stack's; staging reads the application's own names.
+  assert.doesNotMatch(read("infra/docker/compose.staging.yaml"), /\$\{DEV_/);
+  assert.match(api, /DP_EMAIL_ENC_KEYS: \$\{DP_EMAIL_ENC_KEYS:\?/);
+  for (const v of [
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "REDIRECT_BASE_URL",
+    "SEND_ALLOWLIST",
+  ])
+    assert.match(api, new RegExp(`DP_EMAIL_${v}: \\$\\{DP_EMAIL_${v}:-\\}`), v);
+  assert.match(api, /DP_EMAIL_KEYRING_DIR: \/run\/dp-secrets\/email/);
+  assert.match(api, /- email-keyring:\/run\/dp-secrets\/email/);
+  assert.match(api, /- certs:\/certs:ro/);
+  for (const s of ["web-bv", "web-corporate", "admin", "edge", "migrate", "iam-sync"])
+    assert.doesNotMatch(body(s), /email-keyring/, `${s} must not mount the key store`);
+  // The backup copies the key file next to the dump.
+  assert.match(read("infra/docker/staging/staging.sh"), /email-keyring\.tar/);
 });

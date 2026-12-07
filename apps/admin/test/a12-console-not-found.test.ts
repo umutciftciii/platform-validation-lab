@@ -50,6 +50,17 @@ describe("DP-296 console not-found decision", () => {
     expect(consoleNotFound("/owner/confirm", staff)).toBe(false);
   });
 
+  it("CRM → E-mail → Settings is the system owner's, also before e-mail tracking is on", () => {
+    const ownerOff = { isSystemOwner: true, features: { aiCenter: false, emailTracking: false } };
+    const staffOn = { isSystemOwner: false, features: { aiCenter: false, emailTracking: true } };
+    expect(consoleNotFound("/crm/email/configuration", staff)).toBe(true);
+    expect(consoleNotFound("/crm/email/configuration", staffOn)).toBe(true);
+    expect(consoleNotFound("/crm/email/configuration", ownerOff)).toBe(false);
+    expect(consoleNotFound("/crm/email/configuration", owner)).toBe(false);
+    // The Accounts tab: staff with the module on.
+    expect(consoleNotFound("/crm/email/accounts", staffOn)).toBe(false);
+  });
+
   it("the AI centre is a 404 while AI is off", () => {
     expect(consoleNotFound("/ai", staff)).toBe(true);
     expect(consoleNotFound("/ai", { isSystemOwner: true, features: { aiCenter: false } })).toBe(
@@ -60,7 +71,12 @@ describe("DP-296 console not-found decision", () => {
   });
 
   it("the e-mail pages that need e-mail tracking are a 404 while it is off; the others stay", () => {
-    for (const p of ["/crm/email/compose", "/crm/email/settings", "/crm/email/messages/x"]) {
+    for (const p of [
+      "/crm/email/compose",
+      "/crm/email/settings",
+      "/crm/email/accounts",
+      "/crm/email/messages/x",
+    ]) {
       expect(consoleNotFound(p, staff), p).toBe(true);
       expect(consoleNotFound(p, owner), p).toBe(false);
     }

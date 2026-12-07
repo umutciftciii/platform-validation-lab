@@ -66,11 +66,11 @@ const SETTINGS_NAV = /<li><a [^>]*href="\/settings">[\s\S]*?<\/a><\/li>/g;
  */
 const SITES_NAV = /<li><a [^>]*href="\/sites">[\s\S]*?<\/a><\/li>/g;
 const AUDIT_NAV = /<li><a [^>]*href="\/audit">[\s\S]*?<\/a><\/li>/g;
-/** EMAIL-SETUP E1 (ADR-032 D20): System administration → E-mail integrations (owner only). */
-const EMAIL_INTEGRATIONS_NAV =
-  /<li><a [^>]*href="\/owner\/email-integrations">[\s\S]*?<\/a><\/li>/g;
-/** DP-391 (ADR-032 D24): System administration → E-mail sending (owner only). */
-const EMAIL_SENDING_NAV = /<li><a [^>]*href="\/owner\/email-sending">[\s\S]*?<\/a><\/li>/g;
+/**
+ * EMAIL-SETUP E1 / DP-391 / CRM-EMAIL-UX (ADR-032 D20, D24, D26): E-mail settings (owner only),
+ * CRM → E-mail → Settings — formerly E-mail integrations and E-mail sending.
+ */
+const EMAIL_SETTINGS_NAV = /<li><a [^>]*href="\/crm\/email\/configuration">[\s\S]*?<\/a><\/li>/g;
 /**
  * DP-404 (ADR-034): the notification bell in the top bar (before the account menu) and the
  * account menu's link to the notification settings.
@@ -94,8 +94,7 @@ export function normalize(html: string): string {
       .replace(SETTINGS_NAV, "")
       .replace(SITES_NAV, "")
       .replace(AUDIT_NAV, "")
-      .replace(EMAIL_INTEGRATIONS_NAV, "")
-      .replace(EMAIL_SENDING_NAV, "")
+      .replace(EMAIL_SETTINGS_NAV, "")
       .replace(NOTIFICATION_BELL, "")
       .replace(NOTIFICATION_SETTINGS_ITEM, "")
       // DP-404: React's useId values follow the tree position; the bell before the account menu

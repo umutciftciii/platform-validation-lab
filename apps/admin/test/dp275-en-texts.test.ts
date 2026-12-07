@@ -305,6 +305,10 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     const dp391 = (k: string) =>
       k.startsWith("owner.emailSending.") || k.startsWith("nav.items.emailSending.");
     expect(Object.keys(before).filter(dp391)).toEqual([]);
+    // CRM-EMAIL-UX (ADR-032 D26) folds E-mail integrations and E-mail sending into one entry,
+    // CRM → E-mail → Settings (nav.items.emailSettings.*); its screen texts are crmEmail.*.
+    const emailUx = (k: string) => k.startsWith("nav.items.emailSettings.");
+    expect(Object.keys(before).filter(emailUx)).toEqual([]);
     // DP-404 (ADR-034) adds the notification center (one module, notifications.*) and the
     // account menu's link to its settings; no existing text changes.
     const dp404 = (k: string) =>
@@ -346,6 +350,7 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !a1(k) &&
           !e1(k) &&
           !dp391(k) &&
+          !emailUx(k) &&
           !dp404(k) &&
           !mlAdminB(k) &&
           !cookie1(k) &&

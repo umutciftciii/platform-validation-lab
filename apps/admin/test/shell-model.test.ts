@@ -53,20 +53,20 @@ describe("navigation", () => {
       "/audit",
       "/settings",
       "/owner",
-      // EMAIL-SETUP E1 (ADR-032 D20): System administration → E-mail integrations.
-      "/owner/email-integrations",
-      // DP-391 (ADR-032 D24): System administration → E-mail sending.
-      "/owner/email-sending",
+      // CRM-EMAIL-UX (ADR-032 D26): E-mail settings (CRM → E-mail → Settings) replaces
+      // E-mail integrations (EMAIL-SETUP E1) and E-mail sending (DP-391).
+      "/crm/email/configuration",
     ]);
   });
 
-  it("shows E-mail integrations to the system owner only (EMAIL-SETUP E1)", () => {
+  it("shows E-mail settings to the system owner only (EMAIL-SETUP E1, CRM-EMAIL-UX)", () => {
     const hrefs = (owner: boolean) =>
       navGroupsFor(owner, false).flatMap((g) => g.items.map((i) => i.href));
-    expect(hrefs(true)).toContain("/owner/email-integrations");
-    expect(hrefs(false)).not.toContain("/owner/email-integrations");
-    expect(hrefs(true)).toContain("/owner/email-sending");
-    expect(hrefs(false)).not.toContain("/owner/email-sending");
+    expect(hrefs(true)).toContain("/crm/email/configuration");
+    expect(hrefs(false)).not.toContain("/crm/email/configuration");
+    for (const old of ["/owner/email-integrations", "/owner/email-sending"]) {
+      expect(hrefs(true)).not.toContain(old);
+    }
     expect(hrefs(false)).not.toContain("/owner");
   });
 

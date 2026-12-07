@@ -52,7 +52,14 @@ const ALL_DEV_KEYS = (() => {
   const top = text.slice(text.indexOf("\nvolumes:\n"));
   return [...top.matchAll(/^ {2}([a-z0-9-]+):/gm)].map((m) => m[1]);
 })();
-const PROTECTED = ["postgres-data-dev", "dev-media", "tls-ca-dev", "tls-config-dev"];
+// CRM-EMAIL-UX: + the DEV e-mail key file (data: it decrypts the DEV mailbox tokens).
+const PROTECTED = [
+  "postgres-data-dev",
+  "dev-media",
+  "tls-ca-dev",
+  "tls-config-dev",
+  "email-keyring-dev",
+];
 
 function setup({ psAll = "", extraVolumes = {} } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "dream-dev-reset-"));
@@ -107,7 +114,7 @@ test("the reset allow-list is exactly the dev overlay's volumes minus the protec
   const [cache, protectedKeys] = res.stdout.trim().split("\n");
   const expected = ALL_DEV_KEYS.filter((k) => !PROTECTED.includes(k)).sort();
   assert.deepEqual(cache.split(" ").sort(), expected);
-  for (const k of [...PROTECTED, "postgres-data", "media-data"])
+  for (const k of [...PROTECTED, "postgres-data", "media-data", "email-keyring"])
     assert.ok(protectedKeys.split(" ").includes(k), `${k} not protected`);
   assert.equal(expected.length, 26);
 });
@@ -163,6 +170,7 @@ test("dev mode: stops dev, removes exactly the 26 cache volumes, keeps every dat
     assert.deepEqual(left(dir), [
       "dream-petroleum-platform-test_media-data",
       `${P}_dev-media`,
+      `${P}_email-keyring-dev`,
       `${P}_media-data`,
       `${P}_postgres-data`,
       `${P}_postgres-data-dev`,

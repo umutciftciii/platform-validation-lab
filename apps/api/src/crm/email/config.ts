@@ -7,7 +7,11 @@
  * | --------------------------------- | --------------------------------------------------------- |
  * | DP_EMAIL_TRANSPORT                | off (default) / fake / live: where provider calls go      |
  * | DP_EMAIL_ENC_KEYS                 | keyring of the OAuth tokens (secret-box format); required |
- * |                                   | unless off; distinct from every IAM and AI key            |
+ * |                                   | unless off (or the key file below has a key); distinct    |
+ * |                                   | from every IAM and AI key                                 |
+ * | DP_EMAIL_KEYRING_DIR              | CRM-EMAIL-UX: optional directory of the protected key     |
+ * |                                   | file the owner's panel writes (keyring-store.ts); its     |
+ * |                                   | keys join DP_EMAIL_ENC_KEYS (same versions must agree)    |
  * | DP_EMAIL_GOOGLE_CLIENT_ID/_SECRET | the Google Cloud OAuth client (Gmail / Workspace)         |
  * | DP_EMAIL_MICROSOFT_CLIENT_ID/_SECRET | the Microsoft Entra app registration (Graph)           |
  * | DP_EMAIL_MICROSOFT_TENANT         | tenant id or "organizations" (default; work accounts)     |
@@ -35,6 +39,7 @@
  */
 import { CRM_EMAIL_CALLBACK_PATH, type CrmMailboxProvider } from "@dream/contracts";
 import { parseKeyring, type Keyring } from "../../iam/auth/secret-box.js";
+import type { StoredKey } from "./keyring-store.js";
 
 export type EmailTransport = "off" | "fake" | "live";
 
@@ -49,10 +54,34 @@ export interface EmailSetupProblem {
   variable: string;
 }
 
+/**
+ * CRM-EMAIL-UX (ADR-032 D26): where the keyring comes from and whether it is usable — also while
+ * the transport is off (the owner sets the keyring up and stores OAuth secrets before switching
+ * the integration on). Never a key: versions only.
+ */
+export interface EmailKeyringInfo {
+  state: "ready" | "missing" | "invalid" | "conflict" | "reused";
+  /** Where the usable keys come from. */
+  source: "environment" | "file" | "both" | "none";
+  /** Versions DP_EMAIL_ENC_KEYS defines (empty when unset or invalid). */
+  environmentVersions: number[];
+  /** Versions of the key file (withdrawn ones included). */
+  fileVersions: number[];
+  /** Versions of the key file a rolled-back rotation withdrew (still decrypt). */
+  withdrawnVersions: number[];
+  /** The version new secrets are encrypted with (null: no keyring). */
+  current: number | null;
+}
+
 export interface EmailConfig {
   transport: EmailTransport;
-  /** Null when the transport is off. */
+  /**
+   * The keyring (DP_EMAIL_ENC_KEYS + the key file). CRM-EMAIL-UX: loaded whenever it is valid,
+   * also with the transport off; null when missing or unusable. Replaced in place when the owner
+   * changes the key file (email-keyring.service.ts): read it at use, never keep a copy.
+   */
   keyring: Keyring | null;
+  keyringInfo: EmailKeyringInfo;
   google: OAuthClient | null;
   microsoft: (OAuthClient & { tenant: string }) | null;
   redirectUri: string;
@@ -137,7 +166,109 @@ function otherKeys(env: NodeJS.ProcessEnv): Buffer[] {
   return out;
 }
 
-export function loadEmailConfig(env: NodeJS.ProcessEnv, adminBaseUrl: string): EmailConfig {
+/**
+ * CRM-EMAIL-UX (ADR-032 D26): the effective keyring — DP_EMAIL_ENC_KEYS and the key file
+ * together. A version both define must be the same key (else `conflict`); keys must be distinct
+ * and differ from every IAM / AI key (`reused`). New secrets use the highest version that is not
+ * withdrawn. Errors name the variable, never a value.
+ */
+export function buildEmailKeyring(
+  env: NodeJS.ProcessEnv,
+  fileKeys: readonly StoredKey[] = [],
+): { keyring: Keyring | null; info: EmailKeyringInfo; error: EmailConfigError | null } {
+  const raw = (env["DP_EMAIL_ENC_KEYS"] ?? "").trim();
+  const info: EmailKeyringInfo = {
+    state: "missing",
+    source: "none",
+    environmentVersions: [],
+    fileVersions: fileKeys.map((k) => k.version),
+    withdrawnVersions: fileKeys.filter((k) => k.withdrawnAt !== null).map((k) => k.version),
+    current: null,
+  };
+  const fail = (state: EmailKeyringInfo["state"], error: EmailConfigError) => {
+    info.state = state;
+    return { keyring: null, info, error };
+  };
+  const keys = new Map<number, Buffer>();
+  const active = new Set<number>();
+  if (raw) {
+    try {
+      const envRing = parseKeyring(raw, "DP_EMAIL_ENC_KEYS");
+      for (const [v, k] of envRing.keys) {
+        keys.set(v, k);
+        active.add(v);
+      }
+      info.environmentVersions = [...envRing.keys.keys()].sort((a, b) => a - b);
+    } catch (error) {
+      return fail(
+        "invalid",
+        new EmailConfigError((error as Error).message, "invalid", "DP_EMAIL_ENC_KEYS"),
+      );
+    }
+  }
+  for (const k of fileKeys) {
+    const same = keys.get(k.version);
+    if (same && !same.equals(k.key)) {
+      return fail(
+        "conflict",
+        new EmailConfigError(
+          "DP_EMAIL_ENC_KEYS and the key file define the same version with different keys",
+          "invalid",
+          "DP_EMAIL_ENC_KEYS",
+        ),
+      );
+    }
+    keys.set(k.version, k.key);
+    if (k.withdrawnAt === null) active.add(k.version);
+  }
+  if (keys.size === 0) {
+    return fail(
+      "missing",
+      new EmailConfigError("DP_EMAIL_ENC_KEYS is not set", "missing", "DP_EMAIL_ENC_KEYS"),
+    );
+  }
+  const all = [...keys.entries()];
+  for (let i = 0; i < all.length; i += 1) {
+    for (let j = i + 1; j < all.length; j += 1) {
+      if ((all[i] as [number, Buffer])[1].equals((all[j] as [number, Buffer])[1])) {
+        return fail(
+          "conflict",
+          new EmailConfigError(
+            "DP_EMAIL_ENC_KEYS: keys must be distinct",
+            "invalid",
+            "DP_EMAIL_ENC_KEYS",
+          ),
+        );
+      }
+    }
+  }
+  const others = otherKeys(env);
+  for (const key of keys.values()) {
+    if (others.some((k) => k.equals(key))) {
+      return fail(
+        "reused",
+        new EmailConfigError(
+          "DP_EMAIL_ENC_KEYS must differ from every IAM and AI key",
+          "reused",
+          "DP_EMAIL_ENC_KEYS",
+        ),
+      );
+    }
+  }
+  const current = Math.max(...(active.size ? active : keys.keys()));
+  const fromEnv = info.environmentVersions.length > 0;
+  const fromFile = fileKeys.length > 0;
+  info.state = "ready";
+  info.source = fromEnv && fromFile ? "both" : fromEnv ? "environment" : "file";
+  info.current = current;
+  return { keyring: { current, keys }, info, error: null };
+}
+
+export function loadEmailConfig(
+  env: NodeJS.ProcessEnv,
+  adminBaseUrl: string,
+  fileKeys: readonly StoredKey[] = [],
+): EmailConfig {
   const raw = (env["DP_EMAIL_TRANSPORT"] ?? "off").trim() || "off";
   if (raw !== "off" && raw !== "fake" && raw !== "live") {
     throw new EmailConfigError(
@@ -154,32 +285,29 @@ export function loadEmailConfig(env: NodeJS.ProcessEnv, adminBaseUrl: string): E
   const sendAllowlist = readAllowlist(env["DP_EMAIL_SEND_ALLOWLIST"]);
   const problems: EmailSetupProblem[] = [];
   const base = { redirectUri, syncIntervalSeconds, initialDays, pageSize, sendAllowlist, problems };
+  const built = buildEmailKeyring(env, fileKeys);
   if (transport === "off") {
-    return { transport, keyring: null, google: null, microsoft: null, ...base };
+    // CRM-EMAIL-UX: the keyring is read (not required) while off, so the owner's panel can tell
+    // "ready" from "missing" and OAuth secrets can be stored before the integration is switched on.
+    return {
+      transport,
+      keyring: built.keyring,
+      keyringInfo: built.info,
+      google: null,
+      microsoft: null,
+      ...base,
+    };
   }
-  let keyring: Keyring;
-  try {
-    keyring = parseKeyring(env["DP_EMAIL_ENC_KEYS"], "DP_EMAIL_ENC_KEYS");
-  } catch (error) {
-    const unset = !(env["DP_EMAIL_ENC_KEYS"] ?? "").trim();
-    throw new EmailConfigError(
-      (error as Error).message,
-      unset ? "missing" : "invalid",
-      "DP_EMAIL_ENC_KEYS",
+  if (built.error || !built.keyring) {
+    throw (
+      built.error ??
+      new EmailConfigError("DP_EMAIL_ENC_KEYS is not set", "missing", "DP_EMAIL_ENC_KEYS")
     );
   }
-  const others = otherKeys(env);
-  for (const key of keyring.keys.values()) {
-    if (others.some((k) => k.equals(key))) {
-      throw new EmailConfigError(
-        "DP_EMAIL_ENC_KEYS must differ from every IAM and AI key",
-        "reused",
-        "DP_EMAIL_ENC_KEYS",
-      );
-    }
-  }
+  const keyring = built.keyring;
+  const keyringInfo = built.info;
   if (transport === "fake") {
-    return { transport, keyring, google: null, microsoft: null, ...base };
+    return { transport, keyring, keyringInfo, google: null, microsoft: null, ...base };
   }
   const google = client(env, "DP_EMAIL_GOOGLE");
   const ms = client(env, "DP_EMAIL_MICROSOFT");
@@ -191,7 +319,14 @@ export function loadEmailConfig(env: NodeJS.ProcessEnv, adminBaseUrl: string): E
       "DP_EMAIL_MICROSOFT_TENANT",
     );
   }
-  return { transport, keyring, google, microsoft: ms ? { ...ms, tenant } : null, ...base };
+  return {
+    transport,
+    keyring,
+    keyringInfo,
+    google,
+    microsoft: ms ? { ...ms, tenant } : null,
+    ...base,
+  };
 }
 
 /**
@@ -248,9 +383,13 @@ function readAllowlist(raw: string | undefined): string[] | null {
  * shown on the e-mail page. Only the transport the operator asked for is kept, so the page says
  * "live (misconfigured)" rather than "off".
  */
-export function loadEmailConfigSafe(env: NodeJS.ProcessEnv, adminBaseUrl: string): EmailConfig {
+export function loadEmailConfigSafe(
+  env: NodeJS.ProcessEnv,
+  adminBaseUrl: string,
+  fileKeys: readonly StoredKey[] = [],
+): EmailConfig {
   try {
-    return loadEmailConfig(env, adminBaseUrl);
+    return loadEmailConfig(env, adminBaseUrl, fileKeys);
   } catch (error) {
     if (!(error instanceof EmailConfigError)) throw error;
     const raw = (env["DP_EMAIL_TRANSPORT"] ?? "off").trim();
@@ -258,6 +397,7 @@ export function loadEmailConfigSafe(env: NodeJS.ProcessEnv, adminBaseUrl: string
     return {
       transport,
       keyring: null,
+      keyringInfo: buildEmailKeyring(env, fileKeys).info,
       google: null,
       microsoft: null,
       redirectUri: `${adminBaseUrl.replace(/\/+$/, "")}${CRM_EMAIL_CALLBACK_PATH}`,

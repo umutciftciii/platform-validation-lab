@@ -282,7 +282,7 @@ export function SetupPanel({ overview, t }: { overview: CrmEmailOverviewResponse
       </p>
       <p className="text-ink-3">{t("crmEmail.setup.ownerManages")}</p>
       <p>
-        <Link href="/owner/email-integrations" className={buttonStyles.secondary}>
+        <Link href="/crm/email/configuration" className={buttonStyles.secondary}>
           {t("crmEmail.setup.openSettings")}
         </Link>
       </p>

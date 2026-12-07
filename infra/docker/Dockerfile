@@ -38,9 +38,9 @@ RUN mkdir -p /pnpm-store /repo/.turbo /repo/node_modules \
       /repo/packages/test-utils/.turbo \
       /repo/tools/smoke/node_modules /repo/tools/visual-qa/node_modules \
       /repo/tools/migrations/node_modules \
-      /data/media \
- && chown -R node:node /pnpm-store /repo /data/media \
- && chmod 700 /data/media
+      /data/media /run/dp-secrets/email \
+ && chown -R node:node /pnpm-store /repo /data/media /run/dp-secrets \
+ && chmod 700 /data/media /run/dp-secrets /run/dp-secrets/email
 USER node
 # Bake pnpm into the image so containers start without a network download.
 RUN corepack prepare pnpm@10.28.1 --activate
@@ -67,6 +67,11 @@ RUN NODE_OPTIONS=--max-old-space-size=1536 pnpm turbo run lint typecheck test
 FROM build AS runtime
 ENV NODE_ENV=production
 # Next.js writes its image/ISR cache under .next at runtime.
+# CRM-EMAIL-UX (ADR-032 D26): the protected e-mail key store. A named volume is mounted here on
+# the API only; created empty by the image with the node user as owner (0700), so the volume takes
+# that owner on first mount and the API can write its key file, and nothing else in the image can.
 RUN chown -R node:node apps/web-bv/.next apps/web-corporate/.next apps/admin/.next \
- && mkdir -p /data/media && chown node:node /data/media && chmod 700 /data/media
+ && mkdir -p /data/media && chown node:node /data/media && chmod 700 /data/media \
+ && mkdir -p /run/dp-secrets/email && chown -R node:node /run/dp-secrets \
+ && chmod 700 /run/dp-secrets /run/dp-secrets/email
 USER node
