@@ -2730,6 +2730,36 @@ button.site-nav-link {
   color: var(--color-glass);
 }
 
+/* FOOTER-REG: the network's icon before its name (decorative, current text colour). */
+.site-footer-social-link {
+  gap: 0.5rem;
+}
+
+.site-footer-social-icon {
+  flex: none;
+  opacity: 0.85;
+}
+
+/* FOOTER-REG: company registration lines (KvK, BTW) under the contact details. */
+.site-footer-registration {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin: 1rem 0 0;
+  color: rgb(163 178 193 / 0.8);
+  font-size: 0.8125rem;
+}
+
+.site-footer-registration-item {
+  display: flex;
+  gap: 0.375rem;
+}
+
+.site-footer-registration dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 span.site-footer-cta {
   opacity: 0.7;
 }

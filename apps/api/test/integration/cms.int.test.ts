@@ -9530,7 +9530,12 @@ describe("32. COOKIE-1: cookie settings and the cookie policy per site", () => {
     }
     const bv = settingsOf(await cookies())!;
     expect(bv).toMatchObject({ locale: "en", revision: "1-0", policy: null });
-    expect(bv.cookies.map((c) => c.name)).toEqual(["dp_consent", "dp_dlg_", "__Secure-dp_dlg_"]);
+    expect(bv.cookies.map((c) => c.name)).toEqual([
+      "dp_consent",
+      "dp_dlg_",
+      "__Secure-dp_dlg_",
+      "__Host-dp_member_session",
+    ]);
     expect(bv.categories.filter((c) => c.inUse).map((c) => c.key)).toEqual(["necessary"]);
     const com = settingsOf(await cookies(TEST_KEYS.webCorporate))!;
     expect(com).toMatchObject({ locale: "en", revision: "1-a", policy: null });

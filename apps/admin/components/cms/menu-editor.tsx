@@ -11,6 +11,7 @@
  * live, and the reference conversion: fixed site paths that can become content references.
  */
 import {
+  BV_FOOTER_KEY,
   MENU_LIMITS,
   cmsMenuKind,
   MENU_SOCIAL_NETWORKS,
@@ -111,6 +112,7 @@ export function MenuEditor({
       ) : (
         <FooterEditor
           key="footer"
+          registration={menuKey === BV_FOOTER_KEY}
           value={value as BvFooterMenu}
           targets={targets}
           readOnly={readOnly}
@@ -332,12 +334,15 @@ function NavEditor({
 // --- footer ------------------------------------------------------------------------------------
 
 function FooterEditor({
+  registration,
   value,
   targets,
   readOnly,
   invalid,
   onChange,
 }: {
+  /** FOOTER-REG: the BV footer shows the company's registration lines (KvK, BTW). */
+  registration: boolean;
   value: BvFooterMenu;
   targets: CmsMenuTargetsResponse | null;
   readOnly: boolean;
@@ -758,6 +763,86 @@ function FooterEditor({
           />
         ) : null}
       </Panel>
+
+      {registration ? (
+        <Panel
+          id="footer-registration"
+          title={t("content.menus.footer.registrationTitle")}
+          description={t("content.menus.footer.registrationDescription")}
+        >
+          {value.registration.length ? (
+            <ol className="space-y-3">
+              {value.registration.map((r, i) => {
+                const setLine = (patch: Partial<BvFooterMenu["registration"][number]>) =>
+                  onChange({
+                    ...value,
+                    registration: value.registration.map((x, k) =>
+                      k === i ? { ...x, ...patch } : x,
+                    ),
+                  });
+                return (
+                  <li
+                    key={`registration-${i}`}
+                    className="flex flex-wrap items-end gap-4 rounded-xl border border-line p-4"
+                  >
+                    <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
+                      <TextInput
+                        id={`footer-registration-${i}-label`}
+                        label={t("content.menus.footer.registrationLabel")}
+                        value={r.label}
+                        max={40}
+                        readOnly={readOnly}
+                        invalid={invalid(`content.registration.${i}.label`)}
+                        onChange={(label) => setLine({ label })}
+                      />
+                      <TextInput
+                        id={`footer-registration-${i}-value`}
+                        label={t("content.menus.footer.registrationValue")}
+                        value={r.value}
+                        max={60}
+                        mono
+                        readOnly={readOnly}
+                        invalid={invalid(`content.registration.${i}.value`)}
+                        onChange={(v) => setLine({ value: v })}
+                      />
+                    </div>
+                    {!readOnly ? (
+                      <IconButton
+                        label={t("content.menus.footer.removeRegistration", { n: i + 1 })}
+                        onClick={() =>
+                          onChange({
+                            ...value,
+                            registration: value.registration.filter((_, k) => k !== i),
+                          })
+                        }
+                      >
+                        <Icon name="trash" size={16} />
+                      </IconButton>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <p className="text-sm text-ink-3">
+              <span>{t("content.menus.footer.noRegistration")}</span>
+            </p>
+          )}
+          {!readOnly ? (
+            <AddButton
+              label={t("content.menus.footer.addRegistration")}
+              disabled={value.registration.length >= MENU_LIMITS.registration}
+              onClick={() =>
+                onChange({
+                  ...value,
+                  // i18n-ignore: an empty new line; the editor fills in label and number
+                  registration: [...value.registration, { label: "", value: "" }],
+                })
+              }
+            />
+          ) : null}
+        </Panel>
+      ) : null}
 
       <Panel id="footer-legal" title={t("content.menus.footer.legalTitle")}>
         <div className="space-y-4">

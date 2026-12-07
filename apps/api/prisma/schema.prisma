@@ -1788,11 +1788,14 @@ enum LeadNotificationStatus {
 
 /// DP-221 (ADR-026 D3): who on a site's staff is told about new contact-form messages. Changed by
 /// staff with lead:manage on the site (row-level security); the recipients are staff users who
-/// read the site's leads, checked again when each e-mail is sent.
+/// read the site's leads, checked again when each e-mail is sent, and (LEGAL-FOOTER) company
+/// mailboxes, delivered only where DP_LEAD_NOTIFICATION_EXTERNAL=on.
 model LeadNotificationSetting {
   siteId           String    @id @db.Uuid
   enabled          Boolean   @default(false)
   recipientUserIds String[]  @db.Uuid
+  /// LEGAL-FOOTER: company mailboxes on the list (dreampetroleum.com / dreampetroleumbv.com only).
+  externalEmails   String[]  @default([])
   version          Int       @default(1)
   updatedById      String?   @db.Uuid
   createdAt        DateTime  @default(now()) @db.Timestamptz(3)

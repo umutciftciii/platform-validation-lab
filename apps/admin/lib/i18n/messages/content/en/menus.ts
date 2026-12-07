@@ -81,7 +81,7 @@ export const menus = {
     addColumn: "Add column",
     socialTitle: "Social media",
     socialDescription:
-      "Shown under the contact details, as text links. None is shown while the list is empty.",
+      "Shown under the contact details, as text links with the network's icon. None is shown while the list is empty; a network without a real address is left out, never entered with an example address.",
     network: "Network",
     /** The network `other`; the network names themselves are brand names and stay in the code. */
     networkOther: "Other",
@@ -91,6 +91,14 @@ export const menus = {
     removeSocial: "Remove social link {n}",
     noSocial: "No social media links.",
     addSocial: "Add social link",
+    registrationTitle: "Company registration",
+    registrationDescription:
+      "Registration details of Dream Petroleum B.V. shown under the contact details (for example KvK and BTW). Shared by every language; BV footer only.",
+    registrationLabel: "Name",
+    registrationValue: "Number",
+    removeRegistration: "Remove registration line {n}",
+    noRegistration: "No registration details.",
+    addRegistration: "Add registration line",
     legalTitle: "Copyright and legal links",
     copyright: "Copyright line",
     legalLink: "Legal link",

@@ -7,7 +7,10 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import {
+  LEAD_NOTIFICATION_EXTERNAL_MAX,
   LEAD_NOTIFICATION_RECIPIENTS_MAX,
+  LeadNotificationExternalEmailSchema,
+  type LeadNotificationExternalDelivery,
   type LeadNotificationSaveResponse,
   type LeadNotificationSiteSettings,
 } from "@dream/contracts";
@@ -18,7 +21,14 @@ import { buttonStyles, cx, Spinner, StatusPill } from "../ui";
 
 type Message = { kind: "error" | "success"; text: string } | null;
 
-export function NotificationSettingsForm({ settings }: { settings: LeadNotificationSiteSettings }) {
+export function NotificationSettingsForm({
+  settings,
+  externalDelivery = "off",
+}: {
+  settings: LeadNotificationSiteSettings;
+  /** LEGAL-FOOTER: whether company mailboxes are e-mailed in this environment. */
+  externalDelivery?: LeadNotificationExternalDelivery;
+}) {
   const t = useT();
   const router = useRouter();
   const id = useId();
@@ -29,10 +39,15 @@ export function NotificationSettingsForm({ settings }: { settings: LeadNotificat
   // After a save the page reloads the settings: take the stored state, keep the confirmation
   // (adjusting state while rendering, as React recommends instead of an effect).
   const [seenVersion, setSeenVersion] = useState(settings.version);
+  // LEGAL-FOOTER (DP-223): company mailboxes next to staff users (declared after the states above,
+  // whose order the render tests rely on).
+  const [mailboxes, setMailboxes] = useState<string[]>(settings.externalEmails);
+  const [newMailbox, setNewMailbox] = useState("");
   if (seenVersion !== settings.version) {
     setSeenVersion(settings.version);
     setEnabled(settings.enabled);
     setChosen(settings.recipients.map((r) => r.id));
+    setMailboxes(settings.externalEmails);
   }
 
   // People on the list who lost lead access stay visible until someone removes them.
@@ -44,7 +59,8 @@ export function NotificationSettingsForm({ settings }: { settings: LeadNotificat
   const dirty =
     enabled !== settings.enabled ||
     chosen.length !== settings.recipients.length ||
-    chosen.some((c) => !settings.recipients.some((r) => r.id === c));
+    chosen.some((c) => !settings.recipients.some((r) => r.id === c)) ||
+    mailboxes.join("\n") !== settings.externalEmails.join("\n");
   const full = chosen.length >= LEAD_NOTIFICATION_RECIPIENTS_MAX;
 
   function toggle(personId: string, on: boolean) {
@@ -52,10 +68,21 @@ export function NotificationSettingsForm({ settings }: { settings: LeadNotificat
     setMessage(null);
   }
 
+  function addMailbox() {
+    const parsed = LeadNotificationExternalEmailSchema.safeParse(newMailbox);
+    if (!parsed.success) {
+      setMessage({ kind: "error", text: t("leads.notifications.form.mailboxInvalid") });
+      return;
+    }
+    if (!mailboxes.includes(parsed.data)) setMailboxes((list) => [...list, parsed.data]);
+    setNewMailbox("");
+    setMessage(null);
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!dirty) return;
-    if (enabled && chosen.length === 0) {
+    if (enabled && chosen.length === 0 && mailboxes.length === 0) {
       setMessage({ kind: "error", text: t("leads.notifications.form.chooseOne") });
       return;
     }
@@ -63,7 +90,7 @@ export function NotificationSettingsForm({ settings }: { settings: LeadNotificat
     setMessage(null);
     const res = await postJson<LeadNotificationSaveResponse>(
       `/api/v1/admin/lead-notifications/sites/${encodeURIComponent(settings.site.id)}`,
-      { version: settings.version, enabled, recipientUserIds: chosen },
+      { version: settings.version, enabled, recipientUserIds: chosen, externalEmails: mailboxes },
     );
     setBusy(false);
     if (!res.ok) {
@@ -156,6 +183,76 @@ export function NotificationSettingsForm({ settings }: { settings: LeadNotificat
         <p className="text-xs text-ink-3">{t("leads.notifications.form.onlyReaders")}</p>
       </fieldset>
 
+      <fieldset className="space-y-2" disabled={busy}>
+        <legend className="mb-1 text-sm font-medium text-ink">
+          {t("leads.notifications.form.mailboxes")}{" "}
+          <span className="font-normal text-ink-3">
+            {t("leads.notifications.form.whoCount", {
+              n: mailboxes.length,
+              max: LEAD_NOTIFICATION_EXTERNAL_MAX,
+            })}
+          </span>
+        </legend>
+        {mailboxes.length === 0 ? (
+          <p className="text-sm text-ink-3">{t("leads.notifications.form.noMailboxes")}</p>
+        ) : (
+          <ul className="divide-y divide-line rounded-xl border border-line">
+            {mailboxes.map((m) => (
+              <li key={m} className="flex items-center gap-3 px-4 py-2.5">
+                <span className="min-w-0 flex-1 truncate font-mono text-sm text-ink">{m}</span>
+                <button
+                  type="button"
+                  className={buttonStyles.secondary}
+                  aria-label={t("leads.notifications.form.removeMailbox", { email: m })}
+                  onClick={() => {
+                    setMailboxes((list) => list.filter((x) => x !== m));
+                    setMessage(null);
+                  }}
+                >
+                  {t("leads.notifications.form.remove")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-end gap-2">
+          <label htmlFor={`${id}-mailbox`} className="min-w-0 flex-1">
+            <span className="mb-1 block text-xs text-ink-3">
+              {t("leads.notifications.form.mailboxLabel")}
+            </span>
+            <input
+              id={`${id}-mailbox`}
+              type="email"
+              inputMode="email"
+              autoComplete="off"
+              value={newMailbox}
+              onChange={(e) => setNewMailbox(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addMailbox();
+                }
+              }}
+              className="h-control w-full rounded-lg border border-line-strong bg-surface px-3 font-mono text-sm text-ink placeholder:text-ink-3 focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15 disabled:bg-surface-2 disabled:text-ink-3"
+            />
+          </label>
+          <button
+            type="button"
+            className={buttonStyles.secondary}
+            disabled={
+              mailboxes.length >= LEAD_NOTIFICATION_EXTERNAL_MAX || newMailbox.trim() === ""
+            }
+            onClick={addMailbox}
+          >
+            {t("leads.notifications.form.addMailbox")}
+          </button>
+        </div>
+        <p className="text-xs text-ink-3">{t("leads.notifications.form.mailboxHint")}</p>
+        {externalDelivery === "off" && mailboxes.length > 0 ? (
+          <p className="text-xs text-amber-ink">{t("leads.notifications.form.mailboxOff")}</p>
+        ) : null}
+      </fieldset>
+
       {message ? <FormMessage kind={message.kind}>{message.text}</FormMessage> : null}
 
       <div className="flex flex-wrap items-center gap-3">
@@ -170,6 +267,8 @@ export function NotificationSettingsForm({ settings }: { settings: LeadNotificat
             onClick={() => {
               setEnabled(settings.enabled);
               setChosen(settings.recipients.map((r) => r.id));
+              setMailboxes(settings.externalEmails);
+              setNewMailbox("");
               setMessage(null);
             }}
           >

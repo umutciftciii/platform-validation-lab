@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { CookieConsent, CookieSettingsButton } from "@dream/ui";
+import { CookieConsent, CookieSettingsButton, SocialIcon } from "@dream/ui";
 
 import { type FooterLink, type SiteFooterContent } from "@/content/site-footer";
 import { cookiePolicyHref, cookieSettings } from "@/lib/cookie-settings";
@@ -114,21 +114,34 @@ export default async function SiteFooter({
             </address>
             {content.social.length ? (
               // DP-219: social media links from the CMS, as text links in the footer's own style.
+              // FOOTER-REG: with the network's icon (decorative; the label stays the name).
               <ul aria-label={content.socialLabel} className="site-footer-social">
-                {content.social.map((link) => (
-                  <li key={link.href}>
+                {content.social.map((link, i) => (
+                  <li key={`${i}-${link.href}`}>
                     <a
                       href={link.href}
-                      className="site-footer-link"
+                      className="site-footer-link site-footer-social-link"
                       target="_blank"
                       rel="noopener noreferrer"
                     >
+                      <SocialIcon network={link.network} className="site-footer-social-icon" />
                       {link.label}
                       <span className="sr-only"> {content.newTab}</span>
                     </a>
                   </li>
                 ))}
               </ul>
+            ) : null}
+            {content.registration.length ? (
+              // FOOTER-REG: the company's registration details (BV only; CMS-managed).
+              <dl className="site-footer-registration">
+                {content.registration.map((r) => (
+                  <div key={r.label} className="site-footer-registration-item">
+                    <dt>{r.label}</dt>
+                    <dd>{r.value}</dd>
+                  </div>
+                ))}
+              </dl>
             ) : null}
           </div>
 

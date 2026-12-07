@@ -22,6 +22,7 @@ import { ADM1_CHANGED, adm1Added, adm1Removed } from "./support/adm1-texts";
 import { DP342_CHANGED } from "./support/dp342-texts";
 import { UI1_CHANGED, ui1Added, ui1Removed } from "./support/ui1-texts";
 import { DP016_CHANGED, dp016Added } from "./support/dp016-texts";
+import { LF_CHANGED, lfAdded } from "./support/lf-texts";
 import { mediaFinalAdded } from "./support/media-final-texts";
 import { dp039Added } from "./support/dp039-texts";
 import { dp464Added } from "./support/dp464-texts";
@@ -151,6 +152,19 @@ describe("CRM-5: the lead notification settings name PDF requests (DP-342)", () 
   });
 });
 
+describe("LEGAL-FOOTER: the footer editor's social note (DP-490)", () => {
+  it("changes exactly the approved text and adds new messages only", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    for (const [k, [was, is]] of Object.entries(LF_CHANGED)) {
+      expect(before[k], k).toBe(was);
+      expect(now[k], k).toBe(is);
+    }
+    expect(Object.keys(before).filter(lfAdded)).toEqual([]);
+    expect(Object.keys(now).filter(lfAdded)).toHaveLength(18);
+  });
+});
+
 describe("CRM-1: the Owner Console names CRM 360°", () => {
   it("changes exactly the CRM module's name and description", () => {
     const before = load("dp275-en", "en-dictionary");
@@ -242,7 +256,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !(k in DP342_CHANGED) &&
           !(k in ADM1_CHANGED) &&
           !(k in DP016_CHANGED) &&
-          !(k in UI1_CHANGED),
+          !(k in UI1_CHANGED) &&
+          !(k in LF_CHANGED),
       )
       .sort();
     expect(changed).toEqual([
@@ -381,7 +396,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !dp464Added(k) &&
           !a11Added(k) &&
           !a12Added(k) &&
-          !ui1Added(k),
+          !ui1Added(k) &&
+          !lfAdded(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

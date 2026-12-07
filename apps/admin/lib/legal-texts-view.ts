@@ -149,6 +149,8 @@ export const LEGAL_TEXT_RULES = [
   "not_submitted",
   "already_submitted",
   "legal_review_required",
+  // LEGAL-FOOTER: open [[LEGAL-REVIEW: …]] points in the words.
+  "open_review_markers",
   "is_current",
   "not_published",
   "has_history",

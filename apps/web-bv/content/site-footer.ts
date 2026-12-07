@@ -9,6 +9,7 @@
  * a 404 and needs no script. The Privacy Policy link is dropped where the policy is not published
  * (DP-095).
  */
+import type { MenuSocialNetwork } from "@dream/contracts";
 import { dictionary } from "@/lib/i18n";
 import { BRAND_LOGO, HOME_HREF } from "@/content/brand";
 
@@ -39,8 +40,10 @@ export type SiteFooterContent = {
     phone: { label: string; href: string; note: string; visible: boolean };
     email: { label: string; href: string; note: string; visible: boolean };
   };
-  /** DP-219: shown under the contact details; empty: nothing is shown. */
-  social: { label: string; href: string }[];
+  /** DP-219: shown under the contact details; empty: nothing is shown. FOOTER-REG: with icon. */
+  social: { network: MenuSocialNetwork; label: string; href: string }[];
+  /** FOOTER-REG: company registration lines (KvK, BTW); empty: nothing is shown. */
+  registration: { label: string; value: string }[];
   socialLabel: string;
   newTab: string;
   navLabel: string;

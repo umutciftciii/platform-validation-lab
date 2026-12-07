@@ -488,6 +488,11 @@ export const BV_FOOTER_SEED: BvFooterMenuInput = {
       ],
     },
   ],
+  // FOOTER-REG: the company's registration details, as given by Dream Petroleum B.V. (2026-12-07).
+  registration: [
+    { label: "KvK", value: "42118986" },
+    { label: "BTW", value: "NL869815246B01" },
+  ],
   copyright: "© 2026 Dream Petroleum BV. All rights reserved.",
   legal: [
     {

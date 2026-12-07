@@ -85,7 +85,12 @@ describe("COOKIE-1 content contract", () => {
   });
 
   it("keeps the two sites' texts apart (no shared wording of the sites' own facts)", () => {
-    expect(BV.cookies.map((c) => c.name)).toEqual(["dp_consent", "dp_dlg_", "__Secure-dp_dlg_"]);
+    expect(BV.cookies.map((c) => c.name)).toEqual([
+      "dp_consent",
+      "dp_dlg_",
+      "__Secure-dp_dlg_",
+      "__Host-dp_member_session",
+    ]);
     expect(CORP.cookies.map((c) => c.name)).toEqual(["dp_consent", "_ga", "_ga_"]);
     expect(BV.banner.text).not.toContain("Google");
     expect(CORP.banner.text).toContain("Google Analytics");

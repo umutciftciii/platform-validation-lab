@@ -49,6 +49,7 @@ export * from "./legal-texts.js";
 export * from "./data-processing.js";
 export * from "./admin/legal-texts.js";
 export * from "./legal-placeholders.js";
+export * from "./legal-drafts.js";
 export * from "./seo.js";
 export * from "./site-locales.js";
 export * from "./ui-texts.js";
