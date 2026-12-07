@@ -77,6 +77,10 @@
 // h-10 (classes only), and the overview gets its new cards (F-07, F-08, F-10, F-13 to F-15); every
 // EN render test is recorded again with UI1_RECORD_EN=1. The recording it replaces is kept in
 // fixtures/ui1-en, and test/ui1-en-texts.test.ts allows only those changes against it.
+// DP-489 (UI-1a staging acceptance): every audit code reads as a sentence, and the actions that
+// create (quick actions, the masthead's "Write a page") follow the viewer's capabilities;
+// dashboard-en is recorded again with DP489_RECORD_EN=1 (only that file). The UI-1 recording it
+// replaces is kept in fixtures/ui1b-en, and test/ui1b-en-texts.test.ts allows only those changes.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -112,7 +116,8 @@ const RECORD =
   process.env["COOKIE1_RECORD_EN"] === "1" ||
   process.env["DP016_RECORD_EN"] === "1" ||
   process.env["A11_RECORD_EN"] === "1" ||
-  process.env["UI1_RECORD_EN"] === "1";
+  process.env["UI1_RECORD_EN"] === "1" ||
+  process.env["DP489_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");
