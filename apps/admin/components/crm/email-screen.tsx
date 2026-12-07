@@ -239,7 +239,7 @@ function FolderNav({
                 aria-current={active ? "page" : undefined}
                 className={cx(
                   "flex items-center gap-2.5 rounded-lg px-3 text-sm transition-colors",
-                  row ? "h-9 whitespace-nowrap border" : "h-10",
+                  row ? "h-9 whitespace-nowrap border" : "h-control",
                   active
                     ? "bg-petrol-soft font-semibold text-petrol-strong ring-1 ring-inset ring-petrol/30"
                     : "text-ink-2 hover:bg-surface-2 hover:text-ink",

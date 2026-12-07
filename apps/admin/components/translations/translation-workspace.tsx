@@ -66,7 +66,7 @@ import { Icon } from "../icons";
 import { buttonStyles, cx, Spinner, StatusPill } from "../ui";
 
 const FIELD =
-  "h-10 w-full min-w-0 rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink disabled:bg-surface-2 disabled:text-ink-3";
+  "h-control w-full min-w-0 rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink disabled:bg-surface-2 disabled:text-ink-3";
 const CARD = "space-y-4 rounded-2xl border border-line bg-surface p-4 shadow-sm sm:p-5";
 
 type Loaded = { fileName: string; pkg: TranslationPackage };

@@ -277,7 +277,7 @@ describe("Widgets (TR)", () => {
   it("quick actions keep their links", async () => {
     const { tr } = await compare((l) => <QuickActions t={T[l]} />);
     expect(tr).toContain("Hızlı işlemler");
-    for (const href of ["/content", "/products", "/staff", "/audit"])
+    for (const href of ["/content/new", "/products/new", "/leads", "/crm/calendar/new"])
       expect(tr).toContain(`href="${href}"`);
   });
 

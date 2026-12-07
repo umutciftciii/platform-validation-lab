@@ -478,7 +478,7 @@ async function AuditTab(c: C, sp: Search) {
               name="action"
               defaultValue={q.get("action") ?? ""}
               placeholder="ai.operation.unknown"
-              className="h-10 rounded-lg border border-line bg-surface px-3 text-sm"
+              className="h-control rounded-lg border border-line bg-surface px-3 text-sm"
             />
           </label>
           <button type="submit" className={buttonStyles.secondary}>

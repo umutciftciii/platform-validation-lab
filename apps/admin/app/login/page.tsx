@@ -25,7 +25,7 @@ export default async function LoginPage() {
 
   return (
     <AuthFrame>
-      <h1 className="type-display text-[2rem] font-semibold text-ink">{t("login.title")}</h1>
+      <h1 className="type-display-title text-ink">{t("login.title")}</h1>
       <p className="mb-8 mt-2 text-ink-2">{t("login.intro")}</p>
       <LoginForm />
       <p className="mt-8 text-sm text-ink-3">{t("login.lockedOut")}</p>

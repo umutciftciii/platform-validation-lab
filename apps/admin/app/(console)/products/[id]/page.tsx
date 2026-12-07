@@ -479,7 +479,7 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
             >
               <summary className="flex cursor-pointer list-none items-start justify-between gap-3 rounded-2xl px-5 py-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-petrol/40 sm:px-6 [&::-webkit-details-marker]:hidden">
                 <span className="min-w-0">
-                  <span className="type-display block text-[1.0625rem] font-semibold tracking-[-0.01em] text-ink">
+                  <span className="type-section-title block text-ink">
                     {t("catalog.detail.page.content.shared.title")}
                   </span>
                   <span className="mt-0.5 block text-sm text-ink-3">

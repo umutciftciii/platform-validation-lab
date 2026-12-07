@@ -64,7 +64,7 @@ describe("ML-14: the EN wording changes only where approved", () => {
         // CRM-1 keeps the owner-en render it replaced in crm1-en (crm1-en-texts.test.ts).
         ["dp275-en", "dp285-en", "crm1-en"].find((d) =>
           existsSync(path.join(FIXTURES, d, `${file}.json.gz`)),
-        ) ?? "catalog-en",
+        ) ?? "ui1-en",
         file,
       );
       expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());

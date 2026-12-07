@@ -519,7 +519,7 @@ export function MfaPanel({ account }: { account: StaffAccountResponse }) {
             <p className="font-medium text-ink">{t("account.mfa.newTitle")}</p>
             <p className="text-sm text-ink-2">{t("account.mfa.newText")}</p>
             <ul
-              className="tabular grid grid-cols-2 gap-2 rounded-xl bg-surface-2 p-4 font-mono text-[0.9375rem] tracking-wider text-ink ring-1 ring-inset ring-line"
+              className="tabular grid grid-cols-2 gap-2 rounded-xl bg-surface-2 p-4 font-mono text-body tracking-wider text-ink ring-1 ring-inset ring-line"
               aria-label={t("enrol.codesLabel")}
             >
               {codes.map((c) => (

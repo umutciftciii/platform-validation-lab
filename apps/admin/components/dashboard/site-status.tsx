@@ -1,7 +1,8 @@
 /**
  * ADM-1 / DP-083: each site on its own — the figures of GET /api/v1/admin/overview per site, only
  * the blocks the viewer reads there (BV and Corporate are never mixed). The strip above shows the
- * empty and error states; this panel then shows nothing.
+ * empty and error states; this panel then shows nothing. UI-1 (F-13): each site is a header (icon
+ * tile, name, domain) over small boxes, one per figure; every figure of before is kept.
  */
 import type { OverviewSite } from "@dream/contracts";
 import { formatNumber } from "../../lib/format";
@@ -9,7 +10,7 @@ import { getAdminLocale, getTranslator } from "../../lib/i18n/server";
 import type { Translate } from "../../lib/i18n/types";
 import { readOverview } from "../../lib/overview-data";
 import { SITE_SHORT } from "../catalog/parts";
-import { Panel, Skeleton } from "../ui";
+import { IconTile, Panel, Skeleton } from "../ui";
 
 export async function SiteStatusPanel() {
   const [res, t, locale] = await Promise.all([readOverview(), getTranslator(), getAdminLocale()]);
@@ -73,18 +74,23 @@ export async function SiteStatusPanel() {
       description={t("dashboard.sites.description")}
       bodyClassName="pt-1"
     >
-      <ul className="divide-y divide-line">
+      <ul className="space-y-4 [&>li+li]:border-t [&>li+li]:border-line [&>li+li]:pt-4">
         {res.data.sites.map((site) => (
-          <li key={site.id} className="py-3.5">
-            <p className="truncate text-sm font-semibold text-ink">{SITE_SHORT[site.key]}</p>
-            {site.primaryDomain ? (
-              <p className="truncate text-xs text-ink-3">{site.primaryDomain}</p>
-            ) : null}
-            <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+          <li key={site.id}>
+            <div className="flex items-center gap-3">
+              <IconTile icon="sites" size="sm" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-ink">{SITE_SHORT[site.key]}</p>
+                {site.primaryDomain ? (
+                  <p className="truncate text-xs text-ink-3">{site.primaryDomain}</p>
+                ) : null}
+              </div>
+            </div>
+            <dl className="mt-3 grid grid-cols-2 gap-2">
               {rows(site).map(([label, value]) => (
-                <div key={label} className="contents">
-                  <dt className="text-ink-3">{label}</dt>
-                  <dd className="tabular text-ink-2">{value}</dd>
+                <div key={label} className="min-w-0 rounded-lg bg-surface-2 px-3 py-2.5">
+                  <dt className="type-eyebrow truncate text-ink-3">{label}</dt>
+                  <dd className="tabular mt-1 text-xs leading-snug text-ink">{value}</dd>
                 </div>
               ))}
             </dl>

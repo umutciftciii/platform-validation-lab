@@ -485,7 +485,7 @@ function AuthenticatorStep({
             </div>
             <div className="min-w-0 space-y-2 text-sm">
               <p className="text-ink-3">{t("enrol.cannotScan")}</p>
-              <p className="tabular select-all break-all rounded-lg bg-surface-2 px-3 py-2 font-mono text-[0.9375rem] tracking-wider text-ink ring-1 ring-inset ring-line">
+              <p className="tabular select-all break-all rounded-lg bg-surface-2 px-3 py-2 font-mono text-body tracking-wider text-ink ring-1 ring-inset ring-line">
                 {groupSecret(setup.secret)}
               </p>
               <div className="flex flex-wrap gap-2">
@@ -585,7 +585,7 @@ function RecoveryCodes({
         <p>{t("enrol.codesText")}</p>
       </Heading>
       <ul
-        className="tabular mb-4 grid grid-cols-2 gap-2 rounded-xl bg-surface-2 p-4 font-mono text-[0.9375rem] tracking-wider text-ink ring-1 ring-inset ring-line"
+        className="tabular mb-4 grid grid-cols-2 gap-2 rounded-xl bg-surface-2 p-4 font-mono text-body tracking-wider text-ink ring-1 ring-inset ring-line"
         aria-label={t("enrol.codesLabel")}
       >
         {codes.map((c) => (

@@ -431,7 +431,7 @@ export function ReviewHistory({
                 {e.actor.name} · {when(e.createdAt)}
               </p>
               {e.comment ? (
-                <p className="mt-1.5 whitespace-pre-line rounded-lg bg-surface-2 px-3 py-2 text-[0.8125rem] text-ink-2 ring-1 ring-inset ring-line">
+                <p className="mt-1.5 whitespace-pre-line rounded-lg bg-surface-2 px-3 py-2 text-caption text-ink-2 ring-1 ring-inset ring-line">
                   {/* ML-12a: the API's fixed direct-publication note in the UI language;
                       every other comment is a person's text, shown as written. */}
                   {e.comment === en.catalog.workflow.history.directNote
@@ -826,7 +826,7 @@ function SiteCard({
             value={reason}
             maxLength={REVIEW_COMMENT_MAX}
             onChange={(e) => setReason(e.currentTarget.value)}
-            className="mt-1.5 block h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15"
+            className="mt-1.5 block h-control w-full rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink focus:border-petrol focus:outline-none focus:ring-4 focus:ring-petrol/15"
           />
         </details>
       ) : null}
