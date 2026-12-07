@@ -76,7 +76,7 @@ export const menus: Messages["content"]["menus"] = {
     addColumn: "Sütun ekle",
     socialTitle: "Sosyal medya",
     socialDescription:
-      "İletişim bilgilerinin altında metin bağlantıları olarak gösterilir. Liste boşken hiçbiri gösterilmez.",
+      "İletişim bilgilerinin altında, ağın simgesiyle birlikte metin bağlantıları olarak gösterilir. Liste boşken hiçbiri gösterilmez; gerçek adresi olmayan ağ eklenmez, örnek adres girilmez.",
     network: "Ağ",
     networkOther: "Diğer",
     socialUrl: "Adres (https://)",
@@ -85,6 +85,14 @@ export const menus: Messages["content"]["menus"] = {
     removeSocial: "{n}. sosyal medya bağlantısını kaldır",
     noSocial: "Sosyal medya bağlantısı yok.",
     addSocial: "Sosyal medya bağlantısı ekle",
+    registrationTitle: "Firma tescil bilgileri",
+    registrationDescription:
+      "Dream Petroleum B.V.'nin iletişim bilgilerinin altında gösterilen tescil bilgileri (ör. KvK ve BTW). Tüm dillerde ortaktır; yalnız BV footer'ında.",
+    registrationLabel: "Ad",
+    registrationValue: "Numara",
+    removeRegistration: "{n}. tescil satırını kaldır",
+    noRegistration: "Tescil bilgisi yok.",
+    addRegistration: "Tescil satırı ekle",
     legalTitle: "Telif hakkı ve yasal bağlantılar",
     copyright: "Telif hakkı satırı",
     legalLink: "Yasal bağlantı",

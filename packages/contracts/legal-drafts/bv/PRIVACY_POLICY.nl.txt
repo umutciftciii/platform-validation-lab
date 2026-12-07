@@ -1,0 +1,60 @@
+## Privacyverklaring {#privacyverklaring}
+
+Dream Petroleum B.V. ("wij") is verantwoordelijk voor de verwerking van persoonsgegevens die via dreampetroleumbv.com (de "Website") worden verzameld. In deze verklaring leggen wij uit welke gegevens wij verwerken, waarom, en welke rechten u heeft op grond van de Algemene Verordening Gegevensbescherming (AVG).
+
+## 1. Wie wij zijn {#wie-wij-zijn}
+
+- Dream Petroleum B.V.
+- Herengracht 420, 1017 BZ Amsterdam
+- KvK-nummer: 42118986
+- E-mail: info@dreampetroleumbv.com
+
+## 2. Welke persoonsgegevens wij verwerken {#welke-gegevens}
+
+- Naam, e-mailadres en telefoonnummer
+- Bedrijf, functie en land
+- De inhoud van uw berichten, producten waarin u geïnteresseerd bent en documentaanvragen
+- Uw toestemming voor de nieuwsbrief en de registratie daarvan (datum, tijd, IP-adres)
+- Technische gegevens voor een veilige werking van de Website: IP-adres, datum/tijd, strikt noodzakelijke cookies en serverlogs
+
+## 3. Doeleinden en grondslagen {#doeleinden-grondslagen}
+
+Doel — Grondslag (AVG art. 6 lid 1):
+
+- Beantwoorden van contact- en documentaanvragen, opstellen van offertes — Maatregelen voorafgaand aan een overeenkomst (b); gerechtvaardigd belang bij het beantwoorden van zakelijke vragen (f)
+- Beheren van klant- en leveranciersrelaties in ons CRM — Uitvoering van een overeenkomst (b); gerechtvaardigd belang (f)
+- Beveiliging van de Website — Gerechtvaardigd belang (f)
+- Nakomen van wettelijke en fiscale verplichtingen — Wettelijke verplichting (c)
+- Versturen van nieuwsbrieven en marketingmails — Uw toestemming (a)
+
+## 4. Met wie wij gegevens delen {#delen}
+
+Wij verkopen uw gegevens niet. Wij delen ze alleen met dienstverleners die ze namens ons verwerken op basis van een verwerkersovereenkomst (hosting, CRM en e-mail), met onze adviseurs waar nodig, en met overheidsinstanties als de wet dat vereist.
+
+## 5. Doorgifte buiten de EU/EER {#doorgifte}
+
+[[LEGAL-REVIEW: doorgiftewaarborgen — bevestigen dat de Standaardcontractbepalingen met Dream Petroleum Kimya Sanayi Ticaret Limited Şirketi zijn ondertekend voordat deze alinea wordt goedgekeurd]] Wij werken nauw samen met ons moederbedrijf, Dream Petroleum Kimya Sanayi Ticaret Limited Şirketi in Istanbul, Turkije, dat kan helpen bij de afhandeling van uw aanvraag. Voor Turkije bestaat geen adequaatheidsbesluit van de EU; deze doorgifte wordt daarom beschermd door de Standaardcontractbepalingen van de Europese Commissie.
+
+[[LEGAL-REVIEW: land van de server — alleen Optie A of Optie B behouden, nadat de productielocatie van de hosting van de Website en het CRM is bevestigd; de andere optie en het label verwijderen]] Optie A – server in de EU: De Website en ons CRM worden binnen de EU gehost.
+
+Optie B – server buiten de EU: De Website en ons CRM worden gehost in [LAND]. Ook deze doorgifte wordt beschermd door de Standaardcontractbepalingen.
+
+U kunt een kopie van deze waarborgen opvragen via info@dreampetroleumbv.com.
+
+## 6. Bewaartermijnen {#bewaartermijnen}
+
+Formulieraanvragen: 2 jaar. Nieuwsbriefinschrijvingen: tot u uw toestemming intrekt. Klant- en leveranciersgegevens: 7 jaar, conform de wettelijke bewaarplicht. Daarna worden de gegevens verwijderd of geanonimiseerd.
+
+## 7. Beveiliging {#beveiliging}
+
+Wij beperken de toegang tot bevoegde medewerkers, versleutelen het websiteverkeer met SSL en verlangen van onze dienstverleners passende technische en organisatorische maatregelen.
+
+## 8. Uw rechten {#uw-rechten}
+
+U heeft het recht op inzage, rectificatie en verwijdering van uw gegevens, op beperking van en bezwaar tegen de verwerking, en op dataportabiliteit. Als de verwerking op toestemming berust, kunt u die op elk moment intrekken, zonder gevolgen voor eerdere verwerking. Wij nemen geen besluiten over u die uitsluitend op geautomatiseerde verwerking berusten.
+
+U kunt uw rechten uitoefenen via info@dreampetroleumbv.com. Wij reageren binnen één maand. U heeft ook het recht een klacht in te dienen bij de Autoriteit Persoonsgegevens (www.autoriteitpersoonsgegevens.nl).
+
+## 9. Wijzigingen {#wijzigingen}
+
+Wij kunnen deze verklaring aanpassen. De actuele versie staat altijd op deze pagina.

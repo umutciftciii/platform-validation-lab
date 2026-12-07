@@ -344,6 +344,7 @@ export const siteSettings = (
     { ...person(3, "Former Colleague"), eligible: false },
   ],
   candidates: [person(1, "Sanne Sales"), person(2, "Piet Partner")],
+  externalEmails: [],
   version: 4,
   updatedAt: AT,
   updatedBy: { id: VIEWER, displayName: "Sanne Sales" },
@@ -355,6 +356,7 @@ export const notifications = (
   over: Partial<LeadNotificationSettingsResponse> = {},
 ): LeadNotificationSettingsResponse => ({
   transport: "smtp",
+  externalDelivery: "off",
   sites: [
     siteSettings(),
     siteSettings({

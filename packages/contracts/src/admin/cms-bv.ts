@@ -19,6 +19,7 @@ import {
   BV_FOOTER_KEY,
   BV_NAV_KEY,
   BvFooterMenuSchema,
+  CorporateFooterMenuSchema,
   BvNavMenuSchema,
   CORPORATE_FOOTER_KEY,
   CORPORATE_NAV_KEY,
@@ -560,7 +561,7 @@ export const CMS_DESIGN_TEMPLATES: readonly CmsDesignTemplate[] = [
     title: "Footer",
     path: null,
     fields: [],
-    schema: BvFooterMenuSchema,
+    schema: CorporateFooterMenuSchema,
   },
   {
     key: CORPORATE_SITE_SEO_KEY,

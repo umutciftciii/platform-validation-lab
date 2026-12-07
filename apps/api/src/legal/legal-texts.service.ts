@@ -43,6 +43,7 @@ import {
   placeholderProblem,
   placeholdersIn,
   policyEvidenceText,
+  openReviewMarkers,
   policyFromMarkup,
   policyPlaceholderProblem,
   policyToMarkup,
@@ -669,6 +670,10 @@ export class LegalTextsService {
       const frozen = publicationText(cur.key, cur.text, { labels: labelsFor(cur.locale) });
       if (!frozen.ok) throw invalid("text", frozen.rule);
       const textChanged = frozen.text !== cur.text;
+      // LEGAL-FOOTER: production never publishes a text with an open legal-review point.
+      if (this.production && openReviewMarkers(cur.text).length > 0) {
+        throw conflict("open_review_markers", "text");
+      }
       // B8: production publishes only approved words (filled-in values are new words).
       if (this.production && (textChanged || cur.legalReview !== "APPROVED")) {
         throw conflict("legal_review_required", "legalReview");
@@ -738,6 +743,8 @@ export class LegalTextsService {
       if (cur.status === "DRAFT" && !cur.reviewRequestedAt) {
         throw conflict("not_submitted", "legalReview");
       }
+      // LEGAL-FOOTER: an approval is for final words; open [[LEGAL-REVIEW: …]] points remain.
+      if (openReviewMarkers(cur.text).length > 0) throw conflict("open_review_markers", "text");
       const updated = await tx.legalTextVersion.update({
         where: { id: cur.id },
         data: {

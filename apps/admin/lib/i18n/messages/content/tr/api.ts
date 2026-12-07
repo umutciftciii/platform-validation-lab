@@ -65,6 +65,7 @@ export const api: Messages["content"]["api"] = {
     noScriptLinks: "JavaScript olmadan bağlantı",
     legal: "yasal bağlantı",
     social: "sosyal medya bağlantısı",
+    registration: "tescil satırı",
     children: "alt menü bağlantısı",
     links: "bağlantı",
     label: "etiket",

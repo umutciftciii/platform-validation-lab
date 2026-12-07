@@ -1,0 +1,83 @@
+## Gizlilik Politikası {#gizlilik-politikasi}
+
+Dream Petroleum Kimya Sanayi Ticaret Limited Şirketi olarak dreampetroleum.com ziyaretçilerimizin gizliliğine önem veriyoruz. Bu politika, Siteyi kullanırken bilgilerinizin nasıl ele alındığını özetler.
+
+## Hangi bilgileri topluyoruz? {#hangi-bilgiler}
+
+[[LEGAL-REVIEW: analitik — bu cümle yalnız dreampetroleum.com'da Google Analytics 4 kapalı kaldıkça doğrudur (DP_GA4_MEASUREMENT_ID_CORPORATE boş); GA4 açılacaksa metin GA4'ü ve onayı anlatmalıdır]] Yalnızca formlar aracılığıyla bize ilettiğiniz bilgileri (ad, soyad, e-posta, telefon, şirket, unvan, ülke, mesajınız) ve Sitenin güvenli çalışması için gereken teknik bilgileri (IP adresi, tarih/saat, zorunlu çerezler) topluyoruz. Sitede analitik veya reklam amaçlı takip aracı kullanılmamaktadır.
+
+## Bilgilerinizi ne için kullanıyoruz? {#kullanim}
+
+Taleplerinizi yanıtlamak, teklif ve ürün dokümanı göndermek, ticari ilişkimizi yürütmek, Sitenin güvenliğini sağlamak ve yasal yükümlülüklerimizi yerine getirmek için. Bülten ve pazarlama e-postaları yalnızca açık izninizle gönderilir.
+
+## Bilgilerinizi kimlerle paylaşıyoruz? {#paylasim}
+
+Bilgilerinizi satmıyoruz. Yalnızca hizmet aldığımız barındırma, CRM ve e-posta sağlayıcılarıyla, gerektiğinde grup şirketimiz Dream Petroleum B.V. ile ve yasal zorunluluk halinde yetkili kurumlarla paylaşıyoruz.
+
+## Bilgilerinizi nasıl koruyoruz? {#koruma}
+
+Verilerinize erişimi yetkili personelle sınırlandırıyor, Site trafiğini SSL ile şifreliyor ve hizmet sağlayıcılarımızdan uygun güvenlik önlemlerini almalarını istiyoruz.
+
+## Haklarınız {#haklariniz}
+
+Kişisel verilerinize ilişkin haklarınız ve başvuru yöntemi KVKK Aydınlatma Metni'nde açıklanmıştır. Sorularınız için: info@dreampetroleum.com
+
+## Değişiklikler {#degisiklikler}
+
+Bu politikayı gerektiğinde güncelleyebiliriz; güncel hali her zaman bu sayfada yayınlanır.
+
+Son güncelleme: [[LEGAL-REVIEW: yayın tarihi — yayın tarihini girin]]
+
+## KVKK Aydınlatma Metni {#kvkk-aydinlatma-metni}
+
+Dream Petroleum Kimya Sanayi Ticaret Limited Şirketi ("Şirket") olarak, 6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") uyarınca veri sorumlusu sıfatıyla, dreampetroleum.com internet sitesi ("Site") üzerinden elde edilen kişisel verilerinizi aşağıda açıklanan kapsamda işlemekteyiz.
+
+## 1. Veri Sorumlusu {#kvkk-veri-sorumlusu}
+
+- Dream Petroleum Kimya Sanayi Ticaret Limited Şirketi
+- Adres: Fulya Mah. Büyükdere Cad. Quasar Plaza No:76 İç Kapı No:197 Şişli/İstanbul
+- Ticaret Sicil No: 1003079
+- E-posta: info@dreampetroleum.com
+
+## 2. İşlenen Kişisel Veriler {#kvkk-islenen-veriler}
+
+- Kimlik: ad, soyad
+- İletişim: e-posta adresi, telefon numarası
+- Mesleki bilgi: çalışılan şirket, unvan, ülke
+- Müşteri işlem: talep, soru ve mesaj içerikleri; ilgilenilen ürünler ve doküman talepleri
+- Pazarlama: ticari elektronik ileti izni ve izin kayıtları
+- İşlem güvenliği: IP adresi, tarih/saat bilgisi, zorunlu çerez ve log kayıtları
+
+## 3. İşleme Amaçları ve Hukuki Sebepler {#kvkk-amaclar}
+
+Amaç — Hukuki sebep (KVKK md. 5/2):
+
+- İletişim formu ve ürün dokümanı taleplerinin yanıtlanması, teklif hazırlanması — Bir sözleşmenin kurulması veya ifasıyla doğrudan ilgili olması (c); meşru menfaat (f)
+- Müşteri ve tedarikçi ilişkilerinin CRM üzerinden yürütülmesi — Sözleşmenin kurulması veya ifası (c); meşru menfaat (f)
+- Sitenin güvenliğinin sağlanması, yasal yükümlülüklerin yerine getirilmesi — Hukuki yükümlülük (ç); meşru menfaat (f)
+- Hukuki uyuşmazlıklarda hakların korunması — Bir hakkın tesisi, kullanılması veya korunması (e)
+- Bülten ve ticari elektronik ileti gönderimi — Açık rıza (md. 5/1) ve 6563 sayılı Kanun kapsamında onay
+
+## 4. Kişisel Verilerin Aktarılması {#kvkk-aktarim}
+
+Kişisel verileriniz; Sitenin barındırma, CRM ve e-posta altyapısı hizmetlerini aldığımız tedarikçilere, iş ortaklarımıza, hukuk ve mali danışmanlarımıza ve talep halinde yetkili kamu kurum ve kuruluşlarına, yukarıdaki amaçlarla sınırlı olarak aktarılabilir.
+
+[[LEGAL-REVIEW: sunucu ülkesi — production barındırma konumu (Site ve CRM) doğrulandıktan sonra Seçenek A veya Seçenek B'den yalnız biri bırakılacak; diğeri ve etiketi silinecek]] [[LEGAL-REVIEW: yurt dışı aktarım — KVKK md. 9 standart sözleşmelerinin imzalandığı ve Kurul'a bildirildiği doğrulanmalı]] Seçenek A – Sunucu Türkiye'de ise: Sitenin ve CRM sisteminin sunucuları Türkiye'de bulunmaktadır. Talebinizin Hollanda'daki grup şirketimiz Dream Petroleum B.V. tarafından yanıtlanması gerektiğinde verileriniz, KVKK md. 9 uyarınca Kurul tarafından ilan edilen standart sözleşmeler imzalanarak yurt dışına aktarılabilir.
+
+Seçenek B – Sunucu yurt dışında ise: Sitenin ve CRM sisteminin sunucuları [ÜLKE] ülkesinde bulunmaktadır. Bu nedenle kişisel verileriniz, barındırma hizmeti sağlayıcımıza ve gerektiğinde grup şirketimiz Dream Petroleum B.V.'ye (Hollanda), KVKK md. 9 uyarınca Kurul tarafından ilan edilen standart sözleşmeler imzalanarak yurt dışına aktarılmaktadır.
+
+## 5. Toplama Yöntemi {#kvkk-toplama}
+
+Kişisel verileriniz; Site üzerindeki iletişim ve doküman talep formları, bülten kayıt formu, e-posta yazışmaları ve zorunlu çerezler aracılığıyla elektronik ortamda, kısmen otomatik yollarla toplanmaktadır.
+
+## 6. Saklama Süreleri {#kvkk-saklama}
+
+Form talepleri 2 yıl; bülten kayıtları izninizi geri alana kadar; müşteri ve tedarikçi kayıtları ticari ilişkinin sona ermesinden itibaren 10 yıl saklanır. Süre sonunda veriler silinir, yok edilir veya anonim hale getirilir.
+
+## 7. KVKK md. 11 Kapsamındaki Haklarınız {#kvkk-haklar}
+
+Şirketimize başvurarak; kişisel verilerinizin işlenip işlenmediğini öğrenme, işlenmişse bilgi talep etme, işlenme amacını ve amaca uygun kullanılıp kullanılmadığını öğrenme, yurt içinde veya yurt dışında aktarıldığı üçüncü kişileri bilme, eksik veya yanlış işlenmişse düzeltilmesini, KVKK md. 7 şartları çerçevesinde silinmesini veya yok edilmesini ve bu işlemlerin aktarıldığı üçüncü kişilere bildirilmesini isteme, münhasıran otomatik sistemlerle analiz edilmesi sonucu aleyhinize bir sonuç çıkmasına itiraz etme ve kanuna aykırı işleme nedeniyle zarara uğramanız halinde zararın giderilmesini talep etme haklarına sahipsiniz.
+
+## 8. Başvuru {#kvkk-basvuru}
+
+Taleplerinizi, Veri Sorumlusuna Başvuru Usul ve Esasları Hakkında Tebliğ'e uygun olarak, kimliğinizi tespit edici bilgilerle birlikte yazılı olarak yukarıdaki adrese veya Şirkette kayıtlı e-posta adresinizden info@dreampetroleum.com adresine iletebilirsiniz. Başvurularınız en geç 30 gün içinde ücretsiz olarak sonuçlandırılır.

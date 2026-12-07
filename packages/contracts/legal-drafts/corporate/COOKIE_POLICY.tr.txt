@@ -1,0 +1,15 @@
+[[LEGAL-REVIEW: analitik — bu metin yalnız dreampetroleum.com'da Google Analytics 4 kapalı kaldıkça doğrudur (DP_GA4_MEASUREMENT_ID_CORPORATE boş); GA4 açılacaksa _ga/_ga_* çerezleri ve onay metne eklenmelidir]] Çerezler, bir internet sitesini ziyaret ettiğinizde tarayıcınıza kaydedilen küçük metin dosyalarıdır. dreampetroleum.com'da yalnızca Sitenin çalışması için zorunlu olan çerezler kullanılmaktadır. Analitik, reklam veya sosyal medya takip çerezi kullanılmamaktadır.
+
+Zorunlu çerezler, KVKK md. 5/2 kapsamında Sitenin işletilmesine ilişkin meşru menfaatimize ve talep ettiğiniz hizmetin sunulmasına dayanır; bu nedenle onayınız alınmadan kullanılır.
+
+Sitede kullanılan çerezler, amaçları ve süreleriyle birlikte aşağıdaki tabloda listelenmiştir.
+
+Çerezleri nasıl yönetebilirsiniz?
+
+Tarayıcınızın ayarlarından çerezleri silebilir veya engelleyebilirsiniz. Zorunlu çerezleri engellemeniz halinde Sitenin bazı bölümleri (ör. formlar) düzgün çalışmayabilir.
+
+İleride analitik veya pazarlama çerezi kullanılmaya başlanırsa, bu çerezler yalnızca açık rızanızla etkinleştirilecek ve bu politika güncellenecektir.
+
+Diğer sorularınız için KVKK Aydınlatma Metni'ni inceleyebilir veya info@dreampetroleum.com adresine yazabilirsiniz.
+
+Son güncelleme: [[LEGAL-REVIEW: yayın tarihi — yayın tarihini girin]]

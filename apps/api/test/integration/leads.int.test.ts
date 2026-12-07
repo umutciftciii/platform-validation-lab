@@ -3820,6 +3820,119 @@ describe("DP-221 contact form → CRM lead, source and staff notifications", () 
       ].sort(),
     );
   });
+
+  // LEGAL-FOOTER (2026-12-07, DP-223): company mailboxes next to staff users, per site; mailed
+  // only where DP_LEAD_NOTIFICATION_EXTERNAL=on. The CRM record never depends on it.
+  it("keeps company mailboxes on a site's list and mails them only where delivery is on", async () => {
+    await settle();
+    mailbox().clear();
+    const view = async () =>
+      LeadNotificationSettingsResponseSchema.parse((await settings(comManager)).body).sites.find(
+        (x) => x.site.id === COM,
+      )!;
+    let cur = await view();
+    expect((await settings(comManager)).body).toMatchObject({ externalDelivery: "off" });
+    // Outside the company's domains, or twice: refused before anything is stored.
+    expectError(
+      await save(comManager, COM, {
+        version: cur.version,
+        enabled: true,
+        recipientUserIds: [],
+        externalEmails: ["sales@example.com"],
+      }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(
+      await save(comManager, COM, {
+        version: cur.version,
+        enabled: true,
+        recipientUserIds: [],
+        externalEmails: ["info@dreampetroleum.com", "INFO@dreampetroleum.com"],
+      }),
+      400,
+      "VALIDATION_FAILED",
+    );
+    // Three company mailboxes (role addresses in the test), stored in lower case.
+    const corporate = [
+      "sales@dreampetroleum.com",
+      "sales@dreampetroleumbv.com",
+      "info@dreampetroleum.com",
+    ];
+    const saved = await save(comManager, COM, {
+      version: cur.version,
+      enabled: true,
+      recipientUserIds: [],
+      externalEmails: ["Sales@DreamPetroleum.com", corporate[1], corporate[2]],
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    cur = await view();
+    expect(cur.externalEmails).toEqual(corporate);
+    expect(cur.enabled).toBe(true);
+    expect((await lastAudit("leads.notification_settings_changed"))?.metadata).toMatchObject({
+      // The audit masks addresses like every e-mail it records.
+      externalAdded: [
+        "s***@dreampetroleum.com",
+        "s***@dreampetroleumbv.com",
+        "i***@dreampetroleum.com",
+      ],
+    });
+    // The database keeps the same rule.
+    await rejectsDb(
+      owner.leadNotificationSetting.update({
+        where: { siteId: COM },
+        data: { externalEmails: ["someone@example.com"], version: cur.version + 1 },
+      }),
+      /external_emails|check constraint/i,
+    );
+
+    // Delivery off (the default; local, DEV and staging): nobody is mailed, the lead is stored.
+    delete process.env["DP_LEAD_NOTIFICATION_EXTERNAL"];
+    expect((await send(contact({ email: "mailbox.off@firm.example" }), "com")).status).toBe(201);
+    expect(await sender().runOnce()).toMatchObject({ skipped: 1, sent: 0 });
+    const off = await notificationOf("mailbox.off@firm.example", COM);
+    expect(off.messages).toHaveLength(1);
+    expect(off.last).toMatchObject({ status: "SKIPPED", reason: "external_off" });
+    expect(mailbox().captured()).toHaveLength(0);
+
+    // Delivery on: one e-mail to the mailboxes and the staff on the list, each address once.
+    process.env["DP_LEAD_NOTIFICATION_EXTERNAL"] = "on";
+    try {
+      expect((await settings(comManager)).body).toMatchObject({ externalDelivery: "on" });
+      const both = await save(comManager, COM, {
+        version: cur.version,
+        enabled: true,
+        recipientUserIds: [comManager.userId],
+        externalEmails: corporate,
+      });
+      expect(both.status, JSON.stringify(both.body)).toBe(200);
+      expect((await send(contact({ email: "mailbox.on@firm.example" }), "com")).status).toBe(201);
+      expect(await sender().runOnce()).toMatchObject({ sent: 1, failed: 0 });
+      const mail = mailbox().captured()[0]!;
+      expect([...mail.to].sort()).toEqual([...corporate, "notify-com@staff.dp.test"].sort());
+      expect(`${mail.subject}\n${mail.text}`).not.toMatch(/mailbox\.on|Katherine|Orbital/i);
+      expect((await notificationOf("mailbox.on@firm.example", COM)).last).toMatchObject({
+        status: "SENT",
+        recipientCount: 4,
+      });
+      expect((await lastAudit("leads.notification_sent"))?.metadata).toMatchObject({
+        externalRecipientCount: 3,
+      });
+    } finally {
+      delete process.env["DP_LEAD_NOTIFICATION_EXTERNAL"];
+    }
+    // Switched off again; the list is kept.
+    cur = await view();
+    const offAgain = await save(comManager, COM, {
+      version: cur.version,
+      enabled: false,
+      recipientUserIds: [comManager.userId],
+      externalEmails: corporate,
+    });
+    expect(offAgain.status).toBe(200);
+    await settle();
+    mailbox().clear();
+  });
 });
 
 // DP-227 (owner brief "CRM CSV Export", 2026-11-19): the filtered lead list as a CSV file.

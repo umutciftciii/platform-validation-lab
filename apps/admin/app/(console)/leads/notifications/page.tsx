@@ -73,7 +73,7 @@ export default async function LeadNotificationsPage() {
       </div>
     );
   }
-  const { transport, sites } = res.data;
+  const { transport, externalDelivery, sites } = res.data;
   const note = transportNote(transport, t);
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -101,7 +101,7 @@ export default async function LeadNotificationsPage() {
           }
         >
           <div className="space-y-6">
-            <NotificationSettingsForm settings={s} />
+            <NotificationSettingsForm settings={s} externalDelivery={externalDelivery} />
             <div>
               <h3 className="mb-2 text-sm font-medium text-ink">
                 {t("leads.notifications.last30")}

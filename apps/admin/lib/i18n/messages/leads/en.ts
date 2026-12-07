@@ -38,6 +38,8 @@ export const leads = {
     disabled: "notifications are off for this site",
     no_recipients: "nobody on the list can read this site's leads",
     transport_off: "e-mail delivery is off in this environment",
+    external_off:
+      "only company mailboxes are on the list, and they are not e-mailed in this environment",
     smtp_auth: "the mail server refused our login",
     smtp_rejected: "the mail server refused the e-mail",
     smtp_deferred: "the mail server asked us to try later",
@@ -356,6 +358,17 @@ export const leads = {
       undo: "Undo changes",
       chooseOne: "Choose at least one person, or switch the e-mail off.",
       saved: "Saved. New messages and PDF requests follow these settings.",
+      mailboxes: "Company mailboxes",
+      noMailboxes: "No company mailbox on the list.",
+      mailboxLabel: "Company e-mail address (dreampetroleum.com or dreampetroleumbv.com)",
+      addMailbox: "Add mailbox",
+      remove: "Remove",
+      removeMailbox: "Remove {email}",
+      mailboxInvalid: "Enter an address on dreampetroleum.com or dreampetroleumbv.com.",
+      mailboxHint:
+        "Shared or personal company mailboxes get the same e-mail as staff: a note and a link to the lead, never the visitor's details.",
+      mailboxOff:
+        "This environment does not e-mail company mailboxes: they are kept on the list and receive the e-mail only where delivery to them is switched on (production).",
     },
   },
 } as const;

@@ -38,6 +38,8 @@ export const leads: Messages["leads"] = {
     disabled: "bu site için bildirimler kapalı",
     no_recipients: "listedeki hiç kimse bu sitenin taleplerini okuyamıyor",
     transport_off: "bu ortamda e-posta gönderimi kapalı",
+    external_off:
+      "listede yalnız şirket posta kutuları var ve bu ortamda onlara e-posta gönderilmiyor",
     smtp_auth: "posta sunucusu oturum açmamızı reddetti",
     smtp_rejected: "posta sunucusu e-postayı reddetti",
     smtp_deferred: "posta sunucusu daha sonra denememizi istedi",
@@ -347,6 +349,17 @@ export const leads: Messages["leads"] = {
       undo: "Değişiklikleri geri al",
       chooseOne: "En az bir kişi seçin veya e-postayı kapatın.",
       saved: "Kaydedildi. Yeni mesajlar ve PDF talepleri bu ayarlara göre işlenir.",
+      mailboxes: "Şirket posta kutuları",
+      noMailboxes: "Listede şirket posta kutusu yok.",
+      mailboxLabel: "Şirket e-posta adresi (dreampetroleum.com veya dreampetroleumbv.com)",
+      addMailbox: "Posta kutusu ekle",
+      remove: "Kaldır",
+      removeMailbox: "{email} adresini kaldır",
+      mailboxInvalid: "dreampetroleum.com veya dreampetroleumbv.com alan adında bir adres girin.",
+      mailboxHint:
+        "Ortak veya kişisel şirket posta kutuları personelle aynı e-postayı alır: bir bildirim ve lead bağlantısı; ziyaretçinin bilgileri asla gönderilmez.",
+      mailboxOff:
+        "Bu ortam şirket posta kutularına e-posta göndermez: adresler listede tutulur ve yalnız teslimin açık olduğu ortamda (production) e-posta alır.",
     },
   },
 };

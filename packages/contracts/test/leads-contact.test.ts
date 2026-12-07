@@ -84,3 +84,40 @@ describe("DP-151 contact form input", () => {
     expect(LEAD_CONTACT_NOTICE.final).toBe(false);
   });
 });
+
+// LEGAL-FOOTER (2026-12-07, DP-223): company mailboxes on the notification list.
+describe("LEGAL-FOOTER company mailboxes", () => {
+  it("accepts company domains only, in lower case, each once", async () => {
+    const { LeadNotificationSettingsInputSchema: S } = await import("../src/index.js");
+    const ok = S.parse({
+      version: 0,
+      enabled: true,
+      recipientUserIds: [],
+      externalEmails: [" Info@DreamPetroleumBV.com ", "sales@dreampetroleum.com"],
+    });
+    expect(ok.externalEmails).toEqual(["info@dreampetroleumbv.com", "sales@dreampetroleum.com"]);
+    expect(S.parse({ version: 0, enabled: false, recipientUserIds: [] }).externalEmails).toEqual(
+      [],
+    );
+    for (const bad of [
+      "sales@example.com",
+      "info@dreampetroleum.com.evil.example",
+      "x@sub.dreampetroleum.com",
+    ]) {
+      expect(
+        S.safeParse({ version: 0, enabled: false, recipientUserIds: [], externalEmails: [bad] })
+          .success,
+        bad,
+      ).toBe(false);
+    }
+    expect(
+      S.safeParse({
+        version: 0,
+        enabled: false,
+        recipientUserIds: [],
+        externalEmails: ["info@dreampetroleum.com", "INFO@dreampetroleum.com"],
+      }).success,
+    ).toBe(false);
+    expect(S.safeParse({ version: 0, enabled: true, recipientUserIds: [] }).success).toBe(false);
+  });
+});

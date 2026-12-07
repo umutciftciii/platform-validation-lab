@@ -81,6 +81,10 @@
 // create (quick actions, the masthead's "Write a page") follow the viewer's capabilities;
 // dashboard-en is recorded again with DP489_RECORD_EN=1 (only that file). The UI-1 recording it
 // replaces is kept in fixtures/ui1b-en, and test/ui1b-en-texts.test.ts allows only those changes.
+// LEGAL-FOOTER (DP-490): the BV footer editor gains the registration lines (KvK, BTW) and its social
+// note is reworded; the lead notification settings gain the company mailboxes. content-en and
+// leads-en are recorded again with LF_RECORD_EN=1 (only those files). The UI-1 recordings they
+// replace are kept in fixtures/lf-en, and test/lf-en-texts.test.ts allows only those changes.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -117,7 +121,8 @@ const RECORD =
   process.env["DP016_RECORD_EN"] === "1" ||
   process.env["A11_RECORD_EN"] === "1" ||
   process.env["UI1_RECORD_EN"] === "1" ||
-  process.env["DP489_RECORD_EN"] === "1";
+  process.env["DP489_RECORD_EN"] === "1" ||
+  process.env["LF_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

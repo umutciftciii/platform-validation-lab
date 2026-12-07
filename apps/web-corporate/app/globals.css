@@ -817,6 +817,16 @@
     margin: 0;
     padding: 0;
   }
+  /* FOOTER-REG: the network's icon before its name (decorative, current text colour). */
+  .footer-social-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .footer-social-icon {
+    flex: none;
+    opacity: 0.85;
+  }
   .site-footer address {
     display: flex;
     flex-direction: column;

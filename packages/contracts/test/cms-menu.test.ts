@@ -5,6 +5,7 @@ import {
   BV_FOOTER_KEY,
   BV_NAV_KEY,
   BvFooterMenuSchema,
+  CorporateFooterMenuSchema,
   BvFooterPublicSchema,
   BvNavMenuSchema,
   BvNavPublicSchema,
@@ -415,7 +416,9 @@ describe("admin checks and the reference conversion", () => {
     expect(cmsMenuKind(BV_FOOTER_KEY)).toBe("footer");
     expect(cmsMenuKind(CORPORATE_FOOTER_KEY)).toBe("footer");
     expect(cmsMenuSchema(CORPORATE_NAV_KEY)).toBe(BvNavMenuSchema);
-    expect(cmsMenuSchema(CORPORATE_FOOTER_KEY)).toBe(BvFooterMenuSchema);
+    // LEGAL-FOOTER: Corporate's footer is BV's schema with no registration lines (KvK/BTW are BV's).
+    expect(cmsMenuSchema(CORPORATE_FOOTER_KEY)).toBe(CorporateFooterMenuSchema);
+    expect(cmsMenuSchema(BV_FOOTER_KEY)).toBe(BvFooterMenuSchema);
     expect(CMS_SITE_MENU_KEYS.CORPORATE).toEqual({
       nav: CORPORATE_NAV_KEY,
       footer: CORPORATE_FOOTER_KEY,
@@ -476,5 +479,40 @@ describe("ML-7: links hidden in a language without a destination", () => {
       t.type === "path" ? t.path : t.type === "url" ? t.url : null,
     );
     expect(pub.cta).toEqual({ label: "Get in Touch", href: "/contact", newTab: false });
+  });
+});
+
+// FOOTER-REG (LEGAL-FOOTER 2026-12-07): the BV footer's company registration lines.
+describe("FOOTER-REG registration lines", () => {
+  const resolve = (t: MenuTarget) => menuTargetCheck(t, TARGETS).href;
+  const withLines = (lines: unknown) => ({ ...FOOTER_V1, registration: lines });
+  const KVK_BTW = [
+    { label: "KvK", value: "42118986" },
+    { label: "BTW", value: "NL869815246B01" },
+  ];
+
+  it("are optional, at most four, and reach the public shape", () => {
+    expect(BvFooterMenuSchema.parse(FOOTER_V1).registration).toEqual([]);
+    const f = BvFooterMenuSchema.parse(withLines(KVK_BTW));
+    expect(f.registration).toEqual(KVK_BTW);
+    expect(menuPublicFooter(f, resolve).registration).toEqual(KVK_BTW);
+    expect(BvFooterMenuSchema.safeParse(withLines([{ label: "KvK", value: " " }])).success).toBe(
+      false,
+    );
+    const five = Array.from({ length: MENU_LIMITS.registration + 1 }, () => KVK_BTW[0]);
+    expect(BvFooterMenuSchema.safeParse(withLines(five)).success).toBe(false);
+    // Public content of before FOOTER-REG (no registration) still reads.
+    const pub = menuPublicFooter(BvFooterMenuSchema.parse(FOOTER_V1), resolve);
+    const old: Partial<typeof pub> = { ...pub };
+    delete old.registration;
+    expect(BvFooterPublicSchema.parse(old).registration).toEqual([]);
+  });
+
+  it("belong to the BV footer only: the Corporate footer refuses them", () => {
+    expect(cmsMenuSchema(BV_FOOTER_KEY).safeParse(withLines(KVK_BTW)).success).toBe(true);
+    const corp = cmsMenuSchema(CORPORATE_FOOTER_KEY).safeParse(withLines(KVK_BTW));
+    expect(corp.success).toBe(false);
+    expect(corp.error?.issues[0]).toMatchObject({ path: ["registration"], message: "bv_only" });
+    expect(cmsMenuSchema(CORPORATE_FOOTER_KEY).safeParse(FOOTER_V1).success).toBe(true);
   });
 });

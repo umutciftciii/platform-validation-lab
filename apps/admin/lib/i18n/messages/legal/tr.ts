@@ -233,6 +233,8 @@ export const legal = {
       already_submitted: "Bu taslak zaten onay bekliyor.",
       legal_review_required:
         "Production yalnızca hukuki onayı kaydedilmiş metinleri yayımlar. Önce taslağı onaya gönderin.",
+      open_review_markers:
+        "Metinde hâlâ açık hukuki inceleme noktaları var ([[LEGAL-REVIEW: …]]). Önce her noktayı karara bağlayıp işaretini kaldırın; o zamana kadar metin onaylanamaz ve production'da asla yayımlanmaz.",
       is_current: "Bu sürüm zaten geçerli sürüm.",
       site_required: "Bu metin yalnızca site bazında vardır. Yukarıdaki kapsamdan bir site seçin.",
       not_published: "Yalnızca yayımlanmış bir sürüm geri yüklenebilir.",

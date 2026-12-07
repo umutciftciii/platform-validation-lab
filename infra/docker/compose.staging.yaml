@@ -249,6 +249,9 @@ services:
       DP_ADMIN_BASE_URL: https://${STAGING_HOST}:${STAGING_PORT_ADMIN:-8445}
       # Mail: Mailpit over STARTTLS. Never a real provider in this file (MAIL-1 / DP-224).
       DP_MAIL_TRANSPORT: smtp
+      # LEGAL-FOOTER: company mailboxes on the lead notification list are mailed only when "on"
+      # (production, owner decision); never in local, DEV or staging.
+      DP_LEAD_NOTIFICATION_EXTERNAL: "off"
       DP_MAIL_FROM: ${DP_MAIL_FROM:-Dream Petroleum Staging <no-reply@staging.dream-petroleum.test>}
       DP_SMTP_HOST: mailpit
       DP_SMTP_PORT: "1025"

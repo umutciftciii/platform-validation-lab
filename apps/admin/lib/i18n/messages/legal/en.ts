@@ -233,6 +233,8 @@ export const legal = {
       already_submitted: "This draft is already waiting for approval.",
       legal_review_required:
         "Production publishes only texts with a recorded legal approval. Send the draft for approval first.",
+      open_review_markers:
+        "The text still has open legal review points ([[LEGAL-REVIEW: …]]). Settle each point and remove its marker first; until then the text cannot be approved, and production never publishes it.",
       is_current: "This version is already the current one.",
       site_required: "This text exists only per site. Choose a site in the scope above.",
       not_published: "Only a published version can be restored.",

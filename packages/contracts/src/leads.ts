@@ -876,6 +876,30 @@ export const LEAD_NOTIFICATIONS_API = "/api/v1/admin/lead-notifications";
 export const LEAD_NOTIFICATION_RECIPIENTS_MAX = 10;
 
 /**
+ * LEGAL-FOOTER (2026-12-07, DP-223): company mailboxes may be on a site's list next to staff
+ * users, only on the company's own domains (the database checks the same rule). The e-mail
+ * carries no personal data (ADR-026 D6). Delivery to them needs DP_LEAD_NOTIFICATION_EXTERNAL=on
+ * in the API's environment; elsewhere (local, DEV, staging) they are listed but never mailed.
+ */
+export const LEAD_NOTIFICATION_EXTERNAL_DOMAINS = [
+  "dreampetroleum.com",
+  "dreampetroleumbv.com",
+] as const;
+export const LEAD_NOTIFICATION_EXTERNAL_MAX = 10;
+const EXTERNAL_EMAIL = /^[a-z0-9._%+-]+@(dreampetroleum\.com|dreampetroleumbv\.com)$/;
+export const LeadNotificationExternalEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .regex(EXTERNAL_EMAIL, { message: "company_domain" });
+/** Whether delivery to company mailboxes is switched on in this environment. */
+export const LeadNotificationExternalDeliverySchema = z.enum(["off", "on"]);
+export type LeadNotificationExternalDelivery = z.infer<
+  typeof LeadNotificationExternalDeliverySchema
+>;
+
+/**
  * Where e-mail goes in this environment (ADR-026 D5): `off` sends nothing (every notification
  * is SKIPPED), `capture` runs the whole path but hands the e-mail to an in-process sink that never
  * leaves the machine (local and DEV), `smtp` sends through the configured mail server (staging and
@@ -900,6 +924,8 @@ export const LeadNotificationSiteSettingsSchema = z.strictObject({
   recipients: z.array(LeadNotificationPersonSchema.extend({ eligible: z.boolean() })),
   /** Everyone who may be on the list now: active staff with lead:read on the site. */
   candidates: z.array(LeadNotificationPersonSchema),
+  /** LEGAL-FOOTER: company mailboxes on the list (lower case, company domains only). */
+  externalEmails: z.array(z.string()),
   /** Optimistic concurrency; 0 before the first save. */
   version: z.number().int().min(0),
   updatedAt: IsoDate.nullable(),
@@ -911,6 +937,8 @@ export type LeadNotificationSiteSettings = z.infer<typeof LeadNotificationSiteSe
 
 export const LeadNotificationSettingsResponseSchema = z.strictObject({
   transport: MailTransportSchema,
+  /** LEGAL-FOOTER: whether company mailboxes are mailed here (DP_LEAD_NOTIFICATION_EXTERNAL). */
+  externalDelivery: LeadNotificationExternalDeliverySchema,
   /** Sites where the caller manages leads (lead:manage). */
   sites: z.array(LeadNotificationSiteSettingsSchema),
 });
@@ -924,13 +952,22 @@ export const LeadNotificationSettingsInputSchema = z
     version: z.number().int().min(0),
     enabled: z.boolean(),
     recipientUserIds: z.array(UuidSchema).max(LEAD_NOTIFICATION_RECIPIENTS_MAX),
+    /** LEGAL-FOOTER: company mailboxes; absent = none. */
+    externalEmails: z
+      .array(LeadNotificationExternalEmailSchema)
+      .max(LEAD_NOTIFICATION_EXTERNAL_MAX)
+      .default([]),
   })
   .refine(
     (v) =>
       new Set(v.recipientUserIds.map((id) => id.toLowerCase())).size === v.recipientUserIds.length,
     { message: "duplicate recipient", path: ["recipientUserIds"] },
   )
-  .refine((v) => !v.enabled || v.recipientUserIds.length > 0, {
+  .refine((v) => new Set(v.externalEmails).size === v.externalEmails.length, {
+    message: "duplicate recipient",
+    path: ["externalEmails"],
+  })
+  .refine((v) => !v.enabled || v.recipientUserIds.length + v.externalEmails.length > 0, {
     message: "an enabled notification needs at least one recipient",
     path: ["recipientUserIds"],
   });

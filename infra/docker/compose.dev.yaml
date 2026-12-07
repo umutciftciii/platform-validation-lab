@@ -226,6 +226,9 @@ services:
       # DP-221 (ADR-026 D5): contact-form notification e-mails stay inside the API (capture);
       # a local stack can never send real e-mail (the API refuses smtp with DP_DEPLOY_ENV=local).
       DP_MAIL_TRANSPORT: capture
+      # LEGAL-FOOTER: company mailboxes on the lead notification list are mailed only when "on"
+      # (production, owner decision); never in local, DEV or staging.
+      DP_LEAD_NOTIFICATION_EXTERNAL: "off"
       # CRM-6 / CRM R3 (DP-353, ADR-032 D15/D18): the e-mail integration's operator layer, passed
       # through from .env (see .env.example). God Mode (the system owner's email_tracking switch)
       # turns the module on or off; these only say how providers are reached. Unset: transport

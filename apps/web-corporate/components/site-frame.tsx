@@ -11,7 +11,7 @@
  */
 import type { ReactNode } from "react";
 
-import { CookieConsent, CookieSettingsButton } from "@dream/ui";
+import { CookieConsent, CookieSettingsButton, SocialIcon } from "@dream/ui";
 import { SiteHeader, type HeaderLabels } from "@/components/site-header";
 import type { NavLink, SiteFooter, SiteNav } from "@/lib/cms";
 import { cookiePolicyHref, cookieSettings, ga4Id } from "@/lib/cookie-settings";
@@ -114,9 +114,15 @@ function Footer({
           <div>
             <h2 className="footer-title">{t.footer.social}</h2>
             <ul className="footer-list">
-              {footer.social.map((s) => (
-                <li key={s.href}>
-                  <a href={s.href} target="_blank" rel="noopener noreferrer">
+              {footer.social.map((s, i) => (
+                <li key={`${i}-${s.href}`}>
+                  <a
+                    href={s.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="footer-social-link"
+                  >
+                    <SocialIcon network={s.network} className="footer-social-icon" />
                     {s.label}
                     <span className="sr-only"> {t.newTab}</span>
                   </a>
