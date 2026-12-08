@@ -16,8 +16,12 @@ export class AdminSeoController {
   overview(
     @Ctx() ctx: RequestContext,
     @Param("siteId") siteId: string,
-    @Query("part") part: unknown,
+    @Query() query: Record<string, unknown>,
   ): Promise<SeoOverviewResponse> {
-    return this.seo.overview(ctx, siteId, part === "settings" ? "settings" : "all");
+    // UX-SCALE-3 (DP-506): `page` or `pageSize` asks for the server-paged list.
+    if (query["page"] !== undefined || query["pageSize"] !== undefined) {
+      return this.seo.overviewPaged(ctx, siteId, query);
+    }
+    return this.seo.overview(ctx, siteId, query["part"] === "settings" ? "settings" : "all");
   }
 }

@@ -234,7 +234,10 @@ const page = async (
   reads.set(ADMIN_CRM_EMAIL_API, overview);
   reads.set(`${ADMIN_CRM_EMAIL_API}/folders/inbox`, { items: [], nextCursor: null });
   reads.set(`${ADMIN_CRM_EMAIL_API}/folders/sent`, SENT);
-  reads.set(`${ADMIN_CRM_EMAIL_API}/outbox`, {
+  // UX-SCALE-3 (DP-506): the outbox reads one page from the server.
+  reads.set(`${ADMIN_CRM_EMAIL_API}/outbox?page=1&pageSize=25`, {
+    pagination: { page: 1, pageSize: 25, total: 2, totalPages: 1 },
+    failed: 1,
     items: [
       outbound(),
       outbound({
@@ -282,6 +285,35 @@ describe("CRM R3 the e-mail page", () => {
     expect(out).toContain("Send again");
     expect(out).toContain(`href="/crm/email/messages/${MSG}"`);
     expect(out).toContain("1 attempt");
+    expect(out).toContain("2 sends · 1 failed");
+    expect(out).toContain("1–2 of 2");
+  });
+
+  it("UX-SCALE-3: pages the sends on the server; a failed one is counted on every page", async () => {
+    await page("outbox");
+    reads.set(`${ADMIN_CRM_EMAIL_API}/outbox?page=3&pageSize=50`, {
+      pagination: { page: 3, pageSize: 50, total: 1210, totalPages: 25 },
+      failed: 7,
+      items: [outbound({ id: OUT2, status: "SENT", lastErrorCode: null, retryable: false })],
+    });
+    const out = html(
+      await VIEWS.outbox({
+        searchParams: Promise.resolve({ page: "3", pageSize: "50" }),
+      } as never),
+      "en",
+    );
+    expect(out).toContain("1210 sends · 7 failed");
+    expect(out).toContain("101–150 of 1210");
+    expect(out).toContain('href="/crm/email/outbox?page=4&amp;pageSize=50"');
+    expect(out).toContain('href="/crm/email/outbox?pageSize=50"');
+    await page("outbox", OVERVIEW, "tr");
+    const tr = html(
+      await VIEWS.outbox({
+        searchParams: Promise.resolve({ page: "3", pageSize: "50" }),
+      } as never),
+      "tr",
+    );
+    expect(tr).toContain("gönderilemedi");
   });
 
   it("tells a misconfigured deployment apart from the module switch (variable names, no values)", async () => {

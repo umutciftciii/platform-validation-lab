@@ -55,14 +55,22 @@ function texts(html: string): string[] {
 
 /**
  * Where the UI-1 recording of a file is now (DP-489 recorded dashboard-en again, LEGAL-FOOTER
- * content-en and leads-en).
+ * content-en and leads-en, UX-SCALE-3 the brand, company review and SEO lists).
  */
+const UXS3 = new Set([
+  "catalog-pages-render",
+  "company-review-en",
+  "company-review-render",
+  "seo-en",
+]);
 const UI1 = (file: string) =>
   file === "dashboard-en"
     ? "ui1b-en"
     : file === "content-en" || file === "leads-en"
       ? "lf-en"
-      : "catalog-en";
+      : UXS3.has(file)
+        ? "uxs3-en"
+        : "catalog-en";
 
 const FILES = readdirSync(path.join(FIXTURES, "ui1-en"))
   .filter((f) => f.endsWith(".json.gz"))

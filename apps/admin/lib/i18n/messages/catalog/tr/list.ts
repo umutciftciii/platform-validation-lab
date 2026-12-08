@@ -94,6 +94,18 @@ export const list: Messages["catalog"]["list"] = {
     panelTitle: "Karar bekleyenler",
     inReview: "İncelemede: {n}",
     inReviewFollowOnly: "İncelemede: {n} · takip edebilirsiniz, karar veremezsiniz",
+    /** UX-SCALE-3 (DP-506): sayfalanan kuyruk. */
+    matching: {
+      one: "Aramayla {count} ürün eşleşiyor",
+      other: "Aramayla {count} ürün eşleşiyor",
+    },
+    searchLabel: "İnceleme kuyruğunda ara",
+    search: "Ara",
+    searchPlaceholder: "Ürün kodu veya ürün adı",
+    apply: "Uygula",
+    clear: "Aramayı temizle",
+    noMatch: "Bu aramayla eşleşen incelemedeki ürün yok.",
+    pagerLabel: "İnceleme kuyruğunun sayfaları",
     error: {
       title: "İnceleme kuyruğu yüklenemedi",
       forbidden: "Rolleriniz ürünleri okuma yetkisi içermiyor.",

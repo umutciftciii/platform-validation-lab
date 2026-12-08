@@ -29,6 +29,8 @@
  */
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  ReviewQueueQuerySchema,
+  listWindow,
   ApproveRequestSchema,
   ProposalReviewDataSchema,
   checkPublication,
@@ -458,22 +460,41 @@ export class WorkflowService {
     };
   }
 
-  /** Masters waiting for a review decision, oldest submission first. */
-  async queue(ctx: RequestContext): Promise<ReviewQueueResponse> {
+  /**
+   * Masters waiting for a review decision, oldest submission first. UX-SCALE-3 (DP-506): with a
+   * paging query, one page of them (searched by SKU or name) with its pagination.
+   */
+  async queue(
+    ctx: RequestContext,
+    rawQuery: Record<string, unknown> | null = null,
+  ): Promise<ReviewQueueResponse> {
     const a = await this.access.begin(ctx);
     const actor = actorWith(await a.actorMask());
     await requireMasterRead(a, { type: "product", id: null });
+    const query = rawQuery ? parseBody(ReviewQueueQuerySchema, rawQuery) : null;
     const db = a.db({ siteIds: [], includePlatform: true });
     const where = { status: "IN_REVIEW" as const };
-    const [total, rows] = await Promise.all([
+    const matching = query?.q
+      ? {
+          ...where,
+          OR: [
+            { code: { contains: query.q, mode: "insensitive" as const } },
+            { name: { contains: query.q, mode: "insensitive" as const } },
+          ],
+        }
+      : where;
+    const [total, found] = await Promise.all([
       db.product.count({ where }),
-      db.product.findMany({
-        where,
-        orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
-        take: 100,
-        include: { submittedBy: USER },
-      }),
+      matching === where ? null : db.product.count({ where: matching }),
     ]);
+    const win = query ? listWindow(found ?? total, query.page, query.pageSize) : null;
+    const rows = await db.product.findMany({
+      where: matching,
+      orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
+      skip: win?.skip ?? 0,
+      take: query?.pageSize ?? 100,
+      include: { submittedBy: USER },
+    });
     const ids = rows.map((r) => r.id);
     const [content, submissions] = await Promise.all([
       loadContent(db, ids),
@@ -488,6 +509,7 @@ export class WorkflowService {
     return {
       total,
       canApprove: a.allows(APPROVE, PLATFORM),
+      ...(win ? { pagination: win.pagination } : {}),
       items: rows.map((r) => {
         const { validation } = content.of(r.id);
         const block = reviewBlock(a, r);

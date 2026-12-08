@@ -72,6 +72,25 @@ export const seo = {
       changesNotPublished: "Changes not published",
       live: "Live",
       inSitemap: "In sitemap",
+      /** UX-SCALE-3 (DP-506): the server-paged list. */
+      matching: {
+        one: "{count} address matches the search and filter",
+        other: "{count} addresses match the search and filter",
+      },
+      filterCount: "{label} ({count})",
+      searchLabel: "Search the addresses",
+      search: "Search",
+      searchPlaceholder: "Name, address or SEO title",
+      sort: "Sort",
+      sorts: {
+        default: "Pages first, by address",
+        name: "Name (A–Z)",
+        path: "Address (A–Z)",
+      },
+      apply: "Apply",
+      clear: "Clear search",
+      noMatch: "No address matches this search. Change it or clear it.",
+      pagerLabel: "Pages of the SEO list",
     },
     filters: {
       all: "All",

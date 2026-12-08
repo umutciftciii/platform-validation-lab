@@ -25,6 +25,7 @@ import { DP016_CHANGED, dp016Added } from "./support/dp016-texts";
 import { LF_CHANGED, lfAdded } from "./support/lf-texts";
 import { lsrAdded } from "./support/lsr-texts";
 import { UXS1_ADDED_KEYS, uxs1Added } from "./support/uxs1-texts";
+import { UXS3_ADDED_KEYS, uxs3Added } from "./support/uxs3-texts";
 import { UXS2_ADDED_KEYS, uxs2Added } from "./support/uxs2-texts";
 import { mediaFinalAdded } from "./support/media-final-texts";
 import { dp039Added } from "./support/dp039-texts";
@@ -185,6 +186,15 @@ describe("UX-SCALE-1: the server-paged content list", () => {
     const now = leaves(en as unknown as Tree);
     expect(Object.keys(before).filter(uxs1Added)).toEqual([]);
     expect(Object.keys(now).filter(uxs1Added).sort()).toEqual([...UXS1_ADDED_KEYS].sort());
+  });
+});
+
+describe("UX-SCALE-3: the server-paged lists (DP-506)", () => {
+  it("adds the lists' filters, sort choices, totals and pager labels only", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    expect(Object.keys(before).filter(uxs3Added)).toEqual([]);
+    expect(Object.keys(now).filter(uxs3Added).sort()).toEqual([...UXS3_ADDED_KEYS].sort());
   });
 });
 
@@ -432,7 +442,8 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !lfAdded(k) &&
           !lsrAdded(k) &&
           !uxs1Added(k) &&
-          !uxs2Added(k),
+          !uxs2Added(k) &&
+          !uxs3Added(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

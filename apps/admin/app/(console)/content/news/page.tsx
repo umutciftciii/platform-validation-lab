@@ -1,21 +1,35 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
+  CMS_LIST_STATUSES,
   CmsContextResponseSchema,
-  CMS_NEWS_INDEX_KEYS,
   CmsPageListResponseSchema,
-  cmsIsArticle,
-  type CmsPageSummary,
+  type CmsListStatus,
 } from "@dream/contracts";
 import { ContentTabs } from "../../../../components/cms/content-tabs";
 import { LanguageTabs } from "../../../../components/cms/language-tabs";
 import { pickCmsSite, publicationState } from "../../../../components/cms/parts";
-import { PageHeader, SiteSwitcher } from "../../../../components/catalog/parts";
+import { FIELD, PageHeader, SiteSwitcher } from "../../../../components/catalog/parts";
 import { Icon } from "../../../../components/icons";
-import { buttonStyles, EmptyState, ErrorState, Panel, StatusPill } from "../../../../components/ui";
+import { ListPager } from "../../../../components/list-pager";
+import {
+  buttonStyles,
+  cx,
+  EmptyState,
+  ErrorState,
+  Panel,
+  StatusPill,
+} from "../../../../components/ui";
 import { ADMIN_TIME_ZONE, INTL_LOCALE } from "../../../../lib/i18n/config";
 import { dateTimeFormat } from "../../../../lib/i18n/format";
 import { getAdminLocale, getTranslator } from "../../../../lib/i18n/server";
+import {
+  readChoice,
+  readPage,
+  readPageSize,
+  readSearch,
+  type ListPageSize,
+} from "../../../../lib/list-paging";
 import { serverRead } from "../../../../lib/server-api";
 import { requireStaffSession } from "../../../../lib/server-session";
 
@@ -34,16 +48,35 @@ const DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   timeZone: ADMIN_TIME_ZONE,
 };
 
-/** Newest activity first: the last publication, else the last save. */
-function sortKey(p: CmsPageSummary): string {
-  return p.publication?.publishedAt && p.publication.publishedAt > p.updatedAt
-    ? p.publication.publishedAt
-    : p.updatedAt;
+/** UX-SCALE-3 (DP-506): the sorts of the article list (newest change first by default). */
+const NEWS_SORTS = ["updated_desc", "updated_asc", "title"] as const;
+type NewsSort = (typeof NEWS_SORTS)[number];
+
+/** UX-SCALE-3 (DP-506): the list state kept in the address. */
+interface ListState {
+  q: string;
+  status: CmsListStatus | undefined;
+  sort: NewsSort;
+  page: number;
+  pageSize: ListPageSize;
+}
+
+function listHref(sp: string, locale: string | null, f: ListState): string {
+  const q = new URLSearchParams({ site: sp });
+  if (locale) q.set("locale", locale);
+  if (f.q) q.set("q", f.q);
+  if (f.status) q.set("status", f.status);
+  if (f.sort !== "updated_desc") q.set("sort", f.sort);
+  if (f.pageSize !== 25) q.set("pageSize", String(f.pageSize));
+  if (f.page > 1) q.set("page", String(f.page));
+  return `/content/news?${q.toString()}`;
 }
 
 /**
  * DP-020: the news articles of one site (TEMPLATE pages with the article template at
  * /news/<slug>). The same draft, preview and publication model as every CMS page.
+ * UX-SCALE-3 (DP-506): one page of articles from the paged API (`type=article`): search,
+ * publication filter, sort and pages on the server, state in the address.
  */
 export default async function NewsListPage({ searchParams }: PageProps<"/content/news">) {
   await requireStaffSession();
@@ -71,18 +104,37 @@ export default async function NewsListPage({ searchParams }: PageProps<"/content
   const defaultLocale = site.locales.find((l) => l.isDefault)?.locale ?? site.locale;
   const wanted = typeof params["locale"] === "string" ? params["locale"] : defaultLocale;
   const locale = site.locales.some((l) => l.locale === wanted) ? wanted : defaultLocale;
+  const isDefault = locale === defaultLocale;
+  const state: ListState = {
+    q: readSearch(params),
+    status: readChoice(params, "status", CMS_LIST_STATUSES),
+    sort: readChoice(params, "sort", NEWS_SORTS, "updated_desc"),
+    page: readPage(params),
+    pageSize: readPageSize(params),
+  };
+  const filtered = Boolean(state.q || state.status);
+  const localeParam = isDefault ? null : locale;
+  const hrefFor = (f: Partial<ListState>) => listHref(sp, localeParam, { ...state, ...f });
+  const apiQuery = new URLSearchParams({
+    type: "article",
+    sort: state.sort,
+    page: String(state.page),
+    pageSize: String(state.pageSize),
+  });
+  if (!isDefault) apiQuery.set("locale", locale);
+  if (state.q) apiQuery.set("q", state.q);
+  if (state.status) apiQuery.set("status", state.status);
   const list = await serverRead(
-    `${CMS}/sites/${site.id}/pages${locale === defaultLocale ? "" : `?locale=${encodeURIComponent(locale)}`}`,
+    `${CMS}/sites/${site.id}/pages?${apiQuery.toString()}`,
     CmsPageListResponseSchema,
   );
-  const articles = list.ok
-    ? list.data.items.filter(cmsIsArticle).sort((a, b) => sortKey(b).localeCompare(sortKey(a)))
-    : [];
+  const articles = list.ok ? list.data.items : [];
+  const pagination = list.ok ? list.data.pagination : undefined;
+  const total = pagination?.total ?? articles.length;
   const newHref = `/content/news/new?site=${sp}`;
   // DP-153: the heading of the site's news list is a designed page (bv.news-index; COM-3:
-  // corporate.news-index on the corporate site).
-  const headingKey = CMS_NEWS_INDEX_KEYS[site.key];
-  const heading = list.ok ? list.data.items.find((p) => p.templateKey === headingKey) : undefined;
+  // corporate.news-index on the corporate site); the paged API answers it as `newsIndex`.
+  const heading = list.ok ? (list.data.newsIndex ?? undefined) : undefined;
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -157,16 +209,87 @@ export default async function NewsListPage({ searchParams }: PageProps<"/content
         id="news-articles"
         title={t("content.pages.news.panelTitle")}
         description={
-          list.ok ? t("content.pages.news.count", { count: articles.length }) : undefined
+          list.ok
+            ? filtered
+              ? t("content.pages.news.countFiltered", { count: total })
+              : t("content.pages.news.count", { count: total })
+            : undefined
         }
-        bodyClassName="px-0! pb-2! pt-3!"
+        bodyClassName="px-0! pb-3! pt-3!"
       >
+        <form
+          method="get"
+          action="/content/news"
+          role="search"
+          aria-label={t("content.pages.news.filters.label")}
+          className="grid grid-cols-1 gap-3 border-b border-line px-5 pb-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))_auto]"
+        >
+          <input type="hidden" name="site" value={sp} />
+          {localeParam ? <input type="hidden" name="locale" value={localeParam} /> : null}
+          {state.pageSize !== 25 ? (
+            <input type="hidden" name="pageSize" value={state.pageSize} />
+          ) : null}
+          <label className="relative block sm:col-span-2 lg:col-span-1">
+            <span className="sr-only">{t("content.pages.news.filters.search")}</span>
+            <Icon
+              name="search"
+              size={17}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
+            />
+            <input
+              type="search"
+              name="q"
+              defaultValue={state.q}
+              maxLength={100}
+              placeholder={t("content.pages.news.filters.searchPlaceholder")}
+              className={cx(FIELD, "pl-9")}
+            />
+          </label>
+          <label>
+            <span className="sr-only">{t("content.pages.news.filters.status")}</span>
+            <select name="status" defaultValue={state.status ?? ""} className={FIELD}>
+              <option value="">{t("content.pages.news.filters.statusAll")}</option>
+              <option value="draft">{t("content.pages.news.filters.statusDraft")}</option>
+              <option value="published">{t("content.pages.news.filters.statusPublished")}</option>
+              <option value="unpublished">
+                {t("content.pages.news.filters.statusUnpublished")}
+              </option>
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">{t("content.pages.news.filters.sort")}</span>
+            <select name="sort" defaultValue={state.sort} className={FIELD}>
+              <option value="updated_desc">
+                {t("content.pages.news.filters.sortUpdatedDesc")}
+              </option>
+              <option value="updated_asc">{t("content.pages.news.filters.sortUpdatedAsc")}</option>
+              <option value="title">{t("content.pages.news.filters.sortTitle")}</option>
+            </select>
+          </label>
+          <div className="flex items-center gap-3">
+            <button type="submit" className={cx(buttonStyles.primary, "shrink-0")}>
+              {t("content.pages.news.filters.apply")}
+            </button>
+            {filtered ? (
+              <Link
+                href={hrefFor({ q: "", status: undefined, page: 1 })}
+                className="whitespace-nowrap text-sm font-medium text-petrol-strong hover:underline"
+              >
+                {t("content.pages.news.filters.clear")}
+              </Link>
+            ) : null}
+          </div>
+        </form>
         {!list.ok ? (
           <ErrorState title={t("content.pages.news.loadError")}>
             {list.status === 403
               ? t("content.pages.shared.forbidden")
               : t("content.pages.shared.tryAgain")}
           </ErrorState>
+        ) : articles.length === 0 && filtered ? (
+          <EmptyState icon="search" title={t("content.pages.news.noMatchTitle")}>
+            {t("content.pages.news.noMatchBody")}
+          </EmptyState>
         ) : articles.length === 0 ? (
           <EmptyState
             icon="content"
@@ -179,7 +302,7 @@ export default async function NewsListPage({ searchParams }: PageProps<"/content
           </EmptyState>
         ) : (
           <ul
-            className="divide-y divide-line border-t border-line"
+            className="divide-y divide-line"
             aria-label={t("content.pages.news.listLabel", { site: site.name })}
           >
             {articles.map((p) => {
@@ -216,6 +339,14 @@ export default async function NewsListPage({ searchParams }: PageProps<"/content
             })}
           </ul>
         )}
+        {pagination && pagination.total > 0 ? (
+          <ListPager
+            pagination={pagination}
+            hrefFor={(page, pageSize) => hrefFor({ page, pageSize })}
+            t={t}
+            label={t("content.pages.news.pagerLabel")}
+          />
+        ) : null}
       </Panel>
     </div>
   );

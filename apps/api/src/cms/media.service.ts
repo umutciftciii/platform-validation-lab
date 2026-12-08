@@ -42,11 +42,13 @@ import {
   CMS_MEDIA_PER_SITE_MAX,
   CmsMediaDeleteRequestSchema,
   CmsMediaListKindSchema,
+  CmsMediaListQuerySchema,
   CmsMediaUpdateRequestSchema,
   MEDIA_REPLACES_HEADER,
   UPLOAD_FILENAME_HEADER,
   cmsMediaRef,
   cmsMediaSrc,
+  listWindow,
   type CmsMediaFileVariant,
   type CmsMediaItem,
   type CmsMediaKind,
@@ -158,6 +160,14 @@ export function uuidV7(now: number = Date.now()): string {
 }
 
 /** The newest version of each family among `rows` (by family id). */
+/** Lower case without accents, for the library search (UX-SCALE-3). */
+function foldText(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase();
+}
+
 export function latestByFamily<T extends { familyId: string; fileVersion: number }>(
   rows: readonly T[],
 ): Map<string, T> {
@@ -435,6 +445,82 @@ export class CmsMediaService {
         CmsMediaService.toItem(a, r, counts.get(r.id) ?? 0, r, live.has(r.id)),
       ),
       canManage: a.allows(MANAGE, { scope: "site", siteId }),
+    };
+  }
+
+  /**
+   * UX-SCALE-3 (DP-506): one page of the library. The newest version of each family is picked from
+   * light rows (no file data), then searched (title, alternative text, file name; case and
+   * accents ignored), filtered by kind and sorted with a stable tie-break; usage and live state
+   * are read for the page's items only.
+   */
+  async listPaged(
+    ctx: RequestContext,
+    rawSiteId: unknown,
+    rawQuery: Record<string, unknown>,
+  ): Promise<CmsMediaListResponse> {
+    const a = await this.access.begin(ctx);
+    const siteId = await CmsMediaService.requireSite(a, READ, rawSiteId);
+    const query = parseBody(CmsMediaListQuerySchema, rawQuery);
+    const db = a.db({ siteIds: [siteId], includePlatform: false });
+    const light = await db.cmsMedia.findMany({
+      select: {
+        id: true,
+        kind: true,
+        familyId: true,
+        fileVersion: true,
+        title: true,
+        altText: true,
+        originalFilename: true,
+        createdAt: true,
+      },
+    });
+    const latest = latestByFamily(light);
+    const needle = foldText(query.q ?? "");
+    const searched = light.filter(
+      (r) =>
+        latest.get(r.familyId)?.id === r.id &&
+        (!needle ||
+          [r.title, r.altText ?? "", r.originalFilename].some((v) => foldText(v).includes(needle))),
+    );
+    const counts = {
+      all: searched.length,
+      image: searched.filter((r) => r.kind === "IMAGE").length,
+      animation: searched.filter((r) => r.kind === "ANIMATION").length,
+    };
+    const shown = query.kind
+      ? searched.filter((r) => (query.kind === "animation") === (r.kind === "ANIMATION"))
+      : searched;
+    const byId = (x: { id: string }, y: { id: string }) => (x.id < y.id ? 1 : x.id > y.id ? -1 : 0);
+    shown.sort((x, y) => {
+      if (query.sort === "title") {
+        const tx = foldText(x.title);
+        const ty = foldText(y.title);
+        return tx < ty ? -1 : tx > ty ? 1 : byId(x, y);
+      }
+      const d = x.createdAt.getTime() - y.createdAt.getTime();
+      return (query.sort === "oldest" ? d : -d) || byId(x, y);
+    });
+    const win = listWindow(shown.length, query.page, query.pageSize);
+    const ids = shown.slice(win.skip, win.skip + query.pageSize).map((r) => r.id);
+    const [rows, usage, live] = await Promise.all([
+      ids.length
+        ? (db.cmsMedia.findMany({ where: { id: { in: ids } }, select: ROW_SELECT }) as Promise<
+            MediaRow[]
+          >)
+        : Promise.resolve([] as MediaRow[]),
+      CmsMediaService.usageCounts(db, ids),
+      liveMediaIds(db, siteId, ids),
+    ]);
+    const rowOf = new Map(rows.map((r) => [r.id, r]));
+    return {
+      items: ids.flatMap((id) => {
+        const r = rowOf.get(id);
+        return r ? [CmsMediaService.toItem(a, r, usage.get(r.id) ?? 0, r, live.has(r.id))] : [];
+      }),
+      canManage: a.allows(MANAGE, { scope: "site", siteId }),
+      pagination: win.pagination,
+      counts,
     };
   }
 

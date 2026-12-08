@@ -14,6 +14,8 @@ import { Inject, Injectable } from "@nestjs/common";
 import {
   GLOBAL_SEARCH_LIMIT,
   GlobalBrandCreateRequestSchema,
+  GlobalBrandListQuerySchema,
+  listWindow,
   GlobalBrandUpdateRequestSchema,
   globalNameKey,
   GlobalProductCreateRequestSchema,
@@ -121,6 +123,10 @@ export class GlobalCatalogService {
   ): Promise<GlobalBrandListResponse> {
     const a = await this.access.begin(ctx);
     await requireMasterRead(a, { type: "global_brand", id: null });
+    // UX-SCALE-3 (DP-506): with `page` or `pageSize` one page of the whole list.
+    if (query["page"] !== undefined || query["pageSize"] !== undefined) {
+      return GlobalCatalogService.brandPage(a, query);
+    }
     const q = searchText(query["q"]);
     const rows = (await GlobalCatalogService.db(a).globalBrand.findMany({
       where: {
@@ -139,6 +145,65 @@ export class GlobalCatalogService {
       take: GLOBAL_SEARCH_LIMIT,
     })) as BrandRow[];
     return { items: rows.map(toBrand), canEdit: a.allows(MASTER, PLATFORM) };
+  }
+
+  /**
+   * UX-SCALE-3 (DP-506): one page of the brands — searched (name, manufacturer), filtered by state
+   * and sorted in the database, with the total and the active/archived counts of the search. A
+   * page past the end answers the last page. Same authorization as listBrands.
+   */
+  private static async brandPage(
+    a: StaffAccess,
+    rawQuery: Record<string, unknown>,
+  ): Promise<GlobalBrandListResponse> {
+    const query = parseBody(GlobalBrandListQuerySchema, rawQuery);
+    const db = GlobalCatalogService.db(a);
+    const q = searchText(query.q);
+    const search = q
+      ? {
+          OR: [
+            { name: { contains: q, mode: "insensitive" as const } },
+            { manufacturer: { contains: q, mode: "insensitive" as const } },
+          ],
+        }
+      : {};
+    const state =
+      query.state === "active"
+        ? { status: "ACTIVE" as const }
+        : query.state === "archived"
+          ? { status: "ARCHIVED" as const }
+          : {};
+    const where = { ...search, ...state };
+    const [byStatus, total] = await Promise.all([
+      db.globalBrand.groupBy({ by: ["status"], where: search, _count: { _all: true } }),
+      db.globalBrand.count({ where }),
+    ]);
+    const counted = (s: "ACTIVE" | "ARCHIVED") =>
+      byStatus.find((r) => r.status === s)?._count._all ?? 0;
+    const win = listWindow(total, query.page, query.pageSize);
+    const orderBy =
+      query.sort === "updated_desc"
+        ? [{ updatedAt: "desc" as const }, { id: "desc" as const }]
+        : query.sort === "products_desc"
+          ? [
+              { products: { _count: "desc" as const } },
+              { nameKey: "asc" as const },
+              { id: "asc" as const },
+            ]
+          : [{ status: "asc" as const }, { nameKey: "asc" as const }, { id: "asc" as const }];
+    const rows = (await db.globalBrand.findMany({
+      where,
+      include: { _count: { select: { products: true } } },
+      orderBy,
+      skip: win.skip,
+      take: query.pageSize,
+    })) as BrandRow[];
+    return {
+      items: rows.map(toBrand),
+      canEdit: a.allows(MASTER, PLATFORM),
+      pagination: win.pagination,
+      counts: { active: counted("ACTIVE"), archived: counted("ARCHIVED") },
+    };
   }
 
   private static async brand(db: Db, id: string): Promise<GlobalBrand> {

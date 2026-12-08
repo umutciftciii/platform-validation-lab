@@ -215,12 +215,25 @@ describe("client messages and helpers", () => {
 const render = async (query: Record<string, string> = {}) =>
   renderToStaticMarkup(await MediaPage({ searchParams: Promise.resolve(query) } as never));
 
+const PAGE1 = "sort=newest&page=1&pageSize=25";
+
 describe("the media library screen", () => {
   beforeEach(() => {
     reads.clear();
     reads.set(`${CMS}/context`, { sites: [site("BV"), site("CORPORATE")] });
-    reads.set(`${CMS}/sites/${BV}/media`, { items: [item(), ANIMATION], canManage: true });
-    reads.set(`${CMS}/sites/${COM}/media`, { items: [], canManage: false });
+    // UX-SCALE-3 (DP-506): the screen reads one page of the library.
+    reads.set(`${CMS}/sites/${BV}/media?${PAGE1}`, {
+      items: [item(), ANIMATION],
+      canManage: true,
+      pagination: { page: 1, pageSize: 25, total: 2, totalPages: 1 },
+      counts: { all: 2, image: 1, animation: 1 },
+    });
+    reads.set(`${CMS}/sites/${COM}/media?${PAGE1}`, {
+      items: [],
+      canManage: false,
+      pagination: { page: 1, pageSize: 25, total: 0, totalPages: 1 },
+      counts: { all: 0, image: 0, animation: 0 },
+    });
   });
 
   it("lists the site's files with upload for editors, under the Media tab", async () => {
@@ -234,6 +247,47 @@ describe("the media library screen", () => {
     expect(html).not.toContain(asHtml(EN("content.media.readOnly")));
   });
 
+  it("keeps kind, search, sort and page in the address and asks the server for that page", async () => {
+    reads.set(`${CMS}/sites/${BV}/media?sort=title&page=3&pageSize=50&kind=animation&q=tank`, {
+      items: [ANIMATION],
+      canManage: true,
+      pagination: { page: 3, pageSize: 50, total: 101, totalPages: 3 },
+      counts: { all: 140, image: 39, animation: 101 },
+    });
+    const html = await render({
+      kind: "animation",
+      q: "tank",
+      sort: "title",
+      page: "3",
+      pageSize: "50",
+    });
+    expect(html).toContain(EN("content.media.count", { count: 101 }));
+    expect(html).toContain("All (140)");
+    expect(html).toContain("Images (39)");
+    expect(html).toContain("Animations (101)");
+    expect(html).toContain("101–101 of 101");
+    // The filters go back to page 1 and keep search, sort and page size.
+    expect(html).toContain(
+      'href="/content/media?site=bv&amp;kind=image&amp;q=tank&amp;sort=title&amp;pageSize=50"',
+    );
+    expect(html).toContain(
+      'href="/content/media?site=bv&amp;kind=animation&amp;q=tank&amp;sort=title&amp;page=2&amp;pageSize=50"',
+    );
+    expect(html).toContain('role="search"');
+    expect(html).toContain('name="q" value="tank"');
+  });
+
+  it("says when nothing matches the search", async () => {
+    reads.set(`${CMS}/sites/${BV}/media?sort=newest&page=1&pageSize=25&q=nothing`, {
+      items: [],
+      canManage: true,
+      pagination: { page: 1, pageSize: 25, total: 0, totalPages: 1 },
+      counts: { all: 0, image: 0, animation: 0 },
+    });
+    const html = await render({ q: "nothing" });
+    expect(html).toContain(asHtml(EN("content.media.list.noMatch")));
+  });
+
   it("is read-only without media:upload, and empty", async () => {
     const html = await render({ site: "corporate" });
     expect(html).toContain(asHtml(EN("content.media.readOnly")));
@@ -242,7 +296,7 @@ describe("the media library screen", () => {
   });
 
   it("says when the library cannot be read, and when no site is readable", async () => {
-    reads.set(`${CMS}/sites/${BV}/media`, 403);
+    reads.set(`${CMS}/sites/${BV}/media?${PAGE1}`, 403);
     expect(await render()).toContain(asHtml(EN("content.media.picker.noAccess")));
     reads.set(`${CMS}/context`, { sites: [] });
     expect(await render()).toContain(asHtml(EN("content.pages.shared.noAccessTitle")));

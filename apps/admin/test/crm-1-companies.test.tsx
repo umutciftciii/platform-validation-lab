@@ -474,6 +474,8 @@ const OVERVIEW: CrmOverviewResponse = {
   recentActivity: [],
   staffLoad: [],
 };
+/** UX-SCALE-3 (DP-506): the people list reads numbered pages (sort, page and page size). */
+const PEOPLE_PAGE1 = `${ADMIN_CRM_PEOPLE_API}?sort=newest&page=1&pageSize=25`;
 const PEOPLE_LIST: CrmPeopleListResponse = {
   items: [{ ...PEOPLE.people[0]!, siteKey: "BV", companyOwner: company().owner, owner: null }],
   nextCursor: "bmV4dA",
@@ -951,29 +953,55 @@ describe("CRM-3 overview, people and a person", () => {
   });
 
   it("lists people with company, owner and lead status, and sends safe filters", async () => {
-    reads.set(`${ADMIN_CRM_PEOPLE_API}?company=none&status=NEW`, PEOPLE_LIST);
-    const html = await render(page.people({ company: "none", status: "new", owner: "x" }), "en");
+    reads.set(
+      `${ADMIN_CRM_PEOPLE_API}?company=none&status=NEW&sort=updated_desc&page=2&pageSize=50`,
+      {
+        ...PEOPLE_LIST,
+        nextCursor: null,
+        pagination: { page: 2, pageSize: 50, total: 1051, totalPages: 22 },
+      },
+    );
+    const html = await render(
+      page.people({
+        company: "none",
+        status: "new",
+        owner: "x",
+        sort: "updated_desc",
+        page: "2",
+        pageSize: "50",
+        cursor: "bmV4dA",
+      }),
+      "en",
+    );
     for (const text of [
       "Ann Jansen",
       "ann@acme.example · Leads: 2",
       "Acme Lubricants B.V.",
       "Account owner: Sanne Visser",
       "Contacted",
-      "Next page",
+      "1051 people",
+      "51–100 of 1051",
       "Clear filters",
     ]) {
       expect(html, text).toContain(text);
     }
     expect(html).toContain(`href="/crm/people/${PERSON}"`);
-    expect(html).toContain('href="/crm/people?company=none&amp;status=NEW&amp;cursor=bmV4dA"');
-    reads.set(ADMIN_CRM_PEOPLE_API, {
+    // The pager keeps the filters, the sort and the page size.
+    expect(html).toContain(
+      'href="/crm/people?company=none&amp;status=NEW&amp;sort=updated_desc&amp;page=3&amp;pageSize=50"',
+    );
+    expect(html).toContain(
+      'href="/crm/people?company=none&amp;status=NEW&amp;sort=updated_desc&amp;pageSize=50"',
+    );
+    expect(html).not.toContain("cursor=");
+    reads.set(PEOPLE_PAGE1, {
       items: [],
       nextCursor: null,
       sites: [BV],
       manageableSiteIds: [],
     });
     expect(await render(page.people(), "en")).toContain("No people yet");
-    reads.set(ADMIN_CRM_PEOPLE_API, FORBIDDEN);
+    reads.set(PEOPLE_PAGE1, FORBIDDEN);
     expect(await render(page.people(), "en")).toContain("No access to the CRM");
   });
 
@@ -1176,7 +1204,7 @@ describe("CRM-1 Turkish", () => {
     reads.set(`${ADMIN_CRM_COMPANIES_API}/${ACME}/timeline`, TIMELINE);
     reads.set(`${ADMIN_CRM_PEOPLE_API}/${PERSON}/timeline`, TIMELINE);
     reads.set(ADMIN_CRM_OVERVIEW_API, OVERVIEW);
-    reads.set(ADMIN_CRM_PEOPLE_API, PEOPLE_LIST);
+    reads.set(PEOPLE_PAGE1, PEOPLE_LIST);
     reads.set(`${ADMIN_CRM_PEOPLE_API}/${PERSON}`, PROFILE());
     const tabs = ["people", "leads", "notes", "contacts", "activity"];
     const personTabs = ["leads", "contacts", "notes", "activity"];
@@ -1320,7 +1348,7 @@ describe("CRM-5 people entered by hand, quick add and the dashboard", () => {
   });
 
   it("offers a new person in the list and marks people entered by hand", async () => {
-    reads.set(ADMIN_CRM_PEOPLE_API, {
+    reads.set(PEOPLE_PAGE1, {
       items: [
         {
           ...MANUAL,
@@ -1345,7 +1373,7 @@ describe("CRM-5 people entered by hand, quick add and the dashboard", () => {
     }
     expect(html).toContain('href="/crm/people/new"');
     expect(html).toContain("mira@harbour.example · Fleet manager");
-    reads.set(ADMIN_CRM_PEOPLE_API, {
+    reads.set(PEOPLE_PAGE1, {
       items: [],
       nextCursor: null,
       sites: [BV],

@@ -658,6 +658,12 @@ export const crmEmail: Messages["crmEmail"] = {
       one: "{count} e-posta gönderilemedi",
       other: "{count} e-posta gönderilemedi",
     },
+    /** UX-SCALE-3 (DP-506): sayfalanan liste. */
+    total: {
+      one: "{count} gönderim · {failed} gönderilemedi",
+      other: "{count} gönderim · {failed} gönderilemedi",
+    },
+    pagerLabel: "Gönderimlerin sayfaları",
   },
   sendErrors: {
     message_rejected:

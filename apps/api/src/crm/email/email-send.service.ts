@@ -31,7 +31,9 @@ import { Inject, Injectable } from "@nestjs/common";
 import {
   CRM_EMAIL_OUTBOX_PAGE_SIZE,
   CRM_EMAIL_SEND_ATTEMPTS,
+  CrmEmailOutboxQuerySchema,
   CrmEmailSendInputSchema,
+  listWindow,
   UuidSchema,
   type CrmEmailComposeResponse,
   type CrmEmailOutbound,
@@ -816,21 +818,45 @@ export class CrmEmailSendService {
 
   // --- the author's sends ----------------------------------------------------------------------
 
-  async outbox(ctx: RequestContext): Promise<CrmEmailOutboxResponse> {
+  /**
+   * The caller's sends, newest first. UX-SCALE-3 (DP-506): with a paging query, one page of them
+   * with the pagination and the number of failed sends (so a failed send is never out of sight).
+   */
+  async outbox(
+    ctx: RequestContext,
+    rawQuery: Record<string, unknown> | null = null,
+  ): Promise<CrmEmailOutboxResponse> {
     const access = await this.access.begin(ctx);
     const siteIds = access.sitesWith(MAILBOX_CONNECT);
     if (siteIds.length === 0) {
       await access.require(MAILBOX_CONNECT, { scope: "platform" }, { type: "crm_email", id: null });
     }
-    const items = await access.crmData({ siteIds, includePlatform: false }, async (tx) => {
-      const rows = (await tx.crmEmailOutbound.findMany({
-        where: { siteId: { in: siteIds }, ownerUserId: access.userId },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: CRM_EMAIL_OUTBOX_PAGE_SIZE,
-        select: OUTBOUND_SELECT,
-      })) as OutboundRow[];
-      return this.views(access, tx, rows);
-    });
+    const query = rawQuery ? parseBody(CrmEmailOutboxQuerySchema, rawQuery) : null;
+    const where = { siteId: { in: siteIds }, ownerUserId: access.userId };
+    const { items, pagination, failed } = await access.crmData(
+      { siteIds, includePlatform: false },
+      async (tx) => {
+        const [total, failedCount] = query
+          ? await Promise.all([
+              tx.crmEmailOutbound.count({ where }),
+              tx.crmEmailOutbound.count({ where: { ...where, status: "FAILED" } }),
+            ])
+          : [null, null];
+        const win = query && total !== null ? listWindow(total, query.page, query.pageSize) : null;
+        const rows = (await tx.crmEmailOutbound.findMany({
+          where,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          skip: win?.skip ?? 0,
+          take: query?.pageSize ?? CRM_EMAIL_OUTBOX_PAGE_SIZE,
+          select: OUTBOUND_SELECT,
+        })) as OutboundRow[];
+        return {
+          items: await this.views(access, tx, rows),
+          pagination: win?.pagination ?? null,
+          failed: failedCount,
+        };
+      },
+    );
     await access.audit(access.db({ siteIds: [], includePlatform: true }), {
       action: "email.outbox_listed",
       resourceType: "crm_email",
@@ -842,6 +868,10 @@ export class CrmEmailSendService {
         failed: items.filter((i) => i.status === "FAILED").length,
       },
     });
-    return { items };
+    return {
+      items,
+      ...(pagination ? { pagination } : {}),
+      ...(failed !== null ? { failed } : {}),
+    };
   }
 }

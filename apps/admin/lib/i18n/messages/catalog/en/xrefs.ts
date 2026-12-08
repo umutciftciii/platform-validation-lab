@@ -157,6 +157,22 @@ export const xrefs = {
     panelDescription: "Search, add and maintain brands; open a brand to manage its products.",
     loadError: "The global brands could not be loaded",
     tryAgain: "Try again in a moment.",
+    /** UX-SCALE-3 (DP-506): the server-paged brand list. */
+    countFiltered: { one: "{count} matching brand", other: "{count} matching brands" },
+    stateCounts: "{active} active · {archived} archived",
+    filtersLabel: "Search and filter brands",
+    search: "Search brands",
+    state: "State",
+    stateAll: "Active and archived",
+    stateActive: "Active only",
+    stateArchived: "Archived only",
+    sort: "Sort",
+    sortName: "Active first, by name",
+    sortUpdated: "Last changed first",
+    sortProducts: "Most products first",
+    apply: "Apply",
+    clear: "Clear filters",
+    pagerLabel: "Pages of the brand list",
   },
   /** GlobalCatalogManager and its brand/product forms (components/catalog/global-catalog.tsx). */
   brands: {

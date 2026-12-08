@@ -4,6 +4,7 @@ import {
   ADMIN_CRM_TASKS_API,
   CRM_TASK_PAGE_SIZE,
   CRM_TASK_PRIORITIES,
+  CRM_TASK_SORTS,
   CRM_TASK_STATUSES,
   CRM_TASK_VIEWS,
   CrmTaskListResponseSchema,
@@ -13,10 +14,12 @@ import { FIELD, PageHeader } from "../../../../components/catalog/parts";
 import { TaskList } from "../../../../components/crm/task-list";
 import { ViewTabs } from "../../../../components/crm/view-tabs";
 import { Icon } from "../../../../components/icons";
+import { ListPager } from "../../../../components/list-pager";
 import { buttonStyles, cx, EmptyState, ErrorState, Panel } from "../../../../components/ui";
 import { ADMIN_TIME_ZONE } from "../../../../lib/i18n/config";
 import { dateTimeFormat } from "../../../../lib/i18n/format";
 import { getAdminLocale, getTranslator } from "../../../../lib/i18n/server";
+import { readChoice, readPage, readPageSize } from "../../../../lib/list-paging";
 import { serverRead } from "../../../../lib/server-api";
 import { requireStaffSession } from "../../../../lib/server-session";
 
@@ -37,6 +40,8 @@ function one(value: string | string[] | undefined): string | undefined {
  * ones, a count), a search in title and description and filters by responsible staff member,
  * priority, status and site. Every row links to the task and to its company and person. Times
  * are Amsterdam time (the admin's zone).
+ * UX-SCALE-3 (DP-506): every list is paged on the server (25 / 50 / 100 a page, total, sort, state
+ * in the address) instead of stopping at 100 tasks.
  */
 export default async function TasksPage({ searchParams }: PageProps<"/crm/tasks">) {
   const session = await requireStaffSession();
@@ -58,6 +63,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/crm/tasks"
   const status = (CRM_TASK_STATUSES as readonly string[]).includes(rawStatus) ? rawStatus : "";
   const rawSite = one(query["site"]) ?? "";
   const site = UUID.test(rawSite) ? rawSite : "";
+  const sort = readChoice(query, "sort", CRM_TASK_SORTS, "default");
+  const pageNo = readPage(query);
+  const pageSize = readPageSize(query);
   const apiQuery = new URLSearchParams({
     view,
     ...(q.trim() ? { q: q.trim() } : {}),
@@ -65,6 +73,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/crm/tasks"
     ...(priority ? { priority } : {}),
     ...(status && view === "all" ? { status } : {}),
     ...(site ? { siteId: site } : {}),
+    sort,
+    page: String(pageNo),
+    pageSize: String(pageSize),
   }).toString();
   const res = await serverRead(`${ADMIN_CRM_TASKS_API}?${apiQuery}`, CrmTaskListResponseSchema);
   const header = (canCreate: boolean) => (
@@ -100,7 +111,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/crm/tasks"
       </div>
     );
   }
-  const { tasks, truncated, counts, sites } = res.data;
+  const { tasks, truncated, counts, sites, pagination } = res.data;
   const owners = [...new Map(sites.flatMap((s) => s.owners).map((o) => [o.id, o])).values()].sort(
     (a, b) => a.displayName.localeCompare(b.displayName),
   );
@@ -121,8 +132,12 @@ export default async function TasksPage({ searchParams }: PageProps<"/crm/tasks"
       ...(priority ? { priority } : {}),
       ...(status ? { status } : {}),
       ...(site ? { site } : {}),
+      ...(sort !== "default" ? { sort } : {}),
+      ...(pageSize !== 25 ? { pageSize: String(pageSize) } : {}),
       ...over,
     });
+    // The defaults stay out of the address; a view or filter change carries no page (page 1).
+    if (p.get("pageSize") === "25") p.delete("pageSize");
     const s = p.toString();
     return s ? `/crm/tasks?${s}` : "/crm/tasks";
   };
@@ -149,6 +164,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/crm/tasks"
         className="flex flex-wrap items-end gap-3"
       >
         {view !== "mine" ? <input type="hidden" name="view" value={view} /> : null}
+        {pageSize !== 25 ? <input type="hidden" name="pageSize" value={pageSize} /> : null}
         <label className="block min-w-0 flex-1 basis-56 text-sm">
           <span className="mb-1.5 block font-medium text-ink">{t("crmTasks.list.search")}</span>
           <input
@@ -211,6 +227,16 @@ export default async function TasksPage({ searchParams }: PageProps<"/crm/tasks"
             </select>
           </label>
         ) : null}
+        <label className="block text-sm">
+          <span className="mb-1.5 block font-medium text-ink">{t("crmTasks.list.sort")}</span>
+          <select name="sort" defaultValue={sort} className={cx(FIELD, "w-52")}>
+            {CRM_TASK_SORTS.map((o) => (
+              <option key={o} value={o}>
+                {t(`crmTasks.list.sorts.${o}`)}
+              </option>
+            ))}
+          </select>
+        </label>
         <button type="submit" className={buttonStyles.secondary}>
           {t("crmTasks.list.apply")}
         </button>
@@ -229,7 +255,10 @@ export default async function TasksPage({ searchParams }: PageProps<"/crm/tasks"
           {t("crmTasks.list.truncated", { n: CRM_TASK_PAGE_SIZE })}
         </p>
       ) : null}
-      <Panel title={t(`crmTasks.views.${view}`)}>
+      <Panel
+        title={t(`crmTasks.views.${view}`)}
+        description={pagination ? t("crmTasks.list.total", { count: pagination.total }) : undefined}
+      >
         <TaskList
           tasks={tasks}
           t={t}
@@ -237,6 +266,21 @@ export default async function TasksPage({ searchParams }: PageProps<"/crm/tasks"
           empty={filtered ? t("crmTasks.list.emptyFiltered") : t("crmTasks.list.empty")}
           showOwner={view !== "mine"}
         />
+        {pagination && pagination.total > 0 ? (
+          <div className="-mx-5 mt-4 sm:-mx-6">
+            <ListPager
+              pagination={pagination}
+              hrefFor={(page, size) =>
+                keep({
+                  pageSize: String(size),
+                  ...(page > 1 ? { page: String(page) } : {}),
+                })
+              }
+              t={t}
+              label={t("crmTasks.list.pagerLabel")}
+            />
+          </div>
+        ) : null}
       </Panel>
     </div>
   );

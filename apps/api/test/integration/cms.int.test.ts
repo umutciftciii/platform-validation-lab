@@ -10686,3 +10686,341 @@ describe("35. UX-SCALE-1: the paged page list (DP-504)", () => {
     expectError(await bvEditor.get(`/sites/${BV}/pages?type=other`), 400, "VALIDATION_FAILED");
   });
 });
+
+describe("36. UX-SCALE-3: the paged news article list (DP-506)", () => {
+  const N = 1000;
+  const list = (who: Staff, q: string) =>
+    who.get(`/sites/${BV}/pages?${q}`).then((r) => {
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return CmsPageListResponseSchema.parse(r.body);
+    });
+  const articleWhere = () => ({
+    siteId: BV,
+    locale: "en",
+    kind: "TEMPLATE" as const,
+    templateKey: CMS_ARTICLE_TEMPLATE,
+  });
+
+  beforeAll(async () => {
+    const base = Date.parse("2026-02-01T00:00:00Z");
+    const ids = Array.from({ length: N }, () => randomUUID());
+    await owner.cmsPage.createMany({
+      data: ids.map((id, i) => {
+        const n = String(i + 1).padStart(4, "0");
+        return {
+          id,
+          translationGroupId: id,
+          siteId: BV,
+          kind: "TEMPLATE" as const,
+          templateKey: CMS_ARTICLE_TEMPLATE,
+          path: `/news/uxs3-a${n}`,
+          locale: "en",
+          title: `UXS3 Article ${n}`,
+          content: { sections: [] },
+          createdById: root.userId,
+          updatedById: root.userId,
+          updatedAt: new Date(base + i * 60_000),
+        };
+      }),
+    });
+  }, 60_000);
+
+  it("walks every article once: no row lost or repeated across pages", async () => {
+    const total = await owner.cmsPage.count({ where: articleWhere() });
+    expect(total).toBeGreaterThanOrEqual(N);
+    const seen: string[] = [];
+    let pages = 0;
+    for (let page = 1; ; page++) {
+      const r = await list(bvEditor, `type=article&sort=updated_desc&pageSize=100&page=${page}`);
+      expect(r.items.length).toBeLessThanOrEqual(100);
+      seen.push(...r.items.map((p) => p.id));
+      pages = r.pagination!.totalPages;
+      if (page >= pages) break;
+    }
+    expect(seen).toHaveLength(total);
+    expect(new Set(seen).size).toBe(total);
+    expect(pages).toBe(Math.ceil(total / 100));
+  });
+
+  it("searches, filters and sorts articles in the database", async () => {
+    const newest = await list(bvEditor, "type=article&q=uxs3-a&sort=updated_desc&pageSize=50");
+    expect(newest.pagination).toEqual({ page: 1, pageSize: 50, total: N, totalPages: 20 });
+    expect(newest.items[0]!.title).toBe("UXS3 Article 1000");
+    const byTitle = await list(bvEditor, "type=article&q=UXS3%20ARTICLE&sort=title&page=3");
+    expect(byTitle.items[0]!.title).toBe("UXS3 Article 0051");
+    expect(byTitle.items).toHaveLength(25);
+    const drafts = await list(bvEditor, "type=article&q=uxs3-a&status=draft&pageSize=25");
+    expect(drafts.pagination?.total).toBe(N);
+    expect((await list(bvEditor, "type=article&q=uxs3-a&status=published")).pagination?.total).toBe(
+      0,
+    );
+    // Plain pages never appear in the article list.
+    expect((await list(bvEditor, "type=article&q=uxs-p")).pagination?.total).toBe(0);
+  });
+
+  it("answers the news heading page with the article list", async () => {
+    const r = await list(bvEditor, "type=article");
+    const heading = await owner.cmsPage.findFirst({
+      where: { siteId: BV, locale: "en", kind: { not: "TEMPLATE" }, templateKey: "bv.news-index" },
+      select: { id: true },
+    });
+    expect(r.newsIndex?.id ?? null).toBe(heading?.id ?? null);
+    expect((await list(bvEditor, "type=page")).newsIndex).toBeUndefined();
+    const com = CmsPageListResponseSchema.parse(
+      (await comEditor.get(`/sites/${COM}/pages?type=article&q=uxs3-a`)).body,
+    );
+    expect(com.pagination?.total).toBe(0);
+    expectError(await comEditor.get(`/sites/${BV}/pages?type=article`), 403, "FORBIDDEN");
+  });
+});
+
+describe("37. UX-SCALE-3: the paged SEO overview (DP-506)", () => {
+  const N = 1100;
+  async function overview(as: Staff, query: string, siteId: string = BV): Promise<Res> {
+    return parse(
+      await fetch(`${base}/api/v1/admin/seo/sites/${siteId}/overview${query ? `?${query}` : ""}`, {
+        headers: {
+          "x-dp-proxy-key": TEST_KEYS.admin,
+          "x-dp-client-ip": "10.20.30.40",
+          cookie: `__Host-dp_admin_session=${(as as unknown as { token: string }).token}`,
+        },
+      }),
+    );
+  }
+  const paged = async (as: Staff, query: string) => {
+    const r = await overview(as, query);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return SeoOverviewResponseSchema.parse(r.body);
+  };
+  // Every listed CMS row of BV: the default language, with an address, no fragment.
+  const listedPages = () =>
+    owner.cmsPage.count({
+      where: { siteId: BV, locale: "en", kind: { not: "FRAGMENT" }, path: { not: null } },
+    });
+
+  beforeAll(async () => {
+    const ids = Array.from({ length: N }, () => randomUUID());
+    await owner.cmsPage.createMany({
+      data: ids.map((id, i) => {
+        const n = String(i + 1).padStart(4, "0");
+        return {
+          id,
+          translationGroupId: id,
+          siteId: BV,
+          kind: "TEMPLATE" as const,
+          templateKey: "standard",
+          path: `/uxs3-seo${n}`,
+          locale: "en",
+          title: `UXS3 SEO ${n}`,
+          seoTitle: `UXS3 SEO title ${n}`,
+          // Every third row has no description (a note: needs attention); every fifth is noindex.
+          seoDescription: i % 3 === 0 ? null : `A short SEO description for row ${n}.`,
+          noindex: i % 5 === 0,
+          content: { sections: [] },
+          createdById: root.userId,
+          updatedById: root.userId,
+        };
+      }),
+    });
+  }, 60_000);
+
+  it("walks every row once past the old 2000-row cap: no row lost or repeated", async () => {
+    const pages = await listedPages();
+    expect(pages).toBeGreaterThan(2000 + N - 1);
+    const started = Date.now();
+    const first = await paged(bvEditor, "page=1&pageSize=100");
+    const firstMs = Date.now() - started;
+    const total = first.pagination!.total;
+    expect(first.counts!.pages).toBe(pages);
+    expect(total).toBe(first.counts!.all);
+    expect(total).toBe(first.counts!.pages + first.counts!.products);
+    const seen = first.items.map((i) => `${i.source}:${i.id}`);
+    for (let page = 2; page <= first.pagination!.totalPages; page++) {
+      const r = await paged(bvEditor, `page=${page}&pageSize=100`);
+      expect(r.items.length).toBeLessThanOrEqual(100);
+      seen.push(...r.items.map((i) => `${i.source}:${i.id}`));
+    }
+    expect(seen).toHaveLength(total);
+    expect(new Set(seen).size).toBe(total);
+    // One page of a site with over 3000 rows answers well within a request's time.
+    expect(firstMs).toBeLessThan(10_000);
+    // The legacy answer (no paging parameters) keeps its 2000-row window and shape.
+    const legacy = SeoOverviewResponseSchema.parse((await overview(bvEditor, "")).body);
+    expect(legacy.items).toHaveLength(2000);
+    expect(legacy.pagination).toBeUndefined();
+    expect(legacy.counts).toBeUndefined();
+  }, 120_000);
+
+  it("searches, filters, counts and sorts on the server", async () => {
+    const all = await paged(bvEditor, "q=uxs3-seo&page=1&pageSize=25");
+    expect(all.pagination).toEqual({ page: 1, pageSize: 25, total: N, totalPages: 44 });
+    expect(all.counts).toEqual({
+      all: N,
+      attention: Math.ceil(N / 3),
+      noindex: N / 5,
+      pending: N,
+      products: 0,
+      pages: N,
+      inSitemap: 0,
+    });
+    // The default order: pages by address.
+    expect(all.items[0]!.path).toBe("/uxs3-seo0001");
+    const attention = await paged(bvEditor, "q=UXS3-SEO&filter=attention&page=2&pageSize=50");
+    expect(attention.pagination!.total).toBe(Math.ceil(N / 3));
+    expect(attention.items.every((i) => i.description === null)).toBe(true);
+    const noindex = await paged(bvEditor, "q=uxs3-seo&filter=noindex&pageSize=100&page=3");
+    expect(noindex.pagination).toEqual({ page: 3, pageSize: 100, total: N / 5, totalPages: 3 });
+    expect(noindex.items.every((i) => i.noindex)).toBe(true);
+    const byName = await paged(bvEditor, "q=uxs3%20seo&sort=name&page=2&pageSize=25");
+    expect(byName.items[0]!.name).toBe("UXS3 SEO 0026");
+    // Search by SEO title too.
+    expect((await paged(bvEditor, "q=SEO%20title%201099&page=1")).pagination!.total).toBe(1);
+    expect((await paged(bvEditor, "q=uxs3-seo&filter=products&page=1")).pagination!.total).toBe(0);
+    // A page past the end answers the last page.
+    const last = await paged(bvEditor, "q=uxs3-seo&page=999&pageSize=100");
+    expect(last.pagination!.page).toBe(11);
+    expect(last.items).toHaveLength(100);
+  });
+
+  it("reads the site defaults directly, with the settings part and the paged list", async () => {
+    const settings = SeoOverviewResponseSchema.parse(
+      (await overview(bvEditor, "part=settings")).body,
+    );
+    expect(settings.items).toEqual([]);
+    const fragment = await owner.cmsPage.findFirst({
+      where: { siteId: BV, locale: "en", kind: "FRAGMENT", templateKey: "bv.site-seo" },
+      select: { id: true },
+    });
+    expect(settings.settings?.pageId ?? null).toBe(fragment?.id ?? null);
+    const page = await paged(bvEditor, "page=1");
+    expect(page.settings?.pageId ?? null).toBe(fragment?.id ?? null);
+    expect(page.liveSettings).toEqual(settings.liveSettings);
+  });
+
+  it("keeps the site and permission rules and refuses bad parameters", async () => {
+    expectError(await overview(comEditor, "page=1"), 403, "FORBIDDEN");
+    expectError(await overview(nobody, "page=1"), 403, "FORBIDDEN");
+    const com = SeoOverviewResponseSchema.parse(
+      (await overview(comEditor, "q=uxs3-seo&page=1", COM)).body,
+    );
+    expect(com.pagination!.total).toBe(0);
+    for (const q of ["pageSize=10", "page=0", "page=1&filter=bogus", "page=1&sort=bogus"]) {
+      expectError(await overview(bvEditor, q), 400, "VALIDATION_FAILED");
+    }
+  });
+});
+
+describe("38. UX-SCALE-3: the paged media library (DP-506)", () => {
+  const N = 1100;
+  const list = async (who: Staff, q: string, siteId: string = BV) => {
+    const r = await who.get(`/sites/${siteId}/media?${q}`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return CmsMediaListResponseSchema.parse(r.body);
+  };
+  const v2 = new Map<number, string>(); // row index → id of its family's version 2
+
+  beforeAll(async () => {
+    const base = Date.parse("2026-03-01T00:00:00Z");
+    const row = (i: number, id: string, familyId: string, fileVersion: number, at: number) => {
+      const n = String(i + 1).padStart(4, "0");
+      const hex = randomBytes(16).toString("hex");
+      const animation = i % 4 === 3;
+      return {
+        id,
+        siteId: BV,
+        kind: animation ? ("ANIMATION" as const) : ("IMAGE" as const),
+        storageKey: `cms/${hex}/original`,
+        displayKey: animation ? `cms/${hex}/original` : `cms/${hex}/display.webp`,
+        thumbKey: `cms/${hex}/thumb.webp`,
+        mimeType: animation ? "image/gif" : "image/png",
+        byteSize: 1000,
+        width: 800,
+        height: 600,
+        displayWidth: 800,
+        displayHeight: 600,
+        sha256: randomBytes(32).toString("hex"),
+        originalFilename: `uxs3-file-${n}.${animation ? "gif" : "png"}`,
+        title: `UXS3 Media ${n}`,
+        altText: i % 7 === 0 ? `Alt uxs3 ${n}` : null,
+        familyId,
+        fileVersion,
+        createdById: root.userId,
+        updatedById: root.userId,
+        createdAt: new Date(at),
+      };
+    };
+    const firsts = Array.from({ length: N }, (_, i) => {
+      const id = randomUUID();
+      return row(i, id, id, 1, base + i * 60_000);
+    });
+    // Every tenth item has a second file version, newer than every first version.
+    const seconds = firsts
+      .map((f, i) => ({ f, i }))
+      .filter(({ i }) => i % 10 === 0)
+      .map(({ f, i }) => {
+        const id = randomUUID();
+        v2.set(i, id);
+        return row(i, id, f.id, 2, base + 2 * 86_400_000 + i * 60_000);
+      });
+    await owner.cmsMedia.createMany({ data: [...firsts, ...seconds] });
+  }, 60_000);
+
+  it("walks every family once (its newest version): no item lost or repeated", async () => {
+    const families = (await owner.cmsMedia.groupBy({ by: ["familyId"], where: { siteId: BV } }))
+      .length;
+    expect(families).toBeGreaterThanOrEqual(N);
+    const started = Date.now();
+    const first = await list(bvEditor, "page=1&pageSize=100");
+    const firstMs = Date.now() - started;
+    expect(first.pagination!.total).toBe(families);
+    expect(first.counts!.all).toBe(families);
+    const seen = first.items.map((i) => i.id);
+    for (let page = 2; page <= first.pagination!.totalPages; page++) {
+      const r = await list(bvEditor, `page=${page}&pageSize=100`);
+      expect(r.items.length).toBeLessThanOrEqual(100);
+      seen.push(...r.items.map((i) => i.id));
+    }
+    expect(seen).toHaveLength(families);
+    expect(new Set(seen).size).toBe(families);
+    // The newest version stands for its family; version 1 of such a family is never listed.
+    for (const id of v2.values()) expect(seen).toContain(id);
+    expect(firstMs).toBeLessThan(10_000);
+    // The legacy answer (the media picker) is the whole library, unchanged.
+    const legacy = await list(bvEditor, "");
+    expect(legacy.items).toHaveLength(families);
+    expect(legacy.pagination).toBeUndefined();
+    expect(new Set(legacy.items.map((i) => i.id))).toEqual(new Set(seen));
+  }, 120_000);
+
+  it("searches, filters, counts and sorts on the server", async () => {
+    const all = await list(bvEditor, "q=uxs3%20media&page=1&pageSize=25");
+    expect(all.pagination).toEqual({ page: 1, pageSize: 25, total: N, totalPages: 44 });
+    expect(all.counts).toEqual({ all: N, image: N - N / 4, animation: N / 4 });
+    // Newest first: the newest second version (row 1091).
+    expect(all.items[0]!.title).toBe("UXS3 Media 1091");
+    expect(all.items[0]!.fileVersion).toBe(2);
+    const gifs = await list(bvEditor, "q=UXS3%20MEDIA&kind=animation&pageSize=100&page=2");
+    expect(gifs.pagination).toEqual({ page: 2, pageSize: 100, total: N / 4, totalPages: 3 });
+    expect(gifs.items.every((i) => i.kind === "ANIMATION")).toBe(true);
+    const byTitle = await list(bvEditor, "q=uxs3%20media&sort=title&page=2");
+    expect(byTitle.items[0]!.title).toBe("UXS3 Media 0026");
+    const oldest = await list(bvEditor, "q=uxs3-file&sort=oldest&page=1");
+    expect(oldest.items[0]!.title).toBe("UXS3 Media 0002");
+    expect((await list(bvEditor, "q=alt%20uxs3&page=1")).pagination!.total).toBe(Math.ceil(N / 7));
+    expect((await list(bvEditor, "q=uxs3-file-0501.png&page=1")).pagination!.total).toBe(1);
+    const last = await list(bvEditor, "q=uxs3%20media&page=999&pageSize=50");
+    expect(last.pagination!.page).toBe(22);
+    expect(last.items).toHaveLength(50);
+    expect(last.items.every((i) => i.usageCount === 0 && i.live === false)).toBe(true);
+  });
+
+  it("keeps the site and permission rules and refuses bad parameters", async () => {
+    expectError(await comEditor.get(`/sites/${BV}/media?page=1`), 403, "FORBIDDEN");
+    expectError(await nobody.get(`/sites/${BV}/media?page=1`), 403, "FORBIDDEN");
+    const com = await list(comEditor, "q=uxs3&page=1", COM);
+    expect(com.pagination!.total).toBe(0);
+    for (const q of ["pageSize=10", "page=0", "page=1&sort=bogus", "page=1&kind=video"]) {
+      expectError(await bvEditor.get(`/sites/${BV}/media?${q}`), 400, "VALIDATION_FAILED");
+    }
+  });
+});

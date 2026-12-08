@@ -6,6 +6,7 @@ import { pickCmsSite } from "../../../../components/cms/parts";
 import { PageHeader, SiteSwitcher } from "../../../../components/catalog/parts";
 import { EmptyState, ErrorState } from "../../../../components/ui";
 import { getTranslator } from "../../../../lib/i18n/server";
+import { mediaListApiQuery, readMediaList } from "../../../../lib/media-list";
 import { serverRead } from "../../../../lib/server-api";
 import { requireStaffSession } from "../../../../lib/server-session";
 
@@ -19,6 +20,8 @@ const CMS = "/api/v1/admin/cms";
 /**
  * DP-016 (ADR-036): the media library of one site. Listing needs `media:read` on the site;
  * uploading, editing and deleting `media:upload` (the API decides and says so in `canManage`).
+ * UX-SCALE-3 (DP-506): one page of the library from the server — kind, search, sort and page in
+ * the address (`?kind&q&sort&page&pageSize`).
  */
 export default async function MediaLibraryPage({ searchParams }: PageProps<"/content/media">) {
   await requireStaffSession();
@@ -40,7 +43,11 @@ export default async function MediaLibraryPage({ searchParams }: PageProps<"/con
   const { sites } = context.data;
   const site = pickCmsSite(sites, typeof params["site"] === "string" ? params["site"] : undefined);
   const sp = site.key.toLowerCase();
-  const list = await serverRead(`${CMS}/sites/${site.id}/media`, CmsMediaListResponseSchema);
+  const state = readMediaList(params);
+  const list = await serverRead(
+    `${CMS}/sites/${site.id}/media?${mediaListApiQuery(state)}`,
+    CmsMediaListResponseSchema,
+  );
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -60,7 +67,13 @@ export default async function MediaLibraryPage({ searchParams }: PageProps<"/con
 
       {list.ok ? (
         // Remounted per site: the list, filter and dialogs belong to one site.
-        <MediaLibrary key={site.id} siteId={site.id} initial={list.data} />
+        <MediaLibrary
+          key={site.id}
+          siteId={site.id}
+          siteParam={sp}
+          state={state}
+          initial={list.data}
+        />
       ) : (
         <ErrorState title={t("content.media.picker.failed")}>
           {list.status === 403

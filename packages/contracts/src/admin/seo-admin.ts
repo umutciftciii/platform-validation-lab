@@ -14,16 +14,26 @@
  *    of the site with their SEO state, for the overview list (`part=settings`: the defaults only,
  *    for the editors' previews) (`content:read` and/or `product:read` of the site; the
  *    caller sees only the parts it may read). Read only: every row opens the existing editor.
+ *    UX-SCALE-3 (DP-506): with `page` / `pageSize` the list is paged on the server — `filter`,
+ *    search (`q`) and `sort` are applied to every row of the site (no 2000-row cap) and the answer
+ *    carries `pagination` and the filter `counts`. Without them the answer is unchanged.
  */
 import { z } from "zod";
 import { SeoRedirectedReferenceSchema } from "./seo-references.js";
 import { UuidSchema } from "../auth/common.js";
+import {
+  ListPageSchema,
+  ListPageSizeSchema,
+  ListPaginationSchema,
+  ListSearchSchema,
+} from "./list-paging.js";
 import {
   ProductSeoSchema,
   PublicSiteSeoSettingsSchema,
   SEO_PATH_KINDS,
   SEO_TEXT_LIMITS,
   SeoCanonicalPathSchema,
+  seoCanonicalPathIsValid,
 } from "../seo.js";
 
 export const ADMIN_SEO_API = "/api/v1/admin/seo";
@@ -100,6 +110,84 @@ export const SeoOverviewItemSchema = z.strictObject({
 });
 export type SeoOverviewItem = z.infer<typeof SeoOverviewItemSchema>;
 
+/** UX-SCALE-3 (DP-506): the overview's filters (`?filter=`), applied by the API in paged mode. */
+export const SEO_OVERVIEW_FILTERS = [
+  "all",
+  "attention",
+  "noindex",
+  "pending",
+  "products",
+  "pages",
+] as const;
+export type SeoOverviewFilter = (typeof SEO_OVERVIEW_FILTERS)[number];
+/** `default`: pages and articles by address, then products by address (the legacy order). */
+export const SEO_OVERVIEW_SORTS = ["default", "name", "path"] as const;
+export type SeoOverviewSort = (typeof SEO_OVERVIEW_SORTS)[number];
+
+export const SeoOverviewQuerySchema = z.strictObject({
+  part: z.enum(["all", "settings"]).default("all"),
+  filter: z.enum(SEO_OVERVIEW_FILTERS).default("all"),
+  q: ListSearchSchema,
+  sort: z.enum(SEO_OVERVIEW_SORTS).default("default"),
+  page: ListPageSchema,
+  pageSize: ListPageSizeSchema,
+});
+
+/** The overview's notes of one row (`seo.overview.notes.<code>` in the admin). */
+export type SeoOverviewNote =
+  "noDescription" | "descriptionLong" | "titleLong" | "canonicalInvalid" | "canonical";
+
+export function seoOverviewNotes(
+  item: Pick<SeoOverviewItem, "title" | "description" | "canonicalPath" | "path">,
+): SeoOverviewNote[] {
+  const notes: SeoOverviewNote[] = [];
+  if (!item.description) notes.push("noDescription");
+  else if (item.description.length > SEO_TEXT_LIMITS.description.recommended)
+    notes.push("descriptionLong");
+  if (item.title && item.title.length > SEO_TEXT_LIMITS.title.recommended) notes.push("titleLong");
+  if (item.canonicalPath && !seoCanonicalPathIsValid(item.canonicalPath))
+    notes.push("canonicalInvalid");
+  else if (item.canonicalPath && item.canonicalPath !== item.path) notes.push("canonical");
+  return notes;
+}
+
+/** A row needs attention for every note except a (valid) canonical pointing elsewhere. */
+export function seoNeedsAttention(
+  item: Pick<SeoOverviewItem, "title" | "description" | "canonicalPath" | "path">,
+): boolean {
+  return seoOverviewNotes(item).some((n) => n !== "canonical");
+}
+
+/** Whether a row belongs to an overview filter (the admin's tabs). */
+export function seoOverviewMatches(item: SeoOverviewItem, filter: SeoOverviewFilter): boolean {
+  switch (filter) {
+    case "attention":
+      return seoNeedsAttention(item);
+    case "noindex":
+      return item.noindex;
+    case "pending":
+      return item.pendingChanges || !item.live;
+    case "products":
+      return item.source === "product";
+    case "pages":
+      return item.source === "cms";
+    default:
+      return true;
+  }
+}
+
+/** The number of rows of each filter (after the search), and of the rows in the sitemap. */
+export const SeoOverviewCountsSchema = z.strictObject({
+  all: z.number().int().min(0),
+  attention: z.number().int().min(0),
+  noindex: z.number().int().min(0),
+  pending: z.number().int().min(0),
+  products: z.number().int().min(0),
+  pages: z.number().int().min(0),
+  inSitemap: z.number().int().min(0),
+});
+export type SeoOverviewCounts = z.infer<typeof SeoOverviewCountsSchema>;
+
 export const SeoOverviewResponseSchema = z.strictObject({
   site: z.strictObject({ id: UuidSchema, key: z.enum(["BV", "CORPORATE"]), name: z.string() }),
   /** What the caller may do; the API checks again on every change. */
@@ -133,5 +221,8 @@ export const SeoOverviewResponseSchema = z.strictObject({
    * API.
    */
   redirectedReferences: z.array(SeoRedirectedReferenceSchema).max(500).default([]),
+  /** UX-SCALE-3 (DP-506): paged mode only — the page answered and the filter counts. */
+  pagination: ListPaginationSchema.optional(),
+  counts: SeoOverviewCountsSchema.optional(),
 });
 export type SeoOverviewResponse = z.infer<typeof SeoOverviewResponseSchema>;

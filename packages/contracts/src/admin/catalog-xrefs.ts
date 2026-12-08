@@ -25,6 +25,12 @@
  */
 import { z } from "zod";
 import { UuidSchema } from "../auth/common.js";
+import {
+  ListPageSchema,
+  ListPageSizeSchema,
+  ListPaginationSchema,
+  ListSearchSchema,
+} from "./list-paging.js";
 
 const IsoDate = z.iso.datetime({ offset: true });
 const VersionSchema = z.number().int().min(1);
@@ -101,10 +107,36 @@ export const GlobalBrandSchema = z.strictObject({
 });
 export type GlobalBrand = z.infer<typeof GlobalBrandSchema>;
 
+/**
+ * UX-SCALE-3 (DP-506): the paged brand list. `GET /global-brands` with `page` or `pageSize`
+ * answers one page (searched on name and manufacturer, filtered by state, sorted on the server)
+ * with the total and the state counts; without them the older search answer (at most
+ * GLOBAL_SEARCH_LIMIT rows) is unchanged.
+ */
+export const GLOBAL_BRAND_LIST_STATES = ["all", "active", "archived"] as const;
+export type GlobalBrandListState = (typeof GLOBAL_BRAND_LIST_STATES)[number];
+export const GLOBAL_BRAND_LIST_SORTS = ["name", "updated_desc", "products_desc"] as const;
+export type GlobalBrandListSort = (typeof GLOBAL_BRAND_LIST_SORTS)[number];
+export const GlobalBrandListQuerySchema = z.strictObject({
+  q: ListSearchSchema,
+  state: z.enum(GLOBAL_BRAND_LIST_STATES).default("all"),
+  sort: z.enum(GLOBAL_BRAND_LIST_SORTS).default("name"),
+  page: ListPageSchema,
+  pageSize: ListPageSizeSchema,
+});
+export type GlobalBrandListQuery = z.input<typeof GlobalBrandListQuerySchema>;
+
 export const GlobalBrandListResponseSchema = z.strictObject({
-  items: z.array(GlobalBrandSchema).max(GLOBAL_SEARCH_LIMIT),
+  /** At most GLOBAL_SEARCH_LIMIT rows, or one page (≤ 100) with `pagination`. */
+  items: z.array(GlobalBrandSchema).max(100),
   /** product_master:edit: may create, change and archive brands and global products. */
   canEdit: z.boolean(),
+  /** UX-SCALE-3: present on a paged read. */
+  pagination: ListPaginationSchema.optional(),
+  /** UX-SCALE-3: active and archived brands matching the search (state filter not applied). */
+  counts: z
+    .strictObject({ active: z.number().int().min(0), archived: z.number().int().min(0) })
+    .optional(),
 });
 export type GlobalBrandListResponse = z.infer<typeof GlobalBrandListResponseSchema>;
 export const GlobalBrandResponseSchema = z.strictObject({ brand: GlobalBrandSchema });

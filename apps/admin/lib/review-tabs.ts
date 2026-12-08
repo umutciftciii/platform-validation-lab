@@ -77,6 +77,7 @@ export function reviewHref(
   if (filters.q) q.set("q", filters.q);
   if (filters.category) q.set("category", filters.category);
   if (filters.status) q.set("status", filters.status);
+  setPaging(q, filters);
   if (tab !== DEFAULT_REVIEW_TAB) q.set("tab", tab);
   const s = q.toString();
   return `${COMPANY_REVIEW_PATH}/${proposalId}${s ? `?${s}` : ""}`;
@@ -91,6 +92,23 @@ export interface ReviewListFilters {
   category: string;
   /** A proposal status, or "" for all. */
   status: string;
+  /** UX-SCALE-3 (DP-506): the sort ("" = product code), page and page size of the paged list. */
+  sort?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+/** UX-SCALE-3: the sorts of the proposal list (contracts PROPOSAL_LIST_SORTS; "code" default). */
+const REVIEW_SORTS: ReadonlySet<string> = new Set(["name", "updated_desc"]);
+const REVIEW_PAGE_SIZES: ReadonlySet<number> = new Set([25, 50, 100]);
+
+/** The sort, page and page size of the list in an address (defaults left out). */
+function setPaging(q: URLSearchParams, f: Partial<ReviewListFilters>): void {
+  if (f.sort && REVIEW_SORTS.has(f.sort)) q.set("sort", f.sort);
+  if (f.pageSize && f.pageSize !== 25 && REVIEW_PAGE_SIZES.has(f.pageSize)) {
+    q.set("pageSize", String(f.pageSize));
+  }
+  if (f.page && f.page > 1) q.set("page", String(f.page));
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -105,10 +123,16 @@ export function readReviewFilters(
   };
   const category = one("category");
   const status = one("status");
+  const sort = one("sort");
+  const page = /^\d{1,5}$/.test(one("page")) ? Number(one("page")) : 1;
+  const pageSize = Number(one("pageSize"));
   return {
     q: one("q").trim().slice(0, 100),
     category: UUID.test(category) ? category.toLowerCase() : "",
     status: statuses.includes(status) ? status : "",
+    sort: REVIEW_SORTS.has(sort) ? sort : "",
+    page: page >= 1 && page <= 10_000 ? page : 1,
+    pageSize: REVIEW_PAGE_SIZES.has(pageSize) ? pageSize : 25,
   };
 }
 
@@ -118,6 +142,7 @@ export function reviewListHref(site: string | undefined, f: Partial<ReviewListFi
   if (f.q) q.set("q", f.q);
   if (f.category) q.set("category", f.category);
   if (f.status) q.set("status", f.status);
+  setPaging(q, f);
   const s = q.toString();
   return `${COMPANY_REVIEW_PATH}${s ? `?${s}` : ""}`;
 }
