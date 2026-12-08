@@ -202,6 +202,11 @@ export const contract = {
       "The three newest published articles of this language are listed under this heading; none published: the section is hidden.",
     bvHomeInsightsAllLabel: "Link to all articles",
     bvHomeClosingLabel: "Closing call to action",
+    // DP-514: the region images of the key target markets.
+    bvHomeMarketsImageHint:
+      "Illustrative only: never presented as the company's own operations or partnerships.",
+    bvHomeMarketsImageNoteHint:
+      "Shown under the cards when a region has an image, e.g. that the maps are illustrative.",
   },
   /** Notes of the routes not (yet) in the CMS (CMS_SITE_REGISTRY). */
   registry: {

@@ -326,7 +326,31 @@ function bvHomeExtraFields(): CmsField[] {
           itemLabel: "Region",
           min: 0,
           max: 8,
-          fields: [text("name", "Region", 60), long("countries", "Countries", 300)],
+          fields: [
+            text("name", "Region", 60),
+            long("countries", "Countries", 300),
+            // DP-514: an optional picture behind the card, from the media library.
+            {
+              type: "asset",
+              key: "image",
+              label: "Image, desktop",
+              kinds: ["image"],
+              required: false,
+              hint: "Illustrative only: never presented as the company's own operations or partnerships.",
+            },
+            {
+              type: "asset",
+              key: "imageSmall",
+              label: "Image, phones",
+              kinds: ["image"],
+              required: false,
+            },
+            { ...optional("imageAlt", "Alt text", 300, true), requiredWith: "image" } as CmsField,
+          ],
+        },
+        {
+          ...optional("imageNote", "Image note", 300, true),
+          hint: "Shown under the cards when a region has an image, e.g. that the maps are illustrative.",
         },
       ],
     },
@@ -387,7 +411,19 @@ export interface BvHomeExtras {
         all: BvHomeLink;
       })
     | null;
-  markets: (BvHomeHead & { regions: { name: string; countries: string }[] }) | null;
+  markets:
+    | (BvHomeHead & {
+        regions: {
+          name: string;
+          countries: string;
+          /** DP-514: library images (absent in content saved before them). */
+          image?: string | null;
+          imageSmall?: string | null;
+          imageAlt?: string | null;
+        }[];
+        imageNote?: string | null;
+      })
+    | null;
   partnership: (BvHomeHead & { points: { text: string }[]; cta: BvHomeLink }) | null;
   insights: (BvHomeHead & { all: BvHomeLink }) | null;
   closing: { title: string | null; text: string | null; button: BvHomeLink } | null;

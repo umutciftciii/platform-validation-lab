@@ -98,6 +98,10 @@
 // and closing sections; content-en is recorded again with DP513_RECORD_EN=1 (only that file). The
 // UX-SCALE-3 recording it replaces is kept in fixtures/dp513-en, and test/dp513-en-texts.test.ts
 // allows only those changes.
+// DP-514: the BV home page's editor gains the image fields of the market regions and the image
+// note; content-en is recorded again with DP514_RECORD_EN=1 (only that file). The DP-513 recording
+// it replaces is kept in fixtures/dp514-en, and test/dp514-en-texts.test.ts allows only those
+// changes.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -138,7 +142,8 @@ const RECORD =
   process.env["LF_RECORD_EN"] === "1" ||
   process.env["UXS1_RECORD_EN"] === "1" ||
   process.env["UXS3_RECORD_EN"] === "1" ||
-  process.env["DP513_RECORD_EN"] === "1";
+  process.env["DP513_RECORD_EN"] === "1" ||
+  process.env["DP514_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

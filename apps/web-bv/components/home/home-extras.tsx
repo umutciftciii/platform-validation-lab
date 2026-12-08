@@ -9,6 +9,7 @@ import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { MarketCards } from "@/components/home/market-cards";
 import { browseHref } from "@/components/products/browse";
 import { categoryArt } from "@/components/products/catalog-visuals";
 import { dictionary, formatDate, plural } from "@/lib/i18n";
@@ -19,7 +20,8 @@ import { localizeHref, type RouteLocale } from "@/lib/locale-routing";
  * closing call), in the site's template language (`tp-*`, `news-*`). Every text comes from the
  * published `bv.home` revision; a section without a title is not shown. The portfolio lists only
  * categories the live catalogue has (name and count from the API, art from the catalogue's own
- * files); insights lists the newest published articles. Server-rendered, no motion.
+ * files); insights lists the newest published articles. Server-rendered; DP-514: the markets
+ * become picture cards with a light reveal (market-cards.tsx) once a region has an image.
  */
 type Extras = BvHomeExtras;
 type Head = { eyebrow: string | null; title: string | null; intro: string | null };
@@ -130,18 +132,27 @@ export function HomePortfolio({
 
 export function HomeMarkets({ section }: { section: Extras["markets"] }) {
   if (!section?.title || section.regions.length === 0) return null;
+  // DP-514: with a region image the markets are large picture cards; without, the plain cards.
+  const pictures = section.regions.some((r) => r.image);
   return (
     <section id="markets" className="hx" aria-labelledby="markets-title">
       <div className="tp-inner">
         <SectionHead id="markets-title" head={section} />
-        <ul className="tp-card-grid hx-grid">
-          {section.regions.map((r) => (
-            <li key={r.name} className="tp-card">
-              <h3 className="tp-card-title">{r.name}</h3>
-              <p className="tp-card-text">{r.countries}</p>
-            </li>
-          ))}
-        </ul>
+        {pictures ? (
+          <>
+            <MarketCards regions={section.regions} />
+            {section.imageNote ? <p className="mk-note">{section.imageNote}</p> : null}
+          </>
+        ) : (
+          <ul className="tp-card-grid hx-grid">
+            {section.regions.map((r) => (
+              <li key={r.name} className="tp-card">
+                <h3 className="tp-card-title">{r.name}</h3>
+                <p className="tp-card-text">{r.countries}</p>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </section>
   );

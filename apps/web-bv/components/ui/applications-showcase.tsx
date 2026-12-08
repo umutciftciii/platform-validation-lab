@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 
+import ApplicationsValidation from "@/components/ui/applications-validation";
 import { type ApplicationScene, type ApplicationsCopy } from "@/content/applications-showcase";
 
 /**
@@ -383,21 +384,7 @@ export default function ApplicationsShowcase({
         </div>
       </div>
 
-      <div id="applications-validation" tabIndex={-1} className="apps-validation">
-        <h3 className="apps-validation-title">{COPY.validation.title}</h3>
-        <div className="apps-validation-body">
-          <p className="apps-validation-intro">{COPY.validation.intro}</p>
-          <ul className="apps-validation-list">
-            {COPY.validation.requirements.map((requirement) => (
-              <li key={requirement}>{requirement}</li>
-            ))}
-          </ul>
-          <p className="apps-validation-note">{COPY.validation.note}</p>
-          <a href={COPY.validation.cta.href} className="apps-cta">
-            {COPY.validation.cta.label}
-          </a>
-        </div>
-      </div>
+      <ApplicationsValidation validation={COPY.validation} />
     </section>
   );
 }

@@ -306,6 +306,13 @@ const DP513_ADDED_KEYS = [
 ] as const;
 const dp513Added = (k: string) => (DP513_ADDED_KEYS as readonly string[]).includes(k);
 
+/** DP-514: the new field texts of the market regions' images ("Image note" exists already). */
+const DP514_ADDED_KEYS = [
+  "content.contract.design.bvHomeMarketsImageHint",
+  "content.contract.design.bvHomeMarketsImageNoteHint",
+] as const;
+const dp514Added = (k: string) => (DP514_ADDED_KEYS as readonly string[]).includes(k);
+
 describe("DP-275: the English dictionary changed only where approved", () => {
   const before = load("dp275-en", "en-dictionary");
   const now = leaves(en as unknown as Tree);
@@ -438,12 +445,16 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     // DP-513 adds the field texts of the optional BV home sections only.
     expect(Object.keys(before).filter(dp513Added)).toEqual([]);
     expect(Object.keys(now).filter(dp513Added).sort()).toEqual([...DP513_ADDED_KEYS].sort());
+    // DP-514 adds the field texts of the market regions' images only.
+    expect(Object.keys(before).filter(dp514Added)).toEqual([]);
+    expect(Object.keys(now).filter(dp514Added).sort()).toEqual([...DP514_ADDED_KEYS].sort());
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
         (k) =>
           !(k in before) &&
           !dp513Added(k) &&
+          !dp514Added(k) &&
           !ml13b(k) &&
           !dp287(k) &&
           !dp298(k) &&
