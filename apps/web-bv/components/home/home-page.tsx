@@ -3,20 +3,36 @@ import CtlTechnology from "@/components/ui/ctl-technology";
 import ProductGroupsShowcase from "@/components/ui/product-groups-showcase";
 import ServicesShowcase from "@/components/ui/services-showcase";
 import { HashScroll } from "@/components/hash-scroll";
+import {
+  HomeClosing,
+  HomeInsights,
+  HomeMarkets,
+  HomePartnership,
+  HomePortfolio,
+} from "@/components/home/home-extras";
 import SiteFooter from "@/components/ui/site-footer";
 import SiteNav from "@/components/ui/site-nav";
 import SpatialDepthHero from "@/components/ui/spatial-depth-hero";
-import type { CmsPageView } from "@/lib/cms-home";
+import type { CmsPageView, HomeFeeds } from "@/lib/cms-home";
 import { dictionary } from "@/lib/i18n";
 import { DEFAULT_LOCALE, type RouteLocale } from "@/lib/locale-routing";
 
 /**
  * The BV home page (CMS S2): the same components, order and markup as the former
  * /demo/iccsyn-hero-products, filled from one CMS view. A fragment that is not published
- * (navigation, footer) is left out; nothing is filled from code.
+ * (navigation, footer) is left out; nothing is filled from code. DP-513: the optional sections
+ * (portfolio, partnership, markets, insights, closing call) sit between them, each hidden without
+ * its CMS group; `feeds` are the live catalogue categories and published articles they list.
  */
-export function HomePage({ view }: { view: CmsPageView }) {
+export function HomePage({
+  view,
+  feeds = { categories: [], articles: [] },
+}: {
+  view: CmsPageView;
+  feeds?: HomeFeeds;
+}) {
   const { home } = view;
+  const { extras } = home;
   return (
     <>
       {view.preview ? <PreviewBanner locale={view.locale} /> : null}
@@ -24,9 +40,14 @@ export function HomePage({ view }: { view: CmsPageView }) {
       <main>
         <SpatialDepthHero content={home.hero} />
         <ProductGroupsShowcase {...home.productGroups} />
+        <HomePortfolio section={extras.portfolio} categories={feeds.categories} locale={view.locale} />
         <ServicesShowcase {...home.services} />
+        <HomePartnership section={extras.partnership} />
         <CtlTechnology {...home.ctl} />
         <ApplicationsShowcase {...home.applications} />
+        <HomeMarkets section={extras.markets} />
+        <HomeInsights section={extras.insights} articles={feeds.articles} locale={view.locale} />
+        <HomeClosing section={extras.closing} />
       </main>
       {view.footer ? <SiteFooter content={view.footer} /> : null}
       <HashScroll />

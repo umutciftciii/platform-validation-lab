@@ -178,6 +178,30 @@ export const contract = {
     corporateHomeNewsLabel: "Latest news",
     corporateHomeNewsHint: "The three newest published articles are listed under this heading.",
     corporateProductsCoaHint: "Requests for a COA go to the contact page.",
+    // DP-513: the optional BV home sections.
+    bvHomePortfolioLabel: "Product portfolio",
+    bvHomePortfolioHint:
+      "Each card is a catalogue category: its name and product count come from the live catalogue; a category without live products is not shown.",
+    bvHomeSectionTitleLabel: "Heading (empty: the section is hidden)",
+    bvHomePortfolioItemsLabel: "Categories",
+    bvHomePortfolioItemLabel: "Category",
+    bvHomePortfolioCategoryLabel: "Category slug",
+    bvHomePortfolioCategoryHint:
+      "The category's address in the catalogue, e.g. base-oil (as in /products?category=base-oil).",
+    bvHomePortfolioCardLinkLabel: "Card link label",
+    bvHomePortfolioAllLabel: "Button below the cards",
+    bvHomePortfolioAllHint: "e.g. View Full Portfolio → /products.",
+    bvHomeMarketsLabel: "Key target markets",
+    bvHomeMarketsHint: "Only markets the company confirms; no stock photos.",
+    bvHomeMarketsRegionsLabel: "Regions",
+    bvHomeMarketsRegionLabel: "Region",
+    bvHomeMarketsCountriesLabel: "Countries",
+    bvHomePartnershipLabel: "Strategic partnership",
+    bvHomeInsightsLabel: "Latest insights",
+    bvHomeInsightsHint:
+      "The three newest published articles of this language are listed under this heading; none published: the section is hidden.",
+    bvHomeInsightsAllLabel: "Link to all articles",
+    bvHomeClosingLabel: "Closing call to action",
   },
   /** Notes of the routes not (yet) in the CMS (CMS_SITE_REGISTRY). */
   registry: {

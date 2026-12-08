@@ -258,9 +258,142 @@ export const BV_HOME_FIELDS: readonly CmsField[] = [
       },
     ],
   },
+  ...bvHomeExtraFields(),
 ];
 
-export interface BvHomeContent {
+/**
+ * BV-HOME (2026-12-08): five sections of the live home page that the new site did not have.
+ * Each group is optional (a stored home page without it reads as null) and every field of the
+ * group itself is optional, so a home page saved without them (the Dutch page, an older draft)
+ * stays valid; the site shows a section only when its heading is filled in (the portfolio and the
+ * markets also need at least one item). No figures: the counters of the live page contradict each
+ * other (docs/cms/bv-content-claims.md) and are not part of these sections.
+ */
+function bvHomeExtraFields(): CmsField[] {
+  const head = (): CmsField[] => [
+    optional("eyebrow", "Eyebrow", 60),
+    optional("title", "Heading (empty: the section is hidden)", 160),
+    optional("intro", "Intro", 400, true),
+  ];
+  const button = (key: string, label: string, hint?: string): CmsField => ({
+    type: "link",
+    key,
+    label,
+    required: false,
+    ...(hint ? { hint } : {}),
+  });
+  return [
+    {
+      type: "group",
+      key: "portfolio",
+      label: "Product portfolio",
+      optional: true,
+      hint: "Each card is a catalogue category: its name and product count come from the live catalogue; a category without live products is not shown.",
+      fields: [
+        ...head(),
+        {
+          type: "list",
+          key: "items",
+          label: "Categories",
+          itemLabel: "Category",
+          min: 0,
+          max: 8,
+          unique: "category",
+          fields: [
+            text("category", "Category slug", 60, {
+              format: "anchor",
+              hint: "The category's address in the catalogue, e.g. base-oil (as in /products?category=base-oil).",
+            }),
+            optional("description", "Description", 300, true),
+          ],
+        },
+        optional("cardLink", "Card link label", 60),
+        button("all", "Button below the cards", "e.g. View Full Portfolio → /products."),
+      ],
+    },
+    {
+      type: "group",
+      key: "markets",
+      label: "Key target markets",
+      optional: true,
+      hint: "Only markets the company confirms; no stock photos.",
+      fields: [
+        ...head(),
+        {
+          type: "list",
+          key: "regions",
+          label: "Regions",
+          itemLabel: "Region",
+          min: 0,
+          max: 8,
+          fields: [text("name", "Region", 60), long("countries", "Countries", 300)],
+        },
+      ],
+    },
+    {
+      type: "group",
+      key: "partnership",
+      label: "Strategic partnership",
+      optional: true,
+      fields: [
+        ...head(),
+        {
+          type: "list",
+          key: "points",
+          label: "Points",
+          itemLabel: "Point",
+          min: 0,
+          max: 6,
+          fields: [text("text", "Point", 200)],
+        },
+        button("cta", "Button"),
+      ],
+    },
+    {
+      type: "group",
+      key: "insights",
+      label: "Latest insights",
+      optional: true,
+      hint: "The three newest published articles of this language are listed under this heading; none published: the section is hidden.",
+      fields: [...head(), button("all", "Link to all articles")],
+    },
+    {
+      type: "group",
+      key: "closing",
+      label: "Closing call to action",
+      optional: true,
+      fields: [
+        optional("title", "Heading (empty: the section is hidden)", 160),
+        optional("text", "Text", 400, true),
+        button("button", "Button"),
+      ],
+    },
+  ];
+}
+
+type BvHomeLink = { label: string; href: string } | null;
+interface BvHomeHead {
+  eyebrow: string | null;
+  title: string | null;
+  intro: string | null;
+}
+
+/** BV-HOME: the optional sections (null or absent: not stored, the section is hidden). */
+export interface BvHomeExtras {
+  portfolio:
+    | (BvHomeHead & {
+        items: { category: string; description: string | null }[];
+        cardLink: string | null;
+        all: BvHomeLink;
+      })
+    | null;
+  markets: (BvHomeHead & { regions: { name: string; countries: string }[] }) | null;
+  partnership: (BvHomeHead & { points: { text: string }[]; cta: BvHomeLink }) | null;
+  insights: (BvHomeHead & { all: BvHomeLink }) | null;
+  closing: { title: string | null; text: string | null; button: BvHomeLink } | null;
+}
+
+export interface BvHomeContent extends Partial<BvHomeExtras> {
   hero: {
     brand: string;
     tagline: string;

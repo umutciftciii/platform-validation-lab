@@ -170,7 +170,8 @@ describe("UX-SCALE-3: EN renders changed only where approved", () => {
   for (const [file, area] of Object.entries(AREAS)) {
     it(`${file}: only the paged list changed`, () => {
       const before = load("uxs3-en", file);
-      const after = load("catalog-en", file);
+      // DP-513 recorded content-en again; the UX-SCALE-3 recording is kept in fixtures/dp513-en.
+      const after = load(file === "content-en" ? "dp513-en" : "catalog-en", file);
       expect(Object.keys(after).sort()).toEqual(Object.keys(before).map(renamed).sort());
       let changed = 0;
       for (const [key, html] of Object.entries(before)) {

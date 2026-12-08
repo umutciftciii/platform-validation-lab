@@ -27,12 +27,14 @@ import {
   cmsTemplateContentSchema,
   type BvFooterPublic,
   type BvHomeContent,
+  type BvHomeExtras,
   type BvNavPublic,
   type BvNewsIndexContent,
   type MenuPublicLink,
   type CmsLink,
   type CmsPublicArticle,
   type CmsPublicPage,
+  type PublicCategory,
   withPreviewMedia,
 } from "@dream/contracts";
 
@@ -49,7 +51,7 @@ import type { FooterLink, SiteFooterContent } from "@/content/site-footer";
 import { siteFooterUi } from "@/content/site-footer";
 import type { SiteNavContent, SiteNavItem } from "@/content/site-nav";
 import { siteNavUi } from "@/content/site-nav";
-import { catalogConfig, type Read } from "@/lib/catalog-api";
+import { catalogConfig, listCategories, type Read } from "@/lib/catalog-api";
 import {
   DEFAULT_LOCALE,
   isRouteLocale,
@@ -71,7 +73,21 @@ export interface HomeProps {
   services: { services: ServiceItem[]; copy: ServicesCopy };
   ctl: { stages: CtlStage[]; copy: CtlCopy };
   applications: { scenes: ApplicationScene[]; copy: ApplicationsCopy };
+  /**
+   * DP-513: the optional home sections (portfolio, markets, partnership, insights, closing call),
+   * as the CMS stores them; a section without a title (or a revision without the group) is hidden.
+   */
+  extras: BvHomeExtras;
 }
+
+/** DP-513: what the home's portfolio and insights sections list (live catalogue, published news). */
+export interface HomeFeeds {
+  categories: PublicCategory[];
+  articles: CmsPublicArticle[];
+}
+
+/** Insights shows the newest published articles, at most this many. */
+export const HOME_INSIGHTS_MAX = 3;
 
 /** A section of a TEMPLATE page, as validated by CmsTemplateContentSchema. */
 export type TemplateSection =
@@ -227,6 +243,13 @@ function size(src: string): { width: number; height: number } {
 /** ML-6: `locale` gives the interface labels of the sections (the content is the CMS's). */
 export function toHomeProps(c: BvHomeContent, locale: RouteLocale = DEFAULT_LOCALE): HomeProps {
   return {
+    extras: {
+      portfolio: c.portfolio ?? null,
+      markets: c.markets ?? null,
+      partnership: c.partnership ?? null,
+      insights: c.insights ?? null,
+      closing: c.closing ?? null,
+    },
     hero: {
       copy: {
         brand: c.hero.brand,
@@ -738,6 +761,23 @@ export async function getNews(locale: RouteLocale = DEFAULT_LOCALE): Promise<Rea
   const { heading, articles, nav, footer, alternates } = res.data;
   if (!heading) return { ok: false, reason: "unavailable" };
   return { ok: true, data: { heading, articles, nav, footer, alternates, locale, preview: false } };
+}
+
+/**
+ * DP-513: the live lists behind the home's portfolio and insights sections, read only when the
+ * section is shown. A list that cannot be read is empty: the section then hides (never content
+ * from code).
+ */
+export async function getHomeFeeds(view: CmsPageView): Promise<HomeFeeds> {
+  const { portfolio, insights } = view.home.extras;
+  const [categories, news] = await Promise.all([
+    portfolio?.title && portfolio.items.length > 0 ? listCategories(view.locale) : null,
+    insights?.title ? getNews(view.locale) : null,
+  ]);
+  return {
+    categories: categories?.ok ? categories.data : [],
+    articles: news?.ok ? news.data.articles.slice(0, HOME_INSIGHTS_MAX) : [],
+  };
 }
 
 /** The published navigation and footer around a news page (also without a published heading). */
