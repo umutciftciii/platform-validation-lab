@@ -6,6 +6,7 @@
 // research notes of the product page and the texts the screens only show after an action
 // (validation, save errors, labels) as returned by the view-model functions.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { proposalPagedRead } from "./support/proposals-paged";
 import { renderToStaticMarkup } from "./support/en-baseline-render";
 import {
   BV,
@@ -35,8 +36,14 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("../lib/server-api", () => ({
   serverRead: async (path: string, schema: { parse(v: unknown): unknown }) => {
-    if (!reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
-    const v = reads.get(path);
+    const paged = proposalPagedRead(
+      path,
+      (k) => reads.has(k),
+      (k) => reads.get(k),
+    );
+    if (!paged && !reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
+    const v = paged ? paged.value : reads.get(path);
+    if (v === undefined) return { ok: false, status: 404, code: "NOT_FOUND" };
     if (v === FAIL) return { ok: false, status: 500, code: "INTERNAL_ERROR" };
     return { ok: true, data: schema.parse(v) };
   },
@@ -78,8 +85,8 @@ describe("company review list (EN)", () => {
     await listPage({ q: "hvi", category: CAT });
   });
 
-  it("says when products cannot be read, the list fails or there is no access", async () => {
-    reads.delete(productQuery());
+  it("says when categories cannot be read, the list fails or there is no access", async () => {
+    reads.delete(`${C}/sites/${BV}/categories`);
     await listPage();
     reads.set(`${C}/proposals?siteId=${BV}`, FAIL);
     await listPage();

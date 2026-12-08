@@ -317,6 +317,11 @@ export const crm = {
     noAccessText:
       "People are customer data. Ask a platform administrator for a CRM role with lead access on your site.",
     newPerson: "New person",
+    /** UX-SCALE-3 (DP-506): the numbered list. */
+    total: { one: "{count} person", other: "{count} people" },
+    sort: "Sort",
+    sorts: { newest: "Newest first", oldest: "Oldest first", updated_desc: "Last changed first" },
+    pagerLabel: "Pages of the people list",
     personOwner: "Person's account owner",
     anyPersonOwner: "Any person owner",
     personOwnedByMe: "People I own",

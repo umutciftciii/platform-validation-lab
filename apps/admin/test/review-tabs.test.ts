@@ -100,14 +100,25 @@ describe("list filters", () => {
 
   it("reads only valid values from the URL", () => {
     const statuses = ["REVIEW_PENDING", "APPROVED"];
+    const paging = { sort: "", page: 1, pageSize: 25 };
     expect(readReviewFilters({ q: "  saf ", category: CAT, status: "APPROVED" }, statuses)).toEqual(
-      { q: "saf", category: CAT, status: "APPROVED" },
+      { q: "saf", category: CAT, status: "APPROVED", ...paging },
     );
     expect(readReviewFilters({ category: "x", status: "PUBLISHED" }, statuses)).toEqual({
       q: "",
       category: "",
       status: "",
+      ...paging,
     });
+    // UX-SCALE-3 (DP-506): sort, page and page size of the paged list.
+    expect(readReviewFilters({ sort: "name", page: "3", pageSize: "50" }, statuses)).toMatchObject({
+      sort: "name",
+      page: 3,
+      pageSize: 50,
+    });
+    expect(readReviewFilters({ sort: "x", page: "0", pageSize: "30" }, statuses)).toMatchObject(
+      paging,
+    );
     expect(readReviewFilters({ q: "x".repeat(300) }, statuses).q).toHaveLength(100);
   });
 
@@ -132,6 +143,12 @@ describe("list filters", () => {
     expect(reviewListHref("bv", {})).toBe("/company-review?site=bv");
     expect(reviewListHref("bv", { q: "a b", category: CAT, status: "APPROVED" })).toBe(
       `/company-review?site=bv&q=a+b&category=${CAT}&status=APPROVED`,
+    );
+    expect(reviewListHref("bv", { q: "x", sort: "name", page: 2, pageSize: 100 })).toBe(
+      "/company-review?site=bv&q=x&sort=name&pageSize=100&page=2",
+    );
+    expect(reviewListHref("bv", { sort: "", page: 1, pageSize: 25 })).toBe(
+      "/company-review?site=bv",
     );
   });
 

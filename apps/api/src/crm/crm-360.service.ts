@@ -20,7 +20,11 @@ import {
   CRM_OVERVIEW_RECENT,
   CRM_OVERVIEW_STAFF_MAX,
   CRM_PEOPLE_PAGE_SIZE,
+  CRM_PEOPLE_SORTS,
   LEAD_OPEN_STATUSES,
+  ListPageSchema,
+  ListPageSizeSchema,
+  listWindow,
   CrmOwnerFilterSchema,
   CrmPeopleCompanyFilterSchema,
   LeadStatusSchema,
@@ -67,6 +71,10 @@ export interface CrmPeopleListQuery {
   personOwner?: string | undefined;
   status?: string | undefined;
   cursor?: string | undefined;
+  /** UX-SCALE-3 (DP-506): the numbered list (with a total) instead of the cursor list. */
+  page?: string | undefined;
+  pageSize?: string | undefined;
+  sort?: string | undefined;
 }
 
 /** Cursor of the people list: base64url of the last person's id (newest people first). */
@@ -365,6 +373,25 @@ export class Crm360Service {
       status = parsed.data;
     }
     const cursor = query.cursor ? decodeIdCursor(query.cursor) : null;
+    // UX-SCALE-3 (DP-506): `page`, `pageSize` or `sort` asks for the numbered list with a total.
+    const numbered =
+      query.page !== undefined || query.pageSize !== undefined || query.sort !== undefined;
+    if (numbered && cursor) throw invalid("cursor");
+    let paging: { page: number; pageSize: number; sort: (typeof CRM_PEOPLE_SORTS)[number] } | null =
+      null;
+    if (numbered) {
+      const page = ListPageSchema.safeParse(query.page);
+      if (!page.success) throw invalid("page");
+      const pageSize = ListPageSizeSchema.safeParse(query.pageSize);
+      if (!pageSize.success) throw invalid("pageSize");
+      const sort = query.sort ?? "newest";
+      if (!(CRM_PEOPLE_SORTS as readonly string[]).includes(sort)) throw invalid("sort");
+      paging = {
+        page: page.data,
+        pageSize: pageSize.data,
+        sort: sort as (typeof CRM_PEOPLE_SORTS)[number],
+      };
+    }
     const leadMatch: WhereOf<"lead"> = q
       ? {
           anonymisedAt: null,
@@ -382,21 +409,25 @@ export class Crm360Service {
       let byLead: string[] | null = null;
       let byStatus: string[] | null = null;
       if (q || status) {
-        const links = await tx.crmPersonLead.findMany({
-          where: { siteId: { in: siteIds } },
-          select: { leadId: true, personId: true },
-        });
-        const personOf = new Map(links.map((l) => [l.leadId, l.personId]));
-        const leadIds = [...personOf.keys()];
-        const pick = async (where: WhereOf<"lead">) =>
-          leadIds.length
-            ? (
-                await tx.lead.findMany({
-                  where: { siteId: { in: siteIds }, id: { in: leadIds }, ...where },
-                  select: { id: true },
-                })
-              ).map((l) => personOf.get(l.id) as string)
-            : [];
+        // UX-SCALE-3 (DP-506): the matching leads first, then the people linked to them — reads
+        // that follow the matches, not every link and lead of the sites.
+        const pick = async (where: WhereOf<"lead">) => {
+          const leadIds = (
+            await tx.lead.findMany({
+              where: { siteId: { in: siteIds }, ...where },
+              select: { id: true },
+            })
+          ).map((l) => l.id);
+          const people: string[] = [];
+          for (let i = 0; i < leadIds.length; i += 5000) {
+            const links = await tx.crmPersonLead.findMany({
+              where: { siteId: { in: siteIds }, leadId: { in: leadIds.slice(i, i + 5000) } },
+              select: { personId: true },
+            });
+            for (const l of links) people.push(l.personId);
+          }
+          return people;
+        };
         if (q) byLead = await pick(leadMatch);
         if (status) byStatus = await pick({ status });
       }
@@ -449,9 +480,32 @@ export class Crm360Service {
     else if (company) and.push({ companyId: company });
     if (filter.byOwner) and.push({ companyId: { in: filter.byOwner } });
     if (cursor) and.push({ id: { lt: cursor } });
-    const { page, more, people } = await access.crmData(scope, async (tx) => {
+    const { page, more, people, pagination } = await access.crmData(scope, async (tx) => {
+      const where = { siteId: { in: siteIds }, AND: and };
+      if (paging) {
+        const win = listWindow(await tx.crmPerson.count({ where }), paging.page, paging.pageSize);
+        const orderBy =
+          paging.sort === "oldest"
+            ? [{ id: "asc" as const }]
+            : paging.sort === "updated_desc"
+              ? [{ updatedAt: "desc" as const }, { id: "desc" as const }]
+              : [{ id: "desc" as const }];
+        const rows: PersonRow[] = await tx.crmPerson.findMany({
+          where,
+          orderBy,
+          skip: win.skip,
+          take: paging.pageSize,
+          select: PERSON_SELECT,
+        });
+        return {
+          page: rows,
+          more: false,
+          people: await this.people.loadPeople(tx, siteIds, rows),
+          pagination: win.pagination,
+        };
+      }
       const rows: PersonRow[] = await tx.crmPerson.findMany({
-        where: { siteId: { in: siteIds }, AND: and },
+        where,
         orderBy: { id: "desc" },
         take: CRM_PEOPLE_PAGE_SIZE + 1,
         select: PERSON_SELECT,
@@ -461,6 +515,7 @@ export class Crm360Service {
         page: pageRows,
         more: rows.length > CRM_PEOPLE_PAGE_SIZE,
         people: await this.people.loadPeople(tx, siteIds, pageRows),
+        pagination: undefined,
       };
     });
     const companyIds = [...new Set(people.map((p) => p.company?.id).filter(Boolean))] as string[];
@@ -489,7 +544,7 @@ export class Crm360Service {
         ...(ownerFilter ? { owner: ownerFilter } : {}),
         ...(personOwnerFilter ? { personOwner: personOwnerFilter } : {}),
         ...(status ? { status } : {}),
-        paged: Boolean(cursor),
+        paged: Boolean(cursor) || (paging !== null && paging.page > 1),
         accessAssignmentIds: access.grantRefs(CRM_READ, siteIds),
       },
     });
@@ -497,6 +552,7 @@ export class Crm360Service {
     return {
       items,
       nextCursor: more && last ? Buffer.from(last.id).toString("base64url") : null,
+      ...(pagination ? { pagination } : {}),
       sites: access.sites
         .filter((s) => readable.includes(s.id))
         .map((s) => ({ id: s.id, key: s.key, name: s.name })),

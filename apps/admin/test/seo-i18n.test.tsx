@@ -15,6 +15,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SEO_REDIRECT_CSV_SAMPLE } from "@dream/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { seoPagedRead } from "./support/seo-paged";
 import { LocaleProvider } from "../components/i18n/locale-provider";
 import type { AdminLocale } from "../lib/i18n/config";
 import { en as EN_MESSAGES } from "../lib/i18n/messages/en";
@@ -61,8 +62,15 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("../lib/server-api", () => ({
   serverRead: async (path: string, schema: { parse(v: unknown): unknown }) => {
-    if (!reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
-    const v = reads.get(path);
+    // UX-SCALE-3 (DP-506): the paged overview read is answered from the whole-list fixture.
+    const paged = seoPagedRead(
+      path,
+      (k) => reads.has(k),
+      (k) => reads.get(k),
+    );
+    if (paged && paged.value === undefined) return { ok: false, status: 404, code: "NOT_FOUND" };
+    if (!paged && !reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
+    const v = paged ? paged.value : reads.get(path);
     if (v === FAIL) return { ok: false, status: 500, code: "INTERNAL_ERROR" };
     if (v === FORBIDDEN) return { ok: false, status: 403, code: "FORBIDDEN" };
     return { ok: true, data: schema.parse(v) };

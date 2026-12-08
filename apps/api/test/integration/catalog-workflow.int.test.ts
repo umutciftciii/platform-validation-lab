@@ -14,7 +14,7 @@
 // history, snapshot immutability, guards on archiving and deleting published images, and the
 // dp_app privileges of the new tables.
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6016,6 +6016,244 @@ describe("19. ML-8c public catalogue per language", () => {
       expect((await pub("bv", `/products/${NL_SLUG}?locale=nl`)).status).toBe(200);
     } finally {
       await setNlPublic(false);
+    }
+  });
+});
+
+describe("20. UX-SCALE-3: the paged company review list (DP-506)", () => {
+  const N = 1000;
+  let parent: string;
+  let child: string;
+  let other: string;
+  const list = (who: Staff, q: string) =>
+    who.get(`/proposals?${q}`).then((r) => {
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return ProposalListResponseSchema.parse(r.body);
+    });
+  const reviewData = {
+    schemaVersion: 1,
+    family: "UX-SCALE fixture",
+    items: [
+      {
+        kind: "CLASS_CONFLICT",
+        field: "class",
+        text: "Two classes.",
+        sourceIds: [],
+        heldValue: null,
+      },
+    ],
+    sources: [],
+  };
+
+  beforeAll(async () => {
+    const cat = (name: string, parentId: string | null) =>
+      owner.productCategory.create({
+        data: { siteId: BV, parentId, name, slug: `uxs3-${name.toLowerCase()}` },
+        select: { id: true },
+      });
+    parent = (await cat("Parent", null)).id;
+    child = (await cat("Child", parent)).id;
+    other = (await cat("Other", null)).id;
+    const products = Array.from({ length: N }, (_, i) => {
+      const n = String(i + 1).padStart(4, "0");
+      return { id: randomUUID(), code: `UXS3-${n}`, slug: `uxs3-p-${n}`, name: `Uxs3 Oil ${n}` };
+    });
+    await owner.product.createMany({ data: products });
+    // Half listed in the child category (inside the parent), the other half in another one.
+    await owner.productSiteListing.createMany({
+      data: products.map((p, i) => ({
+        productId: p.id,
+        siteId: BV,
+        categoryId: i % 2 ? child : other,
+      })),
+    });
+    const base = Date.parse("2026-04-01T00:00:00Z");
+    const statuses = ["REVIEW_PENDING", "CHANGES_REQUESTED", "APPROVED"] as const;
+    const proposalIds = products.map(() => randomUUID());
+    // A new proposal starts pending (database rule); the decisions follow, keeping updatedAt.
+    await owner.productContentProposal.createMany({
+      data: products.map((p, i) => ({
+        id: proposalIds[i]!,
+        productId: p.id,
+        siteId: BV,
+        locale: "en",
+        proposedSummary: i % 4 ? "A summary." : null,
+        reviewData,
+        sourceRef: "docs/catalog/proposals/uxs3.json",
+        sourceSha256: "c".repeat(64),
+        createdById: root.userId,
+        authorIds: [root.userId],
+        updatedAt: new Date(base + i * 60_000),
+      })),
+    });
+    for (const status of ["CHANGES_REQUESTED", "APPROVED"] as const) {
+      const ids = proposalIds.filter((_, i) => statuses[i % 3] === status);
+      await owner.$executeRaw`
+        UPDATE "ProductContentProposal"
+           SET "status" = ${status}::"ProductContentProposalStatus", "version" = "version" + 1,
+               "decidedAt" = now(), "decidedById" = ${reviewer.userId}::uuid
+         WHERE "id" = ANY(${ids}::uuid[])`;
+    }
+  }, 120_000);
+
+  it("pages every proposal once with its category; the whole list stays for the tools", async () => {
+    const total = await owner.productContentProposal.count({ where: { siteId: BV } });
+    const first = await list(bvEditor, `siteId=${BV}&page=1`);
+    expect(first.proposals).toHaveLength(25);
+    expect(first.pagination).toEqual({
+      page: 1,
+      pageSize: 25,
+      total,
+      totalPages: Math.ceil(total / 25),
+    });
+    const ids: string[] = [];
+    for (let page = 1; page <= Math.ceil(total / 100); page++) {
+      const r = await list(bvEditor, `siteId=${BV}&page=${page}&pageSize=100`);
+      expect(r.proposals.length).toBeLessThanOrEqual(100);
+      ids.push(...r.proposals.map((p) => p.id));
+    }
+    expect(ids).toHaveLength(total);
+    expect(new Set(ids).size).toBe(total);
+    const one = await list(bvEditor, `siteId=${BV}&q=uxs3-0002&page=1`);
+    expect(one.proposals.map((p) => [p.productCode, p.categoryName])).toEqual([
+      ["UXS3-0002", "Child"],
+    ]);
+    expect(one.proposals[0]!.itemCounts.CLASS_CONFLICT).toBe(1);
+    // The older whole list (import and apply-text tools) is unchanged.
+    const whole = await list(bvEditor, `siteId=${BV}`);
+    expect(whole.pagination).toBeUndefined();
+    expect(whole.proposals).toHaveLength(total);
+  });
+
+  it("searches, filters (status, category subtree, language) and sorts in the database", async () => {
+    const all = await list(bvEditor, `siteId=${BV}&q=UXS3&page=1`);
+    expect(all.pagination?.total).toBe(N);
+    expect(all.counts).toEqual({ REVIEW_PENDING: 334, CHANGES_REQUESTED: 333, APPROVED: 333 });
+    const approved = await list(
+      bvEditor,
+      `siteId=${BV}&q=uxs3&status=APPROVED&page=1&pageSize=100`,
+    );
+    expect(approved.pagination?.total).toBe(333);
+    expect(approved.proposals.every((p) => p.status === "APPROVED")).toBe(true);
+    // Counts follow the search, not the status.
+    expect(approved.counts).toEqual(all.counts);
+    const inParent = await list(bvEditor, `siteId=${BV}&q=uxs3&category=${parent}&page=1`);
+    expect(inParent.pagination?.total).toBe(N / 2);
+    expect(inParent.proposals.every((p) => p.categoryName === "Child")).toBe(true);
+    const inOther = await list(bvEditor, `siteId=${BV}&q=uxs3&category=${other}&page=1`);
+    expect(inOther.pagination?.total).toBe(N / 2);
+    const unknown = await list(bvEditor, `siteId=${BV}&category=${randomUUID()}&page=1`);
+    expect(unknown.pagination?.total).toBe(0);
+    expect((await list(bvEditor, `siteId=${BV}&q=uxs3&locale=nl&page=1`)).pagination?.total).toBe(
+      0,
+    );
+    const byName = await list(bvEditor, `siteId=${BV}&q=uxs3%20oil&sort=name&page=2`);
+    expect(byName.proposals[0]!.productName).toBe("Uxs3 Oil 0026");
+    const newest = await list(bvEditor, `siteId=${BV}&q=uxs3&sort=updated_desc&page=1`);
+    expect(newest.proposals[0]!.productCode).toBe("UXS3-1000");
+    const last = await list(bvEditor, `siteId=${BV}&q=uxs3&page=999&pageSize=100`);
+    expect(last.pagination?.page).toBe(10);
+  });
+
+  it("keeps the read rule and the site scope; refuses bad input", async () => {
+    expect((await list(comPublisher, `page=1&q=uxs3`)).pagination?.total).toBe(0);
+    expectError(await comPublisher.get(`/proposals?siteId=${BV}&page=1`), 403, "FORBIDDEN");
+    expectError(await nobody.get(`/proposals?page=1`), 403, "FORBIDDEN");
+    for (const bad of [
+      "pageSize=30",
+      "pageSize=1000",
+      "sort=x",
+      "status=X",
+      "category=x",
+      "evil=1",
+    ]) {
+      expectError(
+        await bvEditor.get(`/proposals?siteId=${BV}&page=1&${bad}`),
+        400,
+        "VALIDATION_FAILED",
+      );
+    }
+  });
+});
+
+describe("21. UX-SCALE-3: the paged review queue (DP-506)", () => {
+  const N = 1050;
+  const queue = (who: Staff, q: string) =>
+    who.get(`/review-queue?${q}`).then((r) => {
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return ReviewQueueResponseSchema.parse(r.body);
+    });
+
+  beforeAll(async () => {
+    const base = Date.parse("2026-05-01T00:00:00Z");
+    await owner.product.createMany({
+      data: Array.from({ length: N }, (_, i) => {
+        const n = String(i + 1).padStart(4, "0");
+        return {
+          id: randomUUID(),
+          code: `UXS3Q-${n}`,
+          slug: `uxs3q-p-${n}`,
+          name: `Queue Oil ${n}`,
+          status: "IN_REVIEW" as const,
+          version: 2,
+          submittedAt: new Date(base + i * 60_000),
+          submittedById: root.userId,
+          submittedVersion: 2,
+        };
+      }),
+    });
+  }, 120_000);
+
+  it("pages every master in review once, oldest submission first; the older call keeps 100", async () => {
+    const total = await owner.product.count({ where: { status: "IN_REVIEW" } });
+    expect(total).toBeGreaterThanOrEqual(N);
+    const first = await queue(reviewer, "page=1&pageSize=25");
+    expect(first.total).toBe(total);
+    expect(first.items).toHaveLength(25);
+    expect(first.pagination).toEqual({
+      page: 1,
+      pageSize: 25,
+      total,
+      totalPages: Math.ceil(total / 25),
+    });
+    const ids: string[] = [];
+    let previous = "";
+    for (let page = 1; page <= Math.ceil(total / 100); page++) {
+      const r = await queue(reviewer, `page=${page}&pageSize=100`);
+      for (const item of r.items) {
+        const at = item.submittedAt;
+        expect(at >= previous).toBe(true);
+        previous = at;
+        ids.push(item.productId);
+      }
+    }
+    expect(ids).toHaveLength(total);
+    expect(new Set(ids).size).toBe(total);
+    // The dashboard's call (no paging) is unchanged: the whole count, the first 100.
+    const legacy = await queue(reviewer, "");
+    expect(legacy.total).toBe(total);
+    expect(legacy.pagination).toBeUndefined();
+    expect(legacy.items).toHaveLength(100);
+    const last = await queue(reviewer, "page=999&pageSize=100");
+    expect(last.pagination?.page).toBe(Math.ceil(total / 100));
+  });
+
+  it("searches by SKU or name in the database; the total stays the whole queue", async () => {
+    const all = await queue(reviewer, "q=uxs3q&page=1");
+    expect(all.pagination?.total).toBe(N);
+    expect(all.items[0]!.code).toBe("UXS3Q-0001");
+    const byName = await queue(reviewer, "q=queue%20oil%201050&page=1");
+    expect(byName.items.map((i) => i.code)).toEqual(["UXS3Q-1050"]);
+    expect(byName.total).toBeGreaterThanOrEqual(N);
+    expect((await queue(reviewer, "q=nothing-like-this&page=1")).pagination?.total).toBe(0);
+  });
+
+  it("keeps the read rule; refuses bad input", async () => {
+    const own = await queue(pm, "q=uxs3q&page=2");
+    expect(own.items[0]).toMatchObject({ canReview: false, reviewBlockedReason: "no_permission" });
+    expectError(await nobody.get("/review-queue?page=1"), 403, "FORBIDDEN");
+    for (const bad of ["pageSize=30", "pageSize=1000", "page=0", "evil=1"]) {
+      expectError(await reviewer.get(`/review-queue?page=1&${bad}`), 400, "VALIDATION_FAILED");
     }
   });
 });

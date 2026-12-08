@@ -2,7 +2,8 @@
 // render suites keep their whole-list fixtures (`/sites/:id/pages`); this answers the paged read
 // from such a fixture the way the API does — news articles left out, searched, filtered,
 // sorted, one page with the total, and the registry entries already in the CMS.
-import { CMS_ARTICLE_TEMPLATE, CMS_SITE_REGISTRY } from "@dream/contracts";
+// UX-SCALE-3 (DP-506): the news list (`type=article`) as well, with its heading page.
+import { CMS_ARTICLE_TEMPLATE, CMS_NEWS_INDEX_KEYS, CMS_SITE_REGISTRY } from "@dream/contracts";
 
 interface Item {
   kind: string;
@@ -70,6 +71,12 @@ export function pagedRead(
         e.site === list.site.key &&
         (imported.has(e.key) || (e.kind === "TEMPLATE" && paths.has(e.path))),
     ).map((e) => e.key);
+  }
+  if (type === "article") {
+    // UX-SCALE-3 (DP-506): the news list heading page comes with the article list.
+    const headingKey = CMS_NEWS_INDEX_KEYS[list.site.key as keyof typeof CMS_NEWS_INDEX_KEYS];
+    value["newsIndex"] =
+      list.items.find((p) => p.kind !== "TEMPLATE" && p.templateKey === headingKey) ?? null;
   }
   return { key, value };
 }

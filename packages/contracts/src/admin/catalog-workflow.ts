@@ -45,6 +45,12 @@
 import { z } from "zod";
 import { RedirectedReferenceSchema, RetiringRedirectSchema } from "./seo-references.js";
 import { UuidSchema } from "../auth/common.js";
+import {
+  ListPageSchema,
+  ListPageSizeSchema,
+  ListPaginationSchema,
+  ListSearchSchema,
+} from "./list-paging.js";
 import { EMPTY_PRODUCT_SEO, ProductSeoSchema } from "../seo.js";
 import {
   ProductStatusSchema,
@@ -570,9 +576,23 @@ export type ReviewQueueItem = z.infer<typeof ReviewQueueItemSchema>;
 
 export const ReviewQueueResponseSchema = z.strictObject({
   items: z.array(ReviewQueueItemSchema).max(100),
+  /** Every master in review (the search does not narrow it). */
   total: z.number().int(),
   /** product:approve platform-wide (the caller is a reviewer). */
   canApprove: z.boolean(),
+  /** UX-SCALE-3 (DP-506): paged mode only — the page answered and the matching total. */
+  pagination: ListPaginationSchema.optional(),
+});
+
+/**
+ * UX-SCALE-3 (DP-506): `GET .../review-queue?page=&pageSize=[&q]` pages the queue (oldest
+ * submission first) and searches SKU and name; without them the first 100 are answered as before
+ * (the overview uses that and `total`).
+ */
+export const ReviewQueueQuerySchema = z.strictObject({
+  q: ListSearchSchema,
+  page: ListPageSchema,
+  pageSize: ListPageSizeSchema,
 });
 export type ReviewQueueResponse = z.infer<typeof ReviewQueueResponseSchema>;
 

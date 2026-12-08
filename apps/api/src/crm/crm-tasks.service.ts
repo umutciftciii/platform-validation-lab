@@ -25,6 +25,10 @@ import {
   CRM_TASK_LIMITS,
   CRM_TASK_OPEN,
   CRM_TASK_PAGE_SIZE,
+  CRM_TASK_SORTS,
+  ListPageSchema,
+  ListPageSizeSchema,
+  listWindow,
   CRM_TASK_PRIORITIES,
   CRM_TASK_STATUSES,
   CRM_TASK_VIEWS,
@@ -125,6 +129,9 @@ export interface CrmTaskListQuery {
   companyId?: string | undefined;
   personId?: string | undefined;
   siteId?: string | undefined;
+  page?: string | undefined;
+  pageSize?: string | undefined;
+  sort?: string | undefined;
 }
 
 const OPEN: CrmTaskStatus[] = [...CRM_TASK_OPEN];
@@ -150,6 +157,17 @@ function parseList<T extends string>(raw: string | undefined, allowed: readonly 
     out.add(part as T);
   }
   return [...out];
+}
+
+/** UX-SCALE-3 (DP-506): a paging value of the address through its contracts schema, or a 400. */
+function parseWith<T>(
+  schema: { safeParse: (v: unknown) => { success: boolean; data?: T } },
+  raw: string | undefined,
+  path: string,
+): T {
+  const r = schema.safeParse(raw);
+  if (!r.success) throw invalid(path);
+  return r.data as T;
 }
 
 const isOpen = (status: CrmTaskStatus) => status === "TODO" || status === "IN_PROGRESS";
@@ -315,6 +333,16 @@ export class CrmTasksService {
     const companyId = parseUuid(query.companyId, "companyId");
     const personId = parseUuid(query.personId, "personId");
     const q = query.q?.trim().slice(0, CRM_TASK_LIMITS.query) || null;
+    // UX-SCALE-3 (DP-506): a list (never a calendar range) answers one page with `page`/`pageSize`.
+    const paging =
+      query.page !== undefined || query.pageSize !== undefined || query.sort !== undefined
+        ? {
+            page: parseWith(ListPageSchema, query.page, "page"),
+            pageSize: parseWith(ListPageSizeSchema, query.pageSize, "pageSize"),
+            sort: parseList(query.sort, CRM_TASK_SORTS, "sort")[0] ?? "default",
+          }
+        : null;
+    if (paging && range) throw invalid("page", "range");
     const now = new Date();
     const read = siteIds.length
       ? await access.crmData({ siteIds, includePlatform: false }, async (tx) => {
@@ -369,17 +397,34 @@ export class CrmTasksService {
                   : {}),
               };
           const take = range ? CRM_TASK_CALENDAR_MAX : CRM_TASK_PAGE_SIZE;
+          const sort = paging?.sort ?? "default";
           const orderBy =
-            view === "done" && !range
-              ? [{ completedAt: "desc" as const }, { id: "desc" as const }]
-              : view === "all" && !range
+            sort === "due_asc"
+              ? [{ dueAt: "asc" as const }, { id: "asc" as const }]
+              : sort === "due_desc"
                 ? [{ dueAt: "desc" as const }, { id: "desc" as const }]
-                : [{ dueAt: "asc" as const }, { id: "asc" as const }];
+                : sort === "updated_desc"
+                  ? [{ updatedAt: "desc" as const }, { id: "desc" as const }]
+                  : sort === "title"
+                    ? [{ title: "asc" as const }, { id: "asc" as const }]
+                    : view === "done" && !range
+                      ? [
+                          { completedAt: { sort: "desc" as const, nulls: "last" as const } },
+                          { id: "desc" as const },
+                        ]
+                      : view === "all" && !range
+                        ? [{ dueAt: "desc" as const }, { id: "desc" as const }]
+                        : [{ dueAt: "asc" as const }, { id: "asc" as const }];
+          // A paged list counts its rows and reads one page; otherwise one more row than the
+          // answer holds tells whether it is truncated.
+          const win = paging
+            ? listWindow(await tx.crmTask.count({ where }), paging.page, paging.pageSize)
+            : null;
           const rows: TaskRow[] = await tx.crmTask.findMany({
             where,
             select: TASK_SELECT,
             orderBy,
-            take: take + 1,
+            ...(win ? { skip: win.skip, take: paging!.pageSize } : { take: take + 1 }),
           });
           const count = (v: CrmTaskView) =>
             tx.crmTask.count({
@@ -395,10 +440,11 @@ export class CrmTasksService {
             count("upcoming"),
             count("overdue"),
           ]);
-          const page = rows.slice(0, take);
+          const page = win ? rows : rows.slice(0, take);
           return {
             page,
-            more: rows.length > page.length,
+            pagination: win?.pagination,
+            more: win ? false : rows.length > page.length,
             refs: await this.refs(access, tx, page),
             counts: { mine, today, upcoming, overdue },
           };
@@ -430,6 +476,16 @@ export class CrmTasksService {
       truncated: read?.more ?? false,
       counts: read?.counts ?? { mine: 0, today: 0, upcoming: 0, overdue: 0 },
       sites: await this.sitesBlock(access, siteIds),
+      ...(paging
+        ? {
+            pagination: read?.pagination ?? {
+              page: 1,
+              pageSize: paging.pageSize,
+              total: 0,
+              totalPages: 1,
+            },
+          }
+        : {}),
     };
   }
 

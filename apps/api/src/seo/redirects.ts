@@ -318,11 +318,20 @@ export async function redirectedReferences<
 ): Promise<(T & RedirectedReference)[]> {
   const paths = [...new Set(refs.map((r) => referencePath(r.path)).filter((p) => p !== null))];
   if (!paths.length) return [];
-  const rows = await db.siteRedirect.findMany({
-    where: { siteId, sourcePath: { in: paths.slice(0, 1000) }, sourceQuery: "", active: true },
-    select: { sourcePath: true, target: true },
-  });
-  const target = new Map(rows.map((r) => [r.sourcePath, r.target]));
+  // UX-SCALE-3 (DP-506): every path is looked up, 1000 at a time (was: the first 1000 only).
+  const target = new Map<string, string>();
+  for (let i = 0; i < paths.length; i += 1000) {
+    const rows = await db.siteRedirect.findMany({
+      where: {
+        siteId,
+        sourcePath: { in: paths.slice(i, i + 1000) },
+        sourceQuery: "",
+        active: true,
+      },
+      select: { sourcePath: true, target: true },
+    });
+    for (const r of rows) target.set(r.sourcePath, r.target);
+  }
   return refs.flatMap((r) => {
     const to = target.get(referencePath(r.path) ?? "");
     return to === undefined ? [] : [{ ...r, target: to }];

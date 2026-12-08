@@ -57,6 +57,17 @@ export const crmTasks = {
     empty: "No tasks in this list.",
     emptyFiltered: "No task matches the search or the filters.",
     truncated: "Only the first {n} tasks are shown. Narrow the search or the filters.",
+    /** UX-SCALE-3 (DP-506): the server-paged lists. */
+    total: { one: "{count} task", other: "{count} tasks" },
+    sort: "Sort",
+    sorts: {
+      default: "Usual order of the list",
+      due_asc: "Earliest due first",
+      due_desc: "Latest due first",
+      updated_desc: "Last changed first",
+      title: "Title (A–Z)",
+    },
+    pagerLabel: "Pages of the task list",
     due: "Due {date}",
     overdueSince: "Overdue since {date}",
     completedOn: "Completed {date}",

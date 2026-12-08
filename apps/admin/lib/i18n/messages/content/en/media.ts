@@ -6,6 +6,19 @@ export const media = {
     "Images and GIF animations for this site's pages, news articles and link previews. Every file belongs to one site.",
   count: { one: "{count} file", other: "{count} files" },
   filter: { label: "Show", all: "All", image: "Images", animation: "Animations" },
+  /** UX-SCALE-3 (DP-506): the server-paged library. */
+  list: {
+    filterCount: "{label} ({count})",
+    searchLabel: "Search the library",
+    search: "Search",
+    searchPlaceholder: "Title, alternative text or file name",
+    sort: "Sort",
+    sorts: { newest: "Newest first", oldest: "Oldest first", title: "Title (A–Z)" },
+    apply: "Apply",
+    clear: "Clear search",
+    noMatch: "No file matches this search. Change it or clear it.",
+    pagerLabel: "Pages of the media library",
+  },
   upload: {
     button: "Upload files",
     busy: "Uploading {name}…",

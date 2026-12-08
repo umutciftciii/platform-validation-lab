@@ -20,6 +20,7 @@
  */
 import { z } from "zod";
 import { EmailSchema, UuidSchema } from "../auth/common.js";
+import { LIST_PAGE_SIZES, ListPaginationSchema } from "./list-paging.js";
 import { CountryCodeSchema, LeadContactChannelSchema, LeadStatusSchema } from "../leads.js";
 
 const IsoDate = z.iso.datetime({ offset: true });
@@ -445,7 +446,14 @@ export type CrmNoteInput = z.input<typeof CrmNoteInputSchema>;
 /** CRM-3: the overview of the CRM (`/overview`). */
 export const ADMIN_CRM_OVERVIEW_API = `${ADMIN_CRM_API}/overview`;
 
+/** The cursor-paged list (pickers): people per answer. */
 export const CRM_PEOPLE_PAGE_SIZE = 50;
+/**
+ * UX-SCALE-3 (DP-506): the sort choices of the numbered people list (`?page&pageSize&sort`).
+ * `newest` is the cursor list's order (id, newest first).
+ */
+export const CRM_PEOPLE_SORTS = ["newest", "oldest", "updated_desc"] as const;
+export type CrmPeopleSort = (typeof CRM_PEOPLE_SORTS)[number];
 /** CRM-3: rows per section of a 360° view (leads, requests, contacts, notes). */
 export const CRM_360_LIMIT = 100;
 /** CRM-3: recently changed companies on the overview. */
@@ -471,8 +479,11 @@ export const CrmPersonSummarySchema = CrmPersonSchema.extend({
 export type CrmPersonSummary = z.infer<typeof CrmPersonSummarySchema>;
 
 export const CrmPeopleListResponseSchema = z.strictObject({
-  items: z.array(CrmPersonSummarySchema).max(CRM_PEOPLE_PAGE_SIZE),
+  items: z.array(CrmPersonSummarySchema).max(Math.max(...LIST_PAGE_SIZES)),
+  /** The cursor list's next page (null in the numbered list, which answers `pagination`). */
   nextCursor: z.string().nullable(),
+  /** UX-SCALE-3 (DP-506): with `page` / `pageSize`, the page answered and the total. */
+  pagination: ListPaginationSchema.optional(),
   /** Sites the caller reads people of (crm:read and lead:read). */
   sites: z.array(CrmSiteSchema),
   /** CRM-5: of those, the sites where the caller may add and change people (crm:manage). */

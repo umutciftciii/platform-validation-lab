@@ -166,6 +166,9 @@ const meeting = (over: Partial<CrmMeeting> = {}): CrmMeeting => ({
 });
 const tasksUrl = (q: Record<string, string>) =>
   `${ADMIN_CRM_TASKS_API}?${new URLSearchParams(q).toString()}`;
+/** UX-SCALE-3 (DP-506): the Tasks screen reads one page (default sort, page 1, 25 rows). */
+const listUrl = (q: Record<string, string>, paging: Record<string, string> = {}) =>
+  tasksUrl({ ...q, sort: "default", page: "1", pageSize: "25", ...paging });
 const search = (q: Record<string, string> = {}) => ({ searchParams: Promise.resolve(q) }) as never;
 
 afterEach(() => {
@@ -176,7 +179,7 @@ afterEach(() => {
 
 describe("CRM R4 Tasks screen", () => {
   it("lists my tasks with the list tabs and their counts, links to the company and person", async () => {
-    reads.set(tasksUrl({ view: "mine" }), LIST([task()]));
+    reads.set(listUrl({ view: "mine" }), LIST([task()]));
     const out = await page(TasksPage(search()));
     for (const text of [
       "Assigned to me",
@@ -201,7 +204,7 @@ describe("CRM R4 Tasks screen", () => {
 
   it("marks overdue tasks in words and filters by search, responsible, priority and status", async () => {
     reads.set(
-      tasksUrl({
+      listUrl({
         view: "all",
         q: "invoice",
         ownerUserId: OTHER,
@@ -223,7 +226,7 @@ describe("CRM R4 Tasks screen", () => {
   });
 
   it("is in Turkish, with the same lists", async () => {
-    reads.set(tasksUrl({ view: "overdue" }), LIST([late]));
+    reads.set(listUrl({ view: "overdue" }), LIST([late]));
     const out = await page(TasksPage(search({ view: "overdue" })), "tr");
     for (const text of [
       "Görevler",
@@ -242,10 +245,41 @@ describe("CRM R4 Tasks screen", () => {
   });
 
   it("says why it cannot show tasks", async () => {
-    reads.set(tasksUrl({ view: "mine" }), LIST([]));
+    reads.set(listUrl({ view: "mine" }), LIST([]));
     expect(await page(TasksPage(search()))).toContain("No tasks in this list.");
     reads.clear();
     expect(await page(TasksPage(search()))).toContain("The tasks could not be loaded");
+  });
+
+  it("UX-SCALE-3 (DP-506): pages the list on the server, sort and page size in the address", async () => {
+    const tasks = Array.from({ length: 50 }, (_, i) =>
+      task({ id: `${T1.slice(0, -4)}${String(i).padStart(4, "0")}` }),
+    );
+    reads.set(listUrl({ view: "all", q: "price" }, { sort: "title", page: "3", pageSize: "50" }), {
+      ...LIST(tasks),
+      pagination: { page: 3, pageSize: 50, total: 1100, totalPages: 22 },
+    });
+    const out = await page(
+      TasksPage(search({ view: "all", q: "price", sort: "title", page: "3", pageSize: "50" })),
+    );
+    expect(out).toContain("1100 tasks");
+    expect(out).toContain('aria-label="Pages of the task list"');
+    expect(out).toContain("101–150 of 1100");
+    // Pager links keep the view, search, sort and size; the tabs start at page 1.
+    expect(out).toContain(
+      'href="/crm/tasks?view=all&amp;q=price&amp;sort=title&amp;pageSize=50&amp;page=4"',
+    );
+    expect(out).toContain(
+      'href="/crm/tasks?view=overdue&amp;q=price&amp;sort=title&amp;pageSize=50"',
+    );
+    expect(out).toContain('<option value="title" selected="">Title (A–Z)</option>');
+    expect(out).not.toContain("Only the first");
+    const tr = await page(
+      TasksPage(search({ view: "all", q: "price", sort: "title", page: "3", pageSize: "50" })),
+      "tr",
+    );
+    expect(tr).toContain("1100 görev");
+    expect(tr).toContain("Görev listesinin sayfaları");
   });
 });
 

@@ -25,6 +25,12 @@ import { z } from "zod";
 import { LocaleTagSchema } from "../site-locales.js";
 import { UuidSchema } from "../auth/common.js";
 import { REVIEW_COMMENT_MAX } from "./catalog-workflow.js";
+import {
+  ListPageSchema,
+  ListPageSizeSchema,
+  ListPaginationSchema,
+  ListSearchSchema,
+} from "./list-paging.js";
 
 const IsoDate = z.iso.datetime({ offset: true });
 const VersionSchema = z.number().int().min(1);
@@ -241,12 +247,40 @@ export const ProposalSummarySchema = z.strictObject({
   hasText: z.boolean(),
   itemCounts: ReviewItemCountsSchema,
   updatedAt: IsoDate,
+  /**
+   * UX-SCALE-3 (DP-506): the category the product is listed in on the proposal's site (paged
+   * list only; null when the product is not listed there).
+   */
+  categoryName: z.string().nullable().optional(),
 });
 export type ProposalSummary = z.infer<typeof ProposalSummarySchema>;
+
+/**
+ * UX-SCALE-3 (DP-506): the paged proposal list. `GET /proposals` with `page` or `pageSize`
+ * answers one page — searched (product name or SKU), filtered (status, category with its
+ * sub-categories, language) and sorted in the database, with the total; `counts` then follow the
+ * search, category and language (not the status). Without them the older whole list is unchanged
+ * (the import and apply-text tools read it).
+ */
+export const PROPOSAL_LIST_SORTS = ["code", "name", "updated_desc"] as const;
+export type ProposalListSort = (typeof PROPOSAL_LIST_SORTS)[number];
+export const ProposalListQuerySchema = z.strictObject({
+  siteId: UuidSchema.optional(),
+  status: ProposalStatusSchema.optional(),
+  q: ListSearchSchema,
+  category: UuidSchema.optional(),
+  locale: LocaleTagSchema.optional(),
+  sort: z.enum(PROPOSAL_LIST_SORTS).default("code"),
+  page: ListPageSchema,
+  pageSize: ListPageSizeSchema,
+});
+export type ProposalListQuery = z.input<typeof ProposalListQuerySchema>;
 
 export const ProposalListResponseSchema = z.strictObject({
   proposals: z.array(ProposalSummarySchema),
   counts: z.record(ProposalStatusSchema, z.number().int().min(0)),
+  /** UX-SCALE-3: present on a paged read; `proposals` then holds at most `pageSize`. */
+  pagination: ListPaginationSchema.optional(),
 });
 export type ProposalListResponse = z.infer<typeof ProposalListResponseSchema>;
 

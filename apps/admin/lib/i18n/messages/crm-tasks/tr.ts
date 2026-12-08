@@ -59,6 +59,17 @@ export const crmTasks: Messages["crmTasks"] = {
     empty: "Bu listede görev yok.",
     emptyFiltered: "Aramaya veya filtrelere uyan görev yok.",
     truncated: "Yalnız ilk {n} görev gösteriliyor. Aramayı veya filtreleri daraltın.",
+    /** UX-SCALE-3 (DP-506): sunucu taraflı sayfalı listeler. */
+    total: { one: "{count} görev", other: "{count} görev" },
+    sort: "Sıralama",
+    sorts: {
+      default: "Listenin olağan sırası",
+      due_asc: "Son tarihi en yakın önce",
+      due_desc: "Son tarihi en uzak önce",
+      updated_desc: "Son değişen önce",
+      title: "Başlık (A–Z)",
+    },
+    pagerLabel: "Görev listesinin sayfaları",
     due: "Son tarih {date}",
     overdueSince: "{date} tarihinden beri gecikmede",
     completedOn: "{date} tarihinde tamamlandı",

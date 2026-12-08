@@ -20,6 +20,12 @@
  */
 import { z } from "zod";
 import { UuidSchema } from "../auth/common.js";
+import {
+  ListPageSchema,
+  ListPageSizeSchema,
+  ListPaginationSchema,
+  ListSearchSchema,
+} from "./list-paging.js";
 
 export const CMS_MEDIA_API = "/api/v1/admin/cms/media";
 /** First path segment of library files on both sites (reserved for CMS pages). */
@@ -267,6 +273,16 @@ export const CmsMediaListResponseSchema = z.object({
   items: z.array(CmsMediaItemSchema),
   /** Whether the caller may upload, edit and delete items of this site (`media:upload`). */
   canManage: z.boolean(),
+  /** UX-SCALE-3 (DP-506): paged mode only — the page answered. */
+  pagination: ListPaginationSchema.optional(),
+  /** UX-SCALE-3 (DP-506): paged mode only — the items of each kind after the search. */
+  counts: z
+    .strictObject({
+      all: z.number().int().min(0),
+      image: z.number().int().min(0),
+      animation: z.number().int().min(0),
+    })
+    .optional(),
 });
 export type CmsMediaListResponse = z.infer<typeof CmsMediaListResponseSchema>;
 
@@ -294,6 +310,24 @@ export const CmsMediaDeleteRequestSchema = z.strictObject({
 
 /** List filter of `GET .../sites/:siteId/media?kind=`. */
 export const CmsMediaListKindSchema = z.enum(["image", "animation"]).optional();
+
+/** UX-SCALE-3 (DP-506): the library's sort choices (`newest`: the legacy order). */
+export const CMS_MEDIA_LIST_SORTS = ["newest", "oldest", "title"] as const;
+export type CmsMediaListSort = (typeof CMS_MEDIA_LIST_SORTS)[number];
+
+/**
+ * UX-SCALE-3 (DP-506): `GET .../sites/:siteId/media?page=&pageSize=[&kind&q&sort]` answers one
+ * page of the library (the newest version of each family) with `pagination` and `counts`; the
+ * search looks in the title, the alternative text and the file name. Without `page` and
+ * `pageSize` the answer is the whole library, unchanged (the media picker uses it).
+ */
+export const CmsMediaListQuerySchema = z.strictObject({
+  kind: z.preprocess((v) => (v === "" ? undefined : v), CmsMediaListKindSchema),
+  q: ListSearchSchema,
+  sort: z.enum(CMS_MEDIA_LIST_SORTS).default("newest"),
+  page: ListPageSchema,
+  pageSize: ListPageSizeSchema,
+});
 
 /** Files of an item the admin API serves (staff only): thumbnails, the served file, the upload. */
 /**

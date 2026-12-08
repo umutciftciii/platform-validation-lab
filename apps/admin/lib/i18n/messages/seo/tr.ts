@@ -71,6 +71,25 @@ export const seo: Messages["seo"] = {
       changesNotPublished: "Değişiklikler yayınlanmadı",
       live: "Yayında",
       inSitemap: "Site haritasında",
+      /** UX-SCALE-3 (DP-506): sunucuda sayfalanan liste. */
+      matching: {
+        one: "Arama ve filtreyle {count} adres eşleşiyor",
+        other: "Arama ve filtreyle {count} adres eşleşiyor",
+      },
+      filterCount: "{label} ({count})",
+      searchLabel: "Adreslerde ara",
+      search: "Ara",
+      searchPlaceholder: "Ad, adres veya SEO başlığı",
+      sort: "Sırala",
+      sorts: {
+        default: "Önce sayfalar, adrese göre",
+        name: "Ad (A–Z)",
+        path: "Adres (A–Z)",
+      },
+      apply: "Uygula",
+      clear: "Aramayı temizle",
+      noMatch: "Bu aramayla eşleşen adres yok. Aramayı değiştirin veya temizleyin.",
+      pagerLabel: "SEO listesinin sayfaları",
     },
     filters: {
       all: "Tümü",

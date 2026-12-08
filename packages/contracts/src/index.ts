@@ -3,6 +3,7 @@ export * from "./errors.js";
 export * from "./auth/common.js";
 export * from "./auth/staff.js";
 export * from "./auth/member.js";
+export * from "./admin/list-paging.js";
 export * from "./admin/members.js";
 export * from "./admin/system-actor.js";
 export * from "./admin/users.js";

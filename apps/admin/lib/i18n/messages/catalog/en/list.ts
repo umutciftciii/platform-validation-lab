@@ -98,6 +98,18 @@ export const list = {
     panelTitle: "Waiting for a decision",
     inReview: "{n} in review",
     inReviewFollowOnly: "{n} in review · you can follow, not decide",
+    /** UX-SCALE-3 (DP-506): the paged queue. */
+    matching: {
+      one: "{count} product matches the search",
+      other: "{count} products match the search",
+    },
+    searchLabel: "Search the review queue",
+    search: "Search",
+    searchPlaceholder: "SKU or product name",
+    apply: "Apply",
+    clear: "Clear search",
+    noMatch: "No product in review matches this search.",
+    pagerLabel: "Pages of the review queue",
     error: {
       title: "The review queue could not be loaded",
       forbidden: "Your roles do not include reading products.",

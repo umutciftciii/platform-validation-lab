@@ -34,17 +34,28 @@ interface BrandDraft {
 
 const emptyBrand: BrandDraft = { name: "", manufacturer: "", country: "", notes: "" };
 
+/**
+ * UX-SCALE-3 (DP-506): one page of brands; search, state filter, sort and pages live in the
+ * address (the server page around it). A created brand shows at once and the page is read again
+ * so the list, its order and its counts stay those of the server.
+ */
 export function GlobalCatalogManager({
   brands: initial,
   canEdit,
+  summary,
+  filtered,
 }: {
   brands: GlobalBrand[];
   canEdit: boolean;
+  /** The count line of the list ("1,204 brands · 1,100 active · 104 archived"). */
+  summary: string;
+  /** Whether a search or filter narrows the list (empty state wording). */
+  filtered: boolean;
 }) {
   const [brands, setBrands] = useState(initial);
   const [adding, setAdding] = useState(false);
-  const [q, setQ] = useState("");
   const notify = useNotice();
+  const router = useRouter();
   const t = useT();
 
   const put = (b: GlobalBrand, message: string) => {
@@ -52,38 +63,15 @@ export function GlobalCatalogManager({
       list.some((x) => x.id === b.id) ? list.map((x) => (x.id === b.id ? b : x)) : [b, ...list],
     );
     notify?.(message, "success");
+    router.refresh();
   };
-  const term = q.trim().toLowerCase();
-  const shown = term
-    ? brands.filter(
-        (b) => b.name.toLowerCase().includes(term) || b.manufacturer.toLowerCase().includes(term),
-      )
-    : brands;
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-ink-3" aria-live="polite">
-        {t("catalog.xrefs.brands.count", { count: brands.length })}
-        {term ? t("catalog.xrefs.brands.shown", { n: shown.length }) : ""}
-      </p>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative w-full sm:max-w-sm">
-          <label htmlFor="brand-filter" className="sr-only">
-            {t("catalog.xrefs.brands.filter")}
-          </label>
-          <input
-            id="brand-filter"
-            className={cx(FIELD, "pl-9")}
-            placeholder={t("catalog.xrefs.brands.filterPlaceholder")}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-          <Icon
-            name="search"
-            size={16}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
-          />
-        </div>
+        <p className="text-sm text-ink-3" aria-live="polite">
+          {summary}
+        </p>
         {canEdit && !adding ? (
           <button type="button" className={buttonStyles.primary} onClick={() => setAdding(true)}>
             <Icon name="plus" size={17} />
@@ -105,15 +93,13 @@ export function GlobalCatalogManager({
           }}
         />
       ) : null}
-      {shown.length === 0 ? (
+      {brands.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line-strong px-4 py-8 text-center text-sm text-ink-3">
-          {brands.length === 0
-            ? t("catalog.xrefs.brands.empty")
-            : t("catalog.xrefs.brands.noMatch")}
+          {filtered ? t("catalog.xrefs.brands.noMatch") : t("catalog.xrefs.brands.empty")}
         </p>
       ) : (
         <ul className="space-y-3">
-          {shown.map((b) => (
+          {brands.map((b) => (
             <BrandCard key={b.id} brand={b} canEdit={canEdit} onChange={put} />
           ))}
         </ul>

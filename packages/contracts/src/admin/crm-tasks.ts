@@ -23,6 +23,7 @@ import { z } from "zod";
 import { UuidSchema } from "../auth/common.js";
 import { ADMIN_CRM_API, CrmCompanyRefSchema, CrmSiteSchema, CrmStaffSchema } from "./crm.js";
 import { CrmMeetingSchema } from "./crm-meetings.js";
+import { ListPaginationSchema } from "./list-paging.js";
 
 const IsoDate = z.iso.datetime({ offset: true });
 /** A calendar day `YYYY-MM-DD`. */
@@ -54,8 +55,14 @@ export const CRM_TASK_LIMITS = {
   query: 100,
 } as const;
 
-/** Tasks one list answer holds (beyond: `truncated`). */
+/** Tasks one unpaged list answer holds (beyond: `truncated`). */
 export const CRM_TASK_PAGE_SIZE = 100;
+/**
+ * UX-SCALE-3 (DP-506): the sorts of a paged list (`page` / `pageSize`). "default" keeps the list's
+ * own order (done: last completed first; all: latest due first; the others: earliest due first).
+ */
+export const CRM_TASK_SORTS = ["default", "due_asc", "due_desc", "updated_desc", "title"] as const;
+export type CrmTaskSort = (typeof CRM_TASK_SORTS)[number];
 /** Tasks with a due time in one calendar range (the calendar's range is CRM_CALENDAR_RANGE_DAYS). */
 export const CRM_TASK_CALENDAR_MAX = 500;
 /** Rows per section of the agenda (dashboard). */
@@ -222,6 +229,11 @@ export const CrmTaskListResponseSchema = z.strictObject({
     overdue: z.number().int().min(0),
   }),
   sites: CrmTaskSitesSchema,
+  /**
+   * UX-SCALE-3 (DP-506): with `page` or `pageSize` (lists only, not a calendar range) one page of
+   * the list with the total; `truncated` is then false.
+   */
+  pagination: ListPaginationSchema.optional(),
 });
 export type CrmTaskListResponse = z.infer<typeof CrmTaskListResponseSchema>;
 

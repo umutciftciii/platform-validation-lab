@@ -18,16 +18,18 @@ import {
   type CmsMediaResponse,
 } from "@dream/contracts";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useId, useRef, useState, type FormEvent } from "react";
 import {
   deleteMedia,
   formatBytes,
   getMedia,
-  listMedia,
   mediaFileSrc,
   updateMedia,
   uploadMedia,
 } from "../../lib/cms-media-client";
+import { mediaListHref, type MediaListState } from "../../lib/media-list";
+import { ListPager } from "../list-pager";
 import { ADMIN_TIME_ZONE, INTL_LOCALE } from "../../lib/i18n/config";
 import { useAdminLocale, useT } from "../i18n/locale-provider";
 import { useNotice } from "../catalog/notices";
@@ -559,20 +561,37 @@ export function MediaDetails({
   );
 }
 
-/** Content › Media: the library of one site. */
+/**
+ * Content › Media: the library of one site.
+ * UX-SCALE-3 (DP-506): one page from the server (`initial`); kind, search, sort and page are
+ * links and a GET form on the address. After an upload, a new version or a delete the page is
+ * read again (`router.refresh`); a title or alt text change updates its card in place.
+ */
 export function MediaLibrary({
   siteId,
+  siteParam,
+  state,
   initial,
 }: {
   siteId: string;
+  siteParam: string;
+  state: MediaListState;
   initial: CmsMediaListResponse;
 }) {
   const t = useT();
-  const [items, setItems] = useState<CmsMediaItem[]>([...initial.items]);
-  const [kind, setKind] = useState<KindFilter>("all");
+  const router = useRouter();
+  const [edited, setEdited] = useState<ReadonlyMap<string, CmsMediaItem>>(new Map());
   const [detail, setDetail] = useState<CmsMediaResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const shown = filterItems(items, kind);
+  const shown = initial.items.map((i) => edited.get(i.id) ?? i);
+  const counts = initial.counts;
+  const pagination = initial.pagination ?? {
+    page: 1,
+    pageSize: state.pageSize,
+    total: shown.length,
+    totalPages: 1,
+  };
+  const hrefFor = (s: Partial<MediaListState>) => mediaListHref(siteParam, { ...state, ...s });
 
   async function open(item: Pick<CmsMediaItem, "id">) {
     setError(null);
@@ -581,15 +600,10 @@ export function MediaLibrary({
     else setError(res.message);
   }
 
-  async function reload() {
-    const res = await listMedia(siteId);
-    if (res.ok) setItems(res.data.items);
-  }
-
-  const filters: { key: KindFilter; label: string }[] = [
-    { key: "all", label: t("content.media.filter.all") },
-    { key: "image", label: t("content.media.filter.image") },
-    { key: "animation", label: t("content.media.filter.animation") },
+  const filters: { key: MediaListState["kind"]; label: string; count: number | undefined }[] = [
+    { key: "", label: t("content.media.filter.all"), count: counts?.all },
+    { key: "image", label: t("content.media.filter.image"), count: counts?.image },
+    { key: "animation", label: t("content.media.filter.animation"), count: counts?.animation },
   ];
 
   return (
@@ -597,12 +611,7 @@ export function MediaLibrary({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <p className="max-w-2xl text-sm text-ink-3">{t("content.media.upload.hint")}</p>
         {initial.canManage ? (
-          <UploadButton
-            siteId={siteId}
-            onUploaded={(item) =>
-              setItems((list) => [item, ...list.filter((i) => i.id !== item.id)])
-            }
-          />
+          <UploadButton siteId={siteId} onUploaded={() => router.refresh()} />
         ) : null}
       </div>
       {initial.canManage ? null : (
@@ -611,35 +620,102 @@ export function MediaLibrary({
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label={t("content.media.filter.label")} className="flex gap-1">
+        <nav aria-label={t("content.media.filter.label")} className="flex flex-wrap gap-1">
           {filters.map((f) => (
-            <button
-              key={f.key}
-              type="button"
-              aria-pressed={kind === f.key}
-              onClick={() => setKind(f.key)}
+            <Link
+              key={f.key || "all"}
+              href={hrefFor({ kind: f.key, page: 1 })}
+              aria-current={state.kind === f.key ? "page" : undefined}
               className={cx(
                 "rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-                kind === f.key ? "bg-petrol-soft text-petrol-strong" : "text-ink-3 hover:text-ink",
+                state.kind === f.key
+                  ? "bg-petrol-soft text-petrol-strong"
+                  : "text-ink-3 hover:text-ink",
               )}
             >
-              {f.label}
-            </button>
+              {f.count === undefined
+                ? f.label
+                : t("content.media.list.filterCount", { label: f.label, count: f.count })}
+            </Link>
           ))}
-        </div>
+        </nav>
         <span className="tabular text-sm text-ink-3">
-          {t("content.media.count", { count: shown.length })}
+          {t("content.media.count", { count: pagination.total })}
         </span>
       </div>
+      <form
+        method="get"
+        action="/content/media"
+        role="search"
+        aria-label={t("content.media.list.searchLabel")}
+        className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto]"
+      >
+        <input type="hidden" name="site" value={siteParam} />
+        {state.kind ? <input type="hidden" name="kind" value={state.kind} /> : null}
+        {state.pageSize !== 25 ? (
+          <input type="hidden" name="pageSize" value={state.pageSize} />
+        ) : null}
+        <label className="relative block">
+          <span className="sr-only">{t("content.media.list.search")}</span>
+          <Icon
+            name="search"
+            size={17}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
+          />
+          <input
+            type="search"
+            name="q"
+            defaultValue={state.q}
+            maxLength={100}
+            placeholder={t("content.media.list.searchPlaceholder")}
+            className={cx(FIELD, "pl-9")}
+          />
+        </label>
+        <label>
+          <span className="sr-only">{t("content.media.list.sort")}</span>
+          <select name="sort" defaultValue={state.sort} className={FIELD}>
+            <option value="newest">{t("content.media.list.sorts.newest")}</option>
+            <option value="oldest">{t("content.media.list.sorts.oldest")}</option>
+            <option value="title">{t("content.media.list.sorts.title")}</option>
+          </select>
+        </label>
+        <div className="flex items-center gap-3">
+          <button type="submit" className={cx(buttonStyles.primary, "shrink-0")}>
+            {t("content.media.list.apply")}
+          </button>
+          {state.q ? (
+            <Link
+              href={hrefFor({ q: "", page: 1 })}
+              className="whitespace-nowrap text-sm font-medium text-petrol-strong hover:underline"
+            >
+              {t("content.media.list.clear")}
+            </Link>
+          ) : null}
+        </div>
+      </form>
       {error ? <FormMessage kind="error">{error}</FormMessage> : null}
       {shown.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line-strong bg-surface">
           <EmptyState icon="image" title={t("content.media.empty.title")}>
-            {items.length === 0 ? t("content.media.empty.body") : t("content.media.empty.filtered")}
+            {state.q
+              ? t("content.media.list.noMatch")
+              : (counts?.all ?? 0) === 0
+                ? t("content.media.empty.body")
+                : t("content.media.empty.filtered")}
           </EmptyState>
         </div>
       ) : (
-        <MediaGrid items={shown} onOpen={(item) => void open(item)} />
+        <>
+          <MediaGrid items={shown} onOpen={(item) => void open(item)} />
+          {initial.pagination ? (
+            <ListPager
+              pagination={pagination}
+              hrefFor={(page, pageSize) => hrefFor({ page, pageSize })}
+              t={t}
+              label={t("content.media.list.pagerLabel")}
+            />
+          ) : null}
+        </>
       )}
       {detail ? (
         <MediaDetails
@@ -648,16 +724,15 @@ export function MediaLibrary({
           onClose={() => setDetail(null)}
           onChanged={(d) => {
             setDetail(d);
-            setItems((list) => list.map((i) => (i.id === d.item.id ? d.item : i)));
+            setEdited((m) => new Map(m).set(d.item.id, d.item));
           }}
-          onDeleted={(id) => {
+          onDeleted={() => {
             setDetail(null);
-            setItems((list) => list.filter((i) => i.id !== id));
-            void reload();
+            router.refresh();
           }}
           onVersionUploaded={(item) => {
-            // DP-456: the grid shows the family's newest version.
-            setItems((list) => [item, ...list.filter((i) => i.familyId !== item.familyId)]);
+            // DP-456: the grid shows the family's newest version (read again from the server).
+            router.refresh();
             void open(item);
           }}
           onOpenVersion={(id) => void open({ id })}

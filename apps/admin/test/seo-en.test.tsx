@@ -11,6 +11,7 @@
 // `react`'s useState is replaced here by a queue: a test lists the states the next components start
 // in (in render order; KEEP = the component's own initial value). Nothing else of React changes.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { seoPagedRead } from "./support/seo-paged";
 import { createTranslator } from "../lib/i18n/translate";
 import { renderToStaticMarkup } from "./support/en-baseline-render";
 import {
@@ -48,8 +49,15 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("../lib/server-api", () => ({
   serverRead: async (path: string, schema: { parse(v: unknown): unknown }) => {
-    if (!reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
-    const v = reads.get(path);
+    // UX-SCALE-3 (DP-506): the paged overview read is answered from the whole-list fixture.
+    const paged = seoPagedRead(
+      path,
+      (k) => reads.has(k),
+      (k) => reads.get(k),
+    );
+    if (paged && paged.value === undefined) return { ok: false, status: 404, code: "NOT_FOUND" };
+    if (!paged && !reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
+    const v = paged ? paged.value : reads.get(path);
     if (v === FAIL) return { ok: false, status: 500, code: "INTERNAL_ERROR" };
     if (v === FORBIDDEN) return { ok: false, status: 403, code: "FORBIDDEN" };
     return { ok: true, data: schema.parse(v) };

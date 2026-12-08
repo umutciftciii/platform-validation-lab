@@ -5,11 +5,14 @@
  */
 import {
   COUNTRY_CODES,
+  CRM_PEOPLE_SORTS,
   LEAD_STATUSES,
   type CrmCompanyField,
   type CrmCompanySummary,
+  type CrmPeopleSort,
 } from "@dream/contracts";
 import type { AdminLocale } from "./i18n/config";
+import { readChoice, readPage, readPageSize, type ListPageSize } from "./list-paging";
 import type { Translate } from "./i18n/types";
 import { countryName } from "./leads-view";
 
@@ -103,11 +106,13 @@ export interface PeopleListFilters {
   personOwner: string;
   /** A lead status: at least one lead of the person has it. */
   status: string;
-  cursor: string;
+  /** UX-SCALE-3 (DP-506): the numbered list's sort, page and page size. */
+  sort: CrmPeopleSort;
+  page: number;
+  pageSize: ListPageSize;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CURSOR = /^[A-Za-z0-9_-]{1,200}$/;
 
 /** Filters from the address bar; a value the API would refuse is dropped (no error page). */
 export function readPeopleFilters(
@@ -118,7 +123,6 @@ export function readPeopleFilters(
   const owner = one(params["owner"]).toLowerCase();
   const personOwner = one(params["personOwner"]).toLowerCase();
   const status = one(params["status"]).toUpperCase();
-  const cursor = one(params["cursor"]);
   return {
     q: one(params["q"]).slice(0, 100),
     site: UUID.test(site) ? site : "",
@@ -127,7 +131,10 @@ export function readPeopleFilters(
     personOwner:
       personOwner === "me" || personOwner === "none" || UUID.test(personOwner) ? personOwner : "",
     status: (LEAD_STATUSES as readonly string[]).includes(status) ? status : "",
-    cursor: CURSOR.test(cursor) ? cursor : "",
+    // An older address with a cursor opens the first page.
+    sort: readChoice(params, "sort", CRM_PEOPLE_SORTS, "newest"),
+    page: readPage(params),
+    pageSize: readPageSize(params),
   };
 }
 
@@ -135,26 +142,31 @@ export function hasPeopleFilters(f: PeopleListFilters): boolean {
   return Boolean(f.q || f.company || f.owner || f.personOwner || f.status);
 }
 
-const PEOPLE_KEYS = ["q", "site", "company", "owner", "personOwner", "status", "cursor"] as const;
+const PEOPLE_KEYS = ["q", "site", "company", "owner", "personOwner", "status"] as const;
 
-/** The API query of the people list. */
+/** The API query of the people list (UX-SCALE-3: always the numbered list). */
 export function peopleListQuery(f: PeopleListFilters): string {
   const p = new URLSearchParams();
   for (const key of PEOPLE_KEYS) {
     const v = f[key];
     if (v) p.set(key === "site" ? "siteId" : key, v);
   }
-  const s = p.toString();
-  return s ? `?${s}` : "";
+  p.set("sort", f.sort);
+  p.set("page", String(f.page));
+  p.set("pageSize", String(f.pageSize));
+  return `?${p.toString()}`;
 }
 
-/** The console address of the people list with these filters. */
+/** The console address of the people list with these filters (defaults left out). */
 export function peopleListHref(f: Partial<PeopleListFilters>): string {
   const p = new URLSearchParams();
   for (const key of PEOPLE_KEYS) {
     const v = f[key];
     if (v) p.set(key, v);
   }
+  if (f.sort && f.sort !== "newest") p.set("sort", f.sort);
+  if (f.page && f.page > 1) p.set("page", String(f.page));
+  if (f.pageSize && f.pageSize !== 25) p.set("pageSize", String(f.pageSize));
   const s = p.toString();
   return s ? `/crm/people?${s}` : "/crm/people";
 }

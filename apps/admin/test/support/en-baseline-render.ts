@@ -89,6 +89,11 @@
 // the CMS pages, the pager under them, the existing site pages folded behind a summary; content-en
 // is recorded again with UXS1_RECORD_EN=1 (only that file). The LEGAL-FOOTER recording it replaces
 // is kept in fixtures/uxs1-en, and test/uxs1-en-texts.test.ts allows only those changes.
+// UX-SCALE-3 (DP-506): the brands, news, company review and SEO lists are paged on the server — a
+// search and filter form, the totals and the pager; catalog-pages-render, company-review-en,
+// company-review-render, content-en and seo-en are recorded again with UXS3_RECORD_EN=1 (only
+// those files). The recordings they replace are kept in fixtures/uxs3-en, and
+// test/uxs3-en-texts.test.ts allows only those changes.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -127,7 +132,8 @@ const RECORD =
   process.env["UI1_RECORD_EN"] === "1" ||
   process.env["DP489_RECORD_EN"] === "1" ||
   process.env["LF_RECORD_EN"] === "1" ||
-  process.env["UXS1_RECORD_EN"] === "1";
+  process.env["UXS1_RECORD_EN"] === "1" ||
+  process.env["UXS3_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

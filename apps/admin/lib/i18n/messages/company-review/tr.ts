@@ -136,6 +136,18 @@ export const companyReview: Messages["companyReview"] = {
     noMatch: "Bu aramayla eşleşen ürün yok. Aramayı değiştirin veya filtreleri temizleyin.",
     empty: "Bu görünümde öneri yok.",
     noText: "Metin önerilmedi",
+    /** UX-SCALE-3 (DP-506): sunucu taraflı sayfalı liste. */
+    matching: {
+      one: "Arama ve filtrelerle eşleşen {count} öneri",
+      other: "Arama ve filtrelerle eşleşen {count} öneri",
+    },
+    sort: "Sıralama",
+    sorts: {
+      code: "Ürün kodu, ardından dil",
+      name: "Ürün adı (A–Z)",
+      updated_desc: "Son değişen önce",
+    },
+    pagerLabel: "Öneri listesinin sayfaları",
   },
 
   detail: {

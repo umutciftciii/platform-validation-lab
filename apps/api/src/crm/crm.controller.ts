@@ -182,6 +182,9 @@ export class AdminCrmController {
       personOwner: single(query["personOwner"]),
       status: single(query["status"]),
       cursor: single(query["cursor"]),
+      page: single(query["page"]),
+      pageSize: single(query["pageSize"]),
+      sort: single(query["sort"]),
     });
   }
 

@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ADMIN_CRM_PEOPLE_API, CrmPeopleListResponseSchema, LEAD_STATUSES } from "@dream/contracts";
+import {
+  ADMIN_CRM_PEOPLE_API,
+  CRM_PEOPLE_SORTS,
+  CrmPeopleListResponseSchema,
+  LEAD_STATUSES,
+} from "@dream/contracts";
 import { FIELD, PageHeader, SITE_SHORT } from "../../../../components/catalog/parts";
 import { Icon } from "../../../../components/icons";
+import { ListPager } from "../../../../components/list-pager";
 import {
   buttonStyles,
   cx,
@@ -41,6 +47,8 @@ const DATE_OPTIONS: Intl.DateTimeFormatOptions = {
  * first, with search (name, e-mail, typed company or company name), site, company, account-owner
  * and lead-status filters. Each row opens the person's profile. Customer data: the API audits
  * every read (filters by kind, never the search text).
+ * UX-SCALE-3 (DP-506): numbered pages with the total (25 / 50 / 100, sort and page in the
+ * address); the search and lead-status filters are resolved in the database.
  */
 export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/people">) {
   await requireStaffSession();
@@ -71,7 +79,13 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
       </div>
     );
   }
-  const { items, nextCursor, sites } = list.data;
+  const { items, sites } = list.data;
+  const pagination = list.data.pagination ?? {
+    page: 1,
+    pageSize: filters.pageSize,
+    total: items.length,
+    totalPages: 1,
+  };
   // A company id in the filter comes from a company page ("all people of this company").
   const companyIsId = filters.company !== "" && !["any", "none"].includes(filters.company);
   return (
@@ -92,11 +106,7 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
       <Panel
         id="people"
         title={t("crm.peopleList.title")}
-        description={
-          nextCursor
-            ? t("crm.list.shownMore", { n: items.length })
-            : t("crm.list.shown", { n: items.length })
-        }
+        description={t("crm.peopleList.total", { count: pagination.total })}
         bodyClassName="px-0! pb-2! pt-3!"
       >
         <form
@@ -106,7 +116,10 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
           aria-label={t("crm.peopleList.filterLabel")}
           className="border-b border-line px-5 pb-4 sm:px-6"
         >
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-[minmax(0,2fr)_repeat(5,minmax(0,1fr))_auto]">
+          {filters.pageSize !== 25 ? (
+            <input type="hidden" name="pageSize" value={filters.pageSize} />
+          ) : null}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-[minmax(0,2fr)_repeat(6,minmax(0,1fr))_auto]">
             <label className="relative block">
               <span className="sr-only">{t("crm.peopleList.searchLabel")}</span>
               <Icon
@@ -171,6 +184,16 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
                 {LEAD_STATUSES.map((s) => (
                   <option key={s} value={s}>
                     {statusLabel(s, t)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span className="sr-only">{t("crm.peopleList.sort")}</span>
+              <select name="sort" defaultValue={filters.sort} className={FIELD}>
+                {CRM_PEOPLE_SORTS.map((s) => (
+                  <option key={s} value={s}>
+                    {t(`crm.peopleList.sorts.${s}`)}
                   </option>
                 ))}
               </select>
@@ -280,29 +303,13 @@ export default async function CrmPeoplePage({ searchParams }: PageProps<"/crm/pe
             })}
           </ul>
         )}
-        {nextCursor || filters.cursor ? (
-          <div className="flex justify-between gap-3 border-t border-line px-5 pt-3 sm:px-6">
-            {filters.cursor ? (
-              <Link
-                key="first"
-                href={peopleListHref({ ...filters, cursor: "" })}
-                className={buttonStyles.secondary}
-              >
-                {t("crm.list.firstPage")}
-              </Link>
-            ) : (
-              <span key="no-first" />
-            )}
-            {nextCursor ? (
-              <Link
-                key="next"
-                href={peopleListHref({ ...filters, cursor: nextCursor })}
-                className={buttonStyles.secondary}
-              >
-                {t("crm.list.nextPage")}
-              </Link>
-            ) : null}
-          </div>
+        {items.length > 0 ? (
+          <ListPager
+            pagination={pagination}
+            hrefFor={(page, pageSize) => peopleListHref({ ...filters, page, pageSize })}
+            t={t}
+            label={t("crm.peopleList.pagerLabel")}
+          />
         ) : null}
       </Panel>
     </div>

@@ -2,18 +2,17 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   CategoryListResponseSchema,
-  PAGE_SIZE_MAX,
-  ProductListResponseSchema,
+  PROPOSAL_LIST_SORTS,
   ProposalContextResponseSchema,
   ProposalListResponseSchema,
   ProposalStatusSchema,
-  type ProductListItem,
   type ProposalStatus,
 } from "@dream/contracts";
 import { FIELD, PageHeader } from "../../../components/catalog/parts";
 import { PreviewLinkButton } from "../../../components/catalog/preview-link-button";
 import { ProposalStatusPill } from "../../../components/catalog/proposal-review";
 import { Icon } from "../../../components/icons";
+import { ListPager } from "../../../components/list-pager";
 import {
   buttonStyles,
   EmptyState,
@@ -26,7 +25,6 @@ import { flattenTree } from "../../../lib/catalog-view";
 import { getTranslator } from "../../../lib/i18n/server";
 import { canOpenCompanyReview, statusLabel } from "../../../lib/proposals-view";
 import {
-  filterProposals,
   readReviewFilters,
   reviewAttention,
   reviewHref,
@@ -36,40 +34,19 @@ import { serverRead } from "../../../lib/server-api";
 import { requireStaffSession } from "../../../lib/server-session";
 
 const CATALOG = "/api/v1/admin/catalog";
-/** Upper bound of product pages read for the category column and filter (100 per page). */
-const MAX_PRODUCT_PAGES = 20;
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslator();
   return { title: t("companyReview.title") };
 }
 
-/** Every product of the site's catalogue view (optionally of one category), or null on failure. */
-async function readProducts(
-  siteId: string,
-  categoryId?: string,
-): Promise<ProductListItem[] | null> {
-  const out: ProductListItem[] = [];
-  for (let page = 1; page <= MAX_PRODUCT_PAGES; page++) {
-    const q = new URLSearchParams({
-      siteId,
-      sort: "name",
-      order: "asc",
-      page: String(page),
-      pageSize: String(PAGE_SIZE_MAX),
-    });
-    if (categoryId) q.set("categoryId", categoryId);
-    const res = await serverRead(`${CATALOG}/products?${q.toString()}`, ProductListResponseSchema);
-    if (!res.ok) return null;
-    out.push(...res.data.items);
-    if (out.length >= res.data.total || res.data.items.length === 0) break;
-  }
-  return out;
-}
-
 /**
  * DP-172 (ADR-022), DP-189: the company's list of proposed product content, per site. Search by
  * product name or SKU, filter by category and review status; one click opens a product's review.
+ * UX-SCALE-3 (DP-506): one page of proposals from the server — search, category (with its
+ * sub-categories), status and sort in the database, 25 / 50 / 100 a page, state in the address.
+ * The list used to read every proposal with its review data and up to 20 product pages one after
+ * another for the category column and filter; the API now answers each row's category.
  */
 export default async function CompanyReviewPage({ searchParams }: PageProps<"/company-review">) {
   await requireStaffSession();
@@ -97,25 +74,32 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
   const filters = readReviewFilters(query, ProposalStatusSchema.options);
   const status = filters.status ? (filters.status as ProposalStatus) : undefined;
 
-  const [list, categories, products, inCategory] = await Promise.all([
-    serverRead(
-      `${CATALOG}/proposals?siteId=${site.id}${status ? `&status=${status}` : ""}`,
-      ProposalListResponseSchema,
-    ),
+  const sort = filters.sort || "code";
+  const apiQuery = new URLSearchParams({
+    siteId: site.id,
+    sort,
+    page: String(filters.page ?? 1),
+    pageSize: String(filters.pageSize ?? 25),
+  });
+  if (status) apiQuery.set("status", status);
+  if (filters.q) apiQuery.set("q", filters.q);
+  if (filters.category) apiQuery.set("category", filters.category);
+  const [list, categories] = await Promise.all([
+    serverRead(`${CATALOG}/proposals?${apiQuery.toString()}`, ProposalListResponseSchema),
     serverRead(`${CATALOG}/sites/${site.id}/categories`, CategoryListResponseSchema),
-    readProducts(site.id),
-    filters.category ? readProducts(site.id, filters.category) : Promise.resolve(null),
   ]);
   const tree = categories.ok ? flattenTree(categories.data.items) : [];
-  const categoryOf = new Map(
-    (products ?? []).map((p) => [p.id, p.listing?.categoryName ?? null] as const),
-  );
-  // A chosen category that could not be read filters nothing out rather than everything.
-  const categorySet = filters.category && inCategory ? new Set(inCategory.map((p) => p.id)) : null;
-  const shown = list.ok ? filterProposals(list.data.proposals, filters.q, categorySet) : [];
-  const narrowed = Boolean(filters.q || categorySet);
+  const shown = list.ok ? list.data.proposals : [];
+  const pagination = list.ok ? list.data.pagination : undefined;
+  const narrowed = Boolean(filters.q || filters.category);
   const statusHref = (s?: ProposalStatus) =>
-    reviewListHref(siteKey, { q: filters.q, category: filters.category, status: s ?? "" });
+    reviewListHref(siteKey, {
+      q: filters.q,
+      category: filters.category,
+      status: s ?? "",
+      sort: filters.sort ?? "",
+      pageSize: filters.pageSize ?? 25,
+    });
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -158,18 +142,21 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
             changes: list.data.counts.CHANGES_REQUESTED,
             approved: list.data.counts.APPROVED,
           })}
-          bodyClassName="px-0! pb-2! pt-3!"
+          bodyClassName="px-0! pb-3! pt-3!"
         >
           <form
             method="get"
             action="/company-review"
             role="search"
             aria-label={t("companyReview.list.filterLabel")}
-            className="grid grid-cols-1 gap-3 border-b border-line px-5 pb-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto] sm:px-6"
+            className="grid grid-cols-1 gap-3 border-b border-line px-5 pb-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
           >
             <input type="hidden" name="site" value={siteKey} />
             {status ? <input type="hidden" name="status" value={status} /> : null}
-            <label className="relative block">
+            {filters.pageSize && filters.pageSize !== 25 ? (
+              <input type="hidden" name="pageSize" value={filters.pageSize} />
+            ) : null}
+            <label className="relative block sm:col-span-2 lg:col-span-1">
               <span className="sr-only">{t("companyReview.list.searchLabel")}</span>
               <Icon
                 name="search"
@@ -201,6 +188,16 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
                 ))}
               </select>
             </label>
+            <label>
+              <span className="sr-only">{t("companyReview.list.sort")}</span>
+              <select name="sort" defaultValue={sort} className={FIELD}>
+                {PROPOSAL_LIST_SORTS.map((o) => (
+                  <option key={o} value={o}>
+                    {t(`companyReview.list.sorts.${o}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div className="flex gap-2">
               <button type="submit" className={cx(buttonStyles.secondary, "flex-1 sm:flex-none")}>
                 <Icon name="search" size={16} />
@@ -208,7 +205,11 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
               </button>
               {narrowed ? (
                 <Link
-                  href={reviewListHref(siteKey, { status: status ?? "" })}
+                  href={reviewListHref(siteKey, {
+                    status: status ?? "",
+                    sort: filters.sort ?? "",
+                    pageSize: filters.pageSize ?? 25,
+                  })}
                   className={cx(buttonStyles.ghost, "flex-1 sm:flex-none")}
                 >
                   {t("companyReview.list.clear")}
@@ -217,7 +218,7 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
             </div>
             <nav
               aria-label={t("companyReview.list.statusFilter")}
-              className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] sm:col-span-3 sm:flex-wrap [&::-webkit-scrollbar]:hidden"
+              className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] sm:col-span-2 sm:flex-wrap lg:col-span-4 [&::-webkit-scrollbar]:hidden"
             >
               {[undefined, ...ProposalStatusSchema.options].map((s) => {
                 const n = s
@@ -242,17 +243,14 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
               })}
             </nav>
           </form>
-          {categories.ok && products === null ? (
+          {!categories.ok ? (
             <p className="border-b border-line px-5 py-2 text-xs text-ink-3 sm:px-6">
               {t("companyReview.list.categoriesIncomplete")}
             </p>
           ) : null}
-          {narrowed ? (
+          {narrowed && pagination ? (
             <p className="px-5 pt-3 text-sm text-ink-3 sm:px-6" role="status">
-              {t("companyReview.list.showing", {
-                count: shown.length,
-                total: list.data.proposals.length,
-              })}
+              {t("companyReview.list.matching", { count: pagination.total })}
             </p>
           ) : null}
           {shown.length === 0 ? (
@@ -263,7 +261,7 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
             <ul className="divide-y divide-line" data-proposal-list="">
               {shown.map((p) => {
                 const a = reviewAttention(p.itemCounts);
-                const category = categoryOf.get(p.productId);
+                const category = p.categoryName ?? null;
                 return (
                   <li key={p.id}>
                     <Link
@@ -313,6 +311,14 @@ export default async function CompanyReviewPage({ searchParams }: PageProps<"/co
               })}
             </ul>
           )}
+          {pagination && pagination.total > 0 ? (
+            <ListPager
+              pagination={pagination}
+              hrefFor={(page, pageSize) => reviewListHref(siteKey, { ...filters, page, pageSize })}
+              t={t}
+              label={t("companyReview.list.pagerLabel")}
+            />
+          ) : null}
         </Panel>
       )}
     </div>
