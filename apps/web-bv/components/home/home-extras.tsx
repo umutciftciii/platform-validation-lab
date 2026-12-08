@@ -10,8 +10,10 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { MarketCards } from "@/components/home/market-cards";
+import { PartnershipStages } from "@/components/home/partnership-stages";
 import { browseHref } from "@/components/products/browse";
 import { categoryArt } from "@/components/products/catalog-visuals";
+import { HOME_INSIGHTS_MAX } from "@/lib/cms-home";
 import { dictionary, formatDate, plural } from "@/lib/i18n";
 import { localizeHref, type RouteLocale } from "@/lib/locale-routing";
 
@@ -22,6 +24,8 @@ import { localizeHref, type RouteLocale } from "@/lib/locale-routing";
  * categories the live catalogue has (name and count from the API, art from the catalogue's own
  * files); insights lists the newest published articles. Server-rendered; DP-514: the markets
  * become picture cards with a light reveal (market-cards.tsx) once a region has an image.
+ * DP-515: the partnership becomes connected stages (partnership-stages.tsx), insights a featured
+ * article; the closing call is no longer shown (the footer's call closes the home page).
  */
 type Extras = BvHomeExtras;
 type Head = { eyebrow: string | null; title: string | null; intro: string | null };
@@ -160,29 +164,42 @@ export function HomeMarkets({ section }: { section: Extras["markets"] }) {
 
 export function HomePartnership({ section }: { section: Extras["partnership"] }) {
   if (!section?.title) return null;
+  // DP-515: the points as connected stages on an amber line (partnership-stages.tsx).
+  return <PartnershipStages section={section} />;
+}
+
+/** The cover of an article, sized for where it sits (the featured one is wide). */
+function ArticleCover({
+  article,
+  sizes,
+  className,
+}: {
+  article: CmsPublicArticle;
+  sizes: string;
+  className: string;
+}) {
+  if (!article.coverImage) return null;
+  const asset = cmsRenderAsset(article.coverImage);
   return (
-    <section id="partnership" className="hx hx-band" aria-labelledby="partnership-title">
-      <div className="tp-inner hx-split">
-        <div>
-          <SectionHead id="partnership-title" head={section} />
-          {section.cta ? (
-            <CmsLink href={section.cta.href} className="tp-button">
-              {section.cta.label}
-            </CmsLink>
-          ) : null}
-        </div>
-        {section.points.length > 0 ? (
-          <ul className="hx-points">
-            {section.points.map((p) => (
-              <li key={p.text}>{p.text}</li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
-    </section>
+    <Image
+      src={article.coverImage}
+      alt={article.coverAlt ?? ""}
+      width={asset?.width ?? 1448}
+      height={asset?.height ?? 1086}
+      sizes={sizes}
+      // DP-452: library files bypass the optimiser cache (ADR-036 D8).
+      unoptimized={isCmsLibrarySrc(article.coverImage)}
+      className={className}
+    />
   );
 }
 
+/**
+ * DP-515: the newest article as a wide editorial feature (picture about 55%, text 45%; one under
+ * the other on phones), the next two (at most) as smaller cards beside each other under it. The
+ * date is the article's own (its original date where the CMS has one, COM-5); the whole feature is
+ * one link (the title's), "Read article" is its visible cue.
+ */
 export function HomeInsights({
   section,
   articles,
@@ -194,72 +211,77 @@ export function HomeInsights({
 }) {
   if (!section?.title || articles.length === 0) return null;
   const ui = dictionary(locale).news;
+  const [featured, ...rest] = articles.slice(0, HOME_INSIGHTS_MAX);
   return (
-    <section id="insights" className="hx" aria-labelledby="insights-title">
+    <section id="insights" className="hx ins" aria-labelledby="insights-title">
       <div className="tp-inner">
         <SectionHead id="insights-title" head={section} action={<OutlineLink link={section.all} />} />
-        <ul className="news-grid hx-grid" aria-label={ui.articlesLabel}>
-          {articles.map((a) => {
-            const titleId = `insight-${a.slug}`;
-            return (
-              <li key={a.slug} className="news-card">
-                <article aria-labelledby={titleId} className="news-card-body">
-                  {a.coverImage ? (
-                    <div className="news-card-media">
-                      <Image
-                        src={a.coverImage}
-                        alt={a.coverAlt ?? ""}
-                        width={cmsRenderAsset(a.coverImage)?.width ?? 1448}
-                        height={cmsRenderAsset(a.coverImage)?.height ?? 1086}
-                        sizes="(min-width: 900px) 33vw, 100vw"
-                        // DP-452: library files bypass the optimiser cache (ADR-036 D8).
-                        unoptimized={isCmsLibrarySrc(a.coverImage)}
-                        className="news-card-image"
-                      />
-                    </div>
-                  ) : null}
-                  <div className="news-card-text">
-                    <time dateTime={a.firstPublishedAt} className="news-date">
-                      {formatDate(locale, a.firstPublishedAt)}
-                    </time>
-                    <h3 id={titleId} className="news-card-title">
-                      <Link href={a.path} className="news-card-link">
-                        {a.title}
-                      </Link>
-                    </h3>
-                    <p className="news-card-excerpt">{a.excerpt}</p>
-                    <span className="news-card-more" aria-hidden="true">
-                      {ui.readMore} →
-                    </span>
-                  </div>
-                </article>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    </section>
-  );
-}
-
-export function HomeClosing({ section }: { section: Extras["closing"] }) {
-  if (!section?.title) return null;
-  return (
-    <section className="hx tp-cta" aria-labelledby="closing-title">
-      <div className="tp-inner">
-        <div className="tp-cta-inner">
-          <div>
-            <h2 id="closing-title" className="tp-cta-title hx-closing-title">
-              {section.title}
-            </h2>
-            {section.text ? <p className="tp-intro">{section.text}</p> : null}
-          </div>
-          {section.button ? (
-            <CmsLink href={section.button.href} className="tp-button tp-button-outline">
-              {section.button.label}
-            </CmsLink>
+        <article
+          aria-labelledby={`insight-${featured!.slug}`}
+          className="ins-feature"
+          data-cover={Boolean(featured!.coverImage)}
+        >
+          {featured!.coverImage ? (
+            <div className="ins-feature-media">
+              <ArticleCover
+                article={featured!}
+                sizes="(min-width: 900px) 55vw, 100vw"
+                className="ins-feature-image"
+              />
+              <div className="ins-feature-shade" aria-hidden="true" />
+            </div>
           ) : null}
-        </div>
+          <div className="ins-feature-text">
+            <time dateTime={featured!.firstPublishedAt} className="news-date ins-date">
+              {formatDate(locale, featured!.firstPublishedAt)}
+            </time>
+            <h3 id={`insight-${featured!.slug}`} className="ins-feature-title">
+              <Link href={featured!.path} className="news-card-link">
+                {featured!.title}
+              </Link>
+            </h3>
+            <p className="ins-feature-excerpt">{featured!.excerpt}</p>
+            <span className="ins-read" aria-hidden="true">
+              {ui.readMore}
+              <span className="ins-read-arrow">→</span>
+            </span>
+          </div>
+        </article>
+        {rest.length > 0 ? (
+          <ul className="ins-more" aria-label={ui.articlesLabel}>
+            {rest.map((a) => {
+              const titleId = `insight-${a.slug}`;
+              return (
+                <li key={a.slug} className="news-card ins-card">
+                  <article aria-labelledby={titleId} className="ins-card-body">
+                    {a.coverImage ? (
+                      <div className="ins-card-media">
+                        <ArticleCover
+                          article={a}
+                          sizes="(min-width: 900px) 18vw, (min-width: 600px) 40vw, 100vw"
+                          className="ins-card-image"
+                        />
+                      </div>
+                    ) : null}
+                    <div className="ins-card-text">
+                      <time dateTime={a.firstPublishedAt} className="news-date">
+                        {formatDate(locale, a.firstPublishedAt)}
+                      </time>
+                      <h3 id={titleId} className="ins-card-title">
+                        <Link href={a.path} className="news-card-link">
+                          {a.title}
+                        </Link>
+                      </h3>
+                      <span className="news-card-more" aria-hidden="true">
+                        {ui.readMore} →
+                      </span>
+                    </div>
+                  </article>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </div>
     </section>
   );
