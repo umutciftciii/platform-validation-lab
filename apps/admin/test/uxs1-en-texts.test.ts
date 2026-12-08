@@ -27,7 +27,8 @@ const SUMMARY =
 
 describe("UX-SCALE-1: EN renders changed only where approved", () => {
   const before = load("uxs1-en", "content-en");
-  const after = load("catalog-en", "content-en");
+  // UX-SCALE-3 recorded content-en again; the UX-SCALE-1 recording is kept in fixtures/uxs3-en.
+  const after = load("uxs3-en", "content-en");
 
   it("adds the filter form, the pager and the folded routes to the content list, nothing else", () => {
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());

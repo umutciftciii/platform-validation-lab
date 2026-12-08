@@ -99,6 +99,27 @@ export const pages = {
     emptyEdit: "Write the first article: a title, a summary, an optional cover image and the body.",
     emptyRead: "Content editors of this site write articles here.",
     listLabel: "News articles of {site}",
+    /** UX-SCALE-3 (DP-506): server-paged article list (search, publication, sort, pages). */
+    countFiltered: { one: "{count} matching article", other: "{count} matching articles" },
+    filters: {
+      label: "Search and filter articles",
+      search: "Search articles",
+      searchPlaceholder: "Title or address",
+      status: "Publication",
+      statusAll: "Any publication state",
+      statusDraft: "Never published",
+      statusPublished: "On the site",
+      statusUnpublished: "Unpublished",
+      sort: "Sort",
+      sortUpdatedDesc: "Last changed first",
+      sortUpdatedAsc: "Oldest change first",
+      sortTitle: "Title (A–Z)",
+      apply: "Apply",
+      clear: "Clear filters",
+    },
+    noMatchTitle: "No articles match these filters",
+    noMatchBody: "Change the search or the filters, or clear them to see every article.",
+    pagerLabel: "Pages of the article list",
   },
   /** app/(console)/content/[id]/page.tsx: the editor page around PageEditor. */
   editor: {

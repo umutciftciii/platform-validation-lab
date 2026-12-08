@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "./support/en-baseline-render";
 // RBAC-1a fix: its own renders are not part of the recorded EN baseline (no recording changes).
 import { renderToStaticMarkup as plainRender } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { proposalPagedRead } from "./support/proposals-paged";
 import { changeRequestProblem } from "../components/catalog/proposal-decision";
 import { canOpenCompanyReview, reviewOnlyAllows } from "../lib/proposals-view";
 
@@ -24,6 +25,15 @@ vi.mock("next/headers", () => ({
 vi.mock("../lib/server-api", () => ({
   serverRead: async (path: string, schema: { parse(v: unknown): unknown }) => {
     calls.push(path);
+    const paged = proposalPagedRead(
+      path,
+      (k) => reads.has(k),
+      (k) => reads.get(k),
+    );
+    if (paged) {
+      if (paged.value === undefined) return { ok: false, status: 404, code: "NOT_FOUND" };
+      return { ok: true, data: schema.parse(paged.value) };
+    }
     if (!reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
     return { ok: true, data: schema.parse(reads.get(path)) };
   },
@@ -432,7 +442,7 @@ describe("company review list", () => {
     const list = html.slice(html.indexOf("data-proposal-list"));
     expect(list).toContain(code);
     expect(list.match(/<li>/g)?.length).toBe(1);
-    expect(html).toContain("Showing 1 product of 2");
+    expect(html).toContain("1 proposal matches the search and filters");
   });
 
   it("filters by category, including the products listed under it", async () => {
@@ -449,8 +459,8 @@ describe("company review list", () => {
     );
   });
 
-  it("says so when nothing matches, and still renders when products cannot be read", async () => {
-    reads.delete(`${C}/products?siteId=${BV}&sort=name&order=asc&page=1&pageSize=100`);
+  it("says so when nothing matches, and still renders when categories cannot be read", async () => {
+    reads.delete(`${C}/sites/${BV}/categories`);
     const html = await listPage({ q: "nothing-like-this" });
     expect(html).toContain("No product matches this search.");
     expect(html).toContain("the category filter may be");

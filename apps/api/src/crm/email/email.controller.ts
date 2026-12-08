@@ -165,8 +165,13 @@ export class AdminCrmEmailController {
   }
 
   @Get("email/outbox")
-  outbox(@Ctx() ctx: RequestContext): Promise<CrmEmailOutboxResponse> {
-    return this.sending.outbox(ctx);
+  outbox(
+    @Ctx() ctx: RequestContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<CrmEmailOutboxResponse> {
+    // UX-SCALE-3 (DP-506): paged with page / pageSize; without them the newest sends as before.
+    const paged = "page" in query || "pageSize" in query;
+    return this.sending.outbox(ctx, paged ? query : null);
   }
 
   @Post("email/outbox/:id/retry")

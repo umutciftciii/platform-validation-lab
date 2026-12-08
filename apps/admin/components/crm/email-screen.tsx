@@ -37,10 +37,12 @@ import { ADMIN_TIME_ZONE, type AdminLocale } from "../../lib/i18n/config";
 import { dateTimeFormat, formatNumber } from "../../lib/i18n/format";
 import { getAdminLocale, getTranslator } from "../../lib/i18n/server";
 import type { Translate } from "../../lib/i18n/types";
+import { readPage, readPageSize } from "../../lib/list-paging";
 import { serverRead } from "../../lib/server-api";
 import { requireStaffSession } from "../../lib/server-session";
 import { PageHeader, SITE_SHORT } from "../catalog/parts";
 import { Icon, type IconKey } from "../icons";
+import { ListPager } from "../list-pager";
 import { buttonStyles, cx, EmptyState, ErrorState, StatusPill } from "../ui";
 import { MarkRead, OpenMessageLink, ReadState, RefreshButton } from "./email-client-actions";
 import { EmailLinks } from "./email-links";
@@ -709,7 +711,17 @@ export async function MailScreen({
     timeZone: ADMIN_TIME_ZONE,
   });
   const when = shortDate(locale);
-  const query = mailQuery(await searchParams);
+  const raw = await searchParams;
+  const query = mailQuery(raw);
+  // UX-SCALE-3 (DP-506): the outbox is paged on the server (25 / 50 / 100).
+  const outboxPage = { page: readPage(raw), pageSize: readPageSize(raw) };
+  const outboxHref = (page: number, pageSize: number) => {
+    const p = new URLSearchParams();
+    if (page > 1) p.set("page", String(page));
+    if (pageSize !== 25) p.set("pageSize", String(pageSize));
+    const s = p.toString();
+    return `/crm/email/outbox${s ? `?${s}` : ""}`;
+  };
   const res = await serverRead(ADMIN_CRM_EMAIL_API, CrmEmailOverviewResponseSchema);
   if (!res.ok && res.status === 404) notFound();
   const header = (overview: CrmEmailOverviewResponse | null) => (
@@ -792,7 +804,10 @@ export async function MailScreen({
         ? serverRead(`${ADMIN_CRM_EMAIL_API}/review${qs}`, CrmEmailReviewResponseSchema)
         : Promise.resolve(null),
     folder === "outbox"
-      ? serverRead(`${ADMIN_CRM_EMAIL_API}/outbox`, CrmEmailOutboxResponseSchema)
+      ? serverRead(
+          `${ADMIN_CRM_EMAIL_API}/outbox?page=${outboxPage.page}&pageSize=${outboxPage.pageSize}`,
+          CrmEmailOutboxResponseSchema,
+        )
       : Promise.resolve(null),
     q.m && folder !== "outbox"
       ? serverRead(
@@ -871,7 +886,23 @@ export async function MailScreen({
             {outbox?.ok ? (
               outbox.data.items.length ? (
                 <div className="rounded-2xl border border-line bg-surface p-4 shadow-panel">
+                  {outbox.data.pagination ? (
+                    <p className="mb-3 text-sm text-ink-3">
+                      {t("crmEmail.outbox.total", {
+                        count: outbox.data.pagination.total,
+                        failed: outbox.data.failed ?? 0,
+                      })}
+                    </p>
+                  ) : null}
                   <OutboxList items={outbox.data.items} />
+                  {outbox.data.pagination ? (
+                    <ListPager
+                      pagination={outbox.data.pagination}
+                      hrefFor={outboxHref}
+                      t={t}
+                      label={t("crmEmail.outbox.pagerLabel")}
+                    />
+                  ) : null}
                 </div>
               ) : (
                 <MessageList folder={folder} query={q} rows={[]} older={null} t={t} when={when} />

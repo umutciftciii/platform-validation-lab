@@ -9,8 +9,9 @@ import {
   type SeoOverviewItem,
 } from "@dream/contracts";
 import { ImportButton } from "../../../components/cms/import-button";
-import { PageHeader, SiteSwitcher } from "../../../components/catalog/parts";
+import { FIELD, PageHeader, SiteSwitcher } from "../../../components/catalog/parts";
 import { Icon } from "../../../components/icons";
+import { ListPager } from "../../../components/list-pager";
 import { SeoPreview } from "../../../components/seo/seo-preview";
 import { SeoTabs } from "../../../components/seo/seo-tabs";
 import {
@@ -24,15 +25,24 @@ import {
 import { getTranslator } from "../../../lib/i18n/server";
 import type { Translate } from "../../../lib/i18n/types";
 import {
-  filterSeoItems,
+  readChoice,
+  readPage,
+  readPageSize,
+  readSearch,
+  type ListPageSize,
+} from "../../../lib/list-paging";
+import {
   parseSeoFilter,
   SEO_FILTERS,
+  SEO_SORTS,
   seoEditHref,
   seoFilterLabel,
   seoKindLabel,
   seoNotes,
   seoPublicPath,
   seoReferenceHref,
+  type SeoFilter,
+  type SeoSort,
 } from "../../../lib/seo-overview";
 import { sitePublicOrigin } from "../../../lib/seo-server";
 import { pickSeoSite, seoSites, withSeoSite } from "../../../lib/seo-site";
@@ -53,12 +63,41 @@ export async function generateMetadata(): Promise<Metadata> {
  * read (content:read, product:read) and change.
  * ML-12d (DP-243): every UI text in the console's language (`seo.overview.*`); SEO data, addresses,
  * filters and the API calls are unchanged.
+ * UX-SCALE-3 (DP-506): the list is paged on the server — filter, search, sort and page in the
+ * address (`?filter&q&sort&page&pageSize`), every row of the site considered (no 2000-row cap),
+ * the filters with their counts.
  */
+interface SeoListState {
+  filter: SeoFilter;
+  q: string;
+  sort: SeoSort;
+  page: number;
+  pageSize: ListPageSize;
+}
+
+function seoListHref(key: "BV" | "CORPORATE", s: SeoListState): string {
+  const p = new URLSearchParams();
+  if (s.filter !== "all") p.set("filter", s.filter);
+  if (s.q) p.set("q", s.q);
+  if (s.sort !== "default") p.set("sort", s.sort);
+  if (s.page > 1) p.set("page", String(s.page));
+  if (s.pageSize !== 25) p.set("pageSize", String(s.pageSize));
+  const qs = p.toString();
+  return withSeoSite(qs ? `/seo?${qs}` : "/seo", key);
+}
+
 export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
   await requireStaffSession();
   const t = await getTranslator();
   const params = await searchParams;
-  const filter = parseSeoFilter(params["filter"]);
+  const state: SeoListState = {
+    filter: parseSeoFilter(params["filter"]),
+    q: readSearch(params),
+    sort: readChoice(params, "sort", SEO_SORTS, "default"),
+    page: readPage(params),
+    pageSize: readPageSize(params),
+  };
+  const filter = state.filter;
   const [cms, catalog] = await Promise.all([
     serverRead("/api/v1/admin/cms/context", CmsContextResponseSchema),
     serverRead("/api/v1/admin/catalog/context", CatalogContextResponseSchema),
@@ -78,8 +117,15 @@ export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
       </div>
     );
   }
+  const apiQuery = new URLSearchParams({
+    filter: state.filter,
+    sort: state.sort,
+    page: String(state.page),
+    pageSize: String(state.pageSize),
+  });
+  if (state.q) apiQuery.set("q", state.q);
   const res = await serverRead(
-    `${ADMIN_SEO_API}/sites/${bv.id}/overview`,
+    `${ADMIN_SEO_API}/sites/${bv.id}/overview?${apiQuery.toString()}`,
     SeoOverviewResponseSchema,
   );
   if (!res.ok) {
@@ -93,9 +139,17 @@ export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
     );
   }
   const { settings, liveSettings, items, permissions, redirectedReferences } = res.data;
+  const shown = items;
+  const pagination = res.data.pagination ?? {
+    page: 1,
+    pageSize: state.pageSize,
+    total: items.length,
+    totalPages: 1,
+  };
+  const counts = res.data.counts;
+  const hrefFor = (s: Partial<SeoListState>) => seoListHref(bv.key, { ...state, ...s });
   const origin = sitePublicOrigin(bv.key);
   const site = siteSeoDefaultsOf(liveSettings);
-  const shown = filterSeoItems(items, filter);
   const draft = settings?.draft ?? {};
   const text = (k: string) => (typeof draft[k] === "string" ? (draft[k] as string) : "");
   const draftSite = settings
@@ -121,7 +175,8 @@ export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
     draftSite,
     origin,
   );
-  const inSitemap = items.filter((i) => i.inSitemap).length;
+  const inSitemap = counts?.inSitemap ?? items.filter((i) => i.inSitemap).length;
+  const narrowed = Boolean(state.q) || state.filter !== "all";
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -268,10 +323,14 @@ export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
       <Panel
         id="seo-pages"
         title={t("seo.overview.list.title")}
-        description={t("seo.overview.list.description", {
-          count: items.length,
-          sitemap: inSitemap,
-        })}
+        description={
+          narrowed
+            ? t("seo.overview.list.matching", { count: pagination.total })
+            : t("seo.overview.list.description", {
+                count: counts?.all ?? pagination.total,
+                sitemap: inSitemap,
+              })
+        }
         bodyClassName="px-0! pb-2! pt-3!"
       >
         <nav
@@ -281,7 +340,7 @@ export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
           {SEO_FILTERS.map((f) => (
             <Link
               key={f.id}
-              href={withSeoSite(f.id === "all" ? "/seo" : `/seo?filter=${f.id}`, bv.key)}
+              href={hrefFor({ filter: f.id, page: 1 })}
               aria-current={f.id === filter ? "page" : undefined}
               className={cx(
                 "rounded-full px-3 py-1 text-sm ring-1 ring-inset",
@@ -290,12 +349,75 @@ export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
                   : "bg-surface-2 text-ink-2 ring-line hover:text-ink",
               )}
             >
-              {seoFilterLabel(f.id, t)}
+              {counts
+                ? t("seo.overview.list.filterCount", {
+                    label: seoFilterLabel(f.id, t),
+                    count: counts[f.id],
+                  })
+                : seoFilterLabel(f.id, t)}
             </Link>
           ))}
         </nav>
+        <form
+          method="get"
+          action="/seo"
+          role="search"
+          aria-label={t("seo.overview.list.searchLabel")}
+          className="grid grid-cols-1 gap-3 px-5 pb-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto] sm:px-6"
+        >
+          {bv.key !== "BV" ? (
+            <input type="hidden" name="site" value={bv.key.toLowerCase()} />
+          ) : null}
+          {state.filter !== "all" ? (
+            <input type="hidden" name="filter" value={state.filter} />
+          ) : null}
+          {state.pageSize !== 25 ? (
+            <input type="hidden" name="pageSize" value={state.pageSize} />
+          ) : null}
+          <label className="relative block">
+            <span className="sr-only">{t("seo.overview.list.search")}</span>
+            <Icon
+              name="search"
+              size={17}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
+            />
+            <input
+              type="search"
+              name="q"
+              defaultValue={state.q}
+              maxLength={100}
+              placeholder={t("seo.overview.list.searchPlaceholder")}
+              className={cx(FIELD, "pl-9")}
+            />
+          </label>
+          <label>
+            <span className="sr-only">{t("seo.overview.list.sort")}</span>
+            <select name="sort" defaultValue={state.sort} className={FIELD}>
+              {SEO_SORTS.map((s) => (
+                <option key={s} value={s}>
+                  {t(`seo.overview.list.sorts.${s}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex items-center gap-3">
+            <button type="submit" className={cx(buttonStyles.primary, "shrink-0")}>
+              {t("seo.overview.list.apply")}
+            </button>
+            {state.q ? (
+              <Link
+                href={hrefFor({ q: "", page: 1 })}
+                className="whitespace-nowrap text-sm font-medium text-petrol-strong hover:underline"
+              >
+                {t("seo.overview.list.clear")}
+              </Link>
+            ) : null}
+          </div>
+        </form>
         {shown.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-ink-3 sm:px-6">{t("seo.overview.list.empty")}</p>
+          <p className="border-t border-line px-5 py-6 text-sm text-ink-3 sm:px-6">
+            {state.q ? t("seo.overview.list.noMatch") : t("seo.overview.list.empty")}
+          </p>
         ) : (
           <ul className="divide-y divide-line border-t border-line">
             {shown.map((item) => (
@@ -308,6 +430,14 @@ export default async function SeoPage({ searchParams }: PageProps<"/seo">) {
             ))}
           </ul>
         )}
+        {shown.length > 0 && res.data.pagination ? (
+          <ListPager
+            pagination={pagination}
+            hrefFor={(page, pageSize) => hrefFor({ page, pageSize })}
+            t={t}
+            label={t("seo.overview.list.pagerLabel")}
+          />
+        ) : null}
       </Panel>
     </div>
   );

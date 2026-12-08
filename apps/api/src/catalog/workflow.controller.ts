@@ -36,8 +36,13 @@ export class WorkflowController {
   constructor(@Inject(WorkflowService) private readonly workflow: WorkflowService) {}
 
   @Get("review-queue")
-  queue(@Ctx() ctx: RequestContext): Promise<ReviewQueueResponse> {
-    return this.workflow.queue(ctx);
+  queue(
+    @Ctx() ctx: RequestContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<ReviewQueueResponse> {
+    // UX-SCALE-3 (DP-506): `page` or `pageSize` asks for one page of the queue.
+    const paged = query["page"] !== undefined || query["pageSize"] !== undefined;
+    return this.workflow.queue(ctx, paged ? query : null);
   }
 
   @Get("products/:id/workflow")

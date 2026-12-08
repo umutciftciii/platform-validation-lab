@@ -3,6 +3,10 @@
 export const reads = new Map<string, unknown>();
 
 export const C = "/api/v1/admin/catalog";
+/** UX-SCALE-3 (DP-506): the first page of the brand list as the brands page reads it. */
+export const BRANDS_READ = `${C}/global-brands?state=all&sort=name&page=1&pageSize=25`;
+/** UX-SCALE-3 (DP-506): the review queue's first page. */
+export const REVIEW_READ = `${C}/review-queue?page=1&pageSize=25`;
 export const BV = "22222222-2222-4222-8222-222222222222";
 export const CORP = "33333333-3333-4333-8333-333333333333";
 export const CAT = "44444444-4444-4444-8444-444444444444";
@@ -180,14 +184,16 @@ export function catalogFixtures(opts: { canEdit: boolean; canApprove?: boolean }
     updatedAt: T,
     ...extra,
   });
-  reads.set(`${C}/global-brands?archived=1`, {
+  reads.set(BRANDS_READ, {
     items: [
       brand(BRAND, "Acme"),
       brand(BRAND2, "Oldco", { status: "ARCHIVED", archivedAt: T, productCount: 0 }),
     ],
     canEdit: opts.canEdit,
+    pagination: { page: 1, pageSize: 25, total: 2, totalPages: 1 },
+    counts: { active: 1, archived: 1 },
   });
-  reads.set(`${C}/review-queue`, {
+  reads.set(REVIEW_READ, {
     items: [
       {
         productId: P1,
@@ -218,5 +224,6 @@ export function catalogFixtures(opts: { canEdit: boolean; canApprove?: boolean }
     ],
     total: 2,
     canApprove: opts.canApprove ?? false,
+    pagination: { page: 1, pageSize: 25, total: 2, totalPages: 1 },
   });
 }

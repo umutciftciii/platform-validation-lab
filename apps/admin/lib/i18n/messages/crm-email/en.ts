@@ -665,6 +665,12 @@ export const crmEmail = {
       one: "{count} e-mail failed to send",
       other: "{count} e-mails failed to send",
     },
+    /** UX-SCALE-3 (DP-506): the paged list. */
+    total: {
+      one: "{count} send · {failed} failed",
+      other: "{count} sends · {failed} failed",
+    },
+    pagerLabel: "Pages of the sends",
   },
   sendErrors: {
     message_rejected:

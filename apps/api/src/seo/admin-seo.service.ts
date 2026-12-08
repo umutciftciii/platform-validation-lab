@@ -7,24 +7,34 @@
  * Authorization (existing permissions, none new): CMS pages with `content:read` of the site,
  * products with `product:read` of the site; a caller with neither is refused (403, audited). The
  * answer names what the caller may change, the API checks it again on every change.
+ *
+ * UX-SCALE-3 (DP-506): the paged overview (`overviewPaged`) reads every row of the site — pages
+ * in chunks, their content dropped once its links are noted — and answers one page after the
+ * search, filter and sort, with the filter counts. The legacy answer (`overview`) keeps its
+ * 2000-row window; both find the site defaults directly instead of among the listed pages.
  */
 import { Inject, Injectable } from "@nestjs/common";
 import {
   CMS_SITE_SEO_KEYS,
   PublicSiteSeoSettingsSchema,
-  cmsIsSiteSeo,
+  SeoOverviewQuerySchema,
+  listWindow,
   readSnapshotAddress,
   contentLinkPaths,
   seoIsSelfCanonical,
+  seoNeedsAttention,
+  seoOverviewMatches,
   type RedirectedReferenceKind,
+  type SeoOverviewCounts,
   type SeoOverviewItem,
   type SeoOverviewResponse,
+  type SeoOverviewSort,
 } from "@dream/contracts";
 import type { RequestContext } from "../iam/http/request-context.js";
 import { StaffAccessService } from "../iam/staff/access.js";
-import { SEO_SELECT } from "../cms/cms-content.js";
+import { SEO_SELECT, type SeoColumns } from "../cms/cms-content.js";
 import { LISTING_TEXT_SELECT } from "../catalog/snapshot.js";
-import { ApiError } from "../iam/http/api-error.js";
+import { ApiError, parseBody } from "../iam/http/api-error.js";
 import { kindOf, siteDefaultLocale } from "./public-seo.service.js";
 import { keepsOldAddress, redirectedReferences } from "./redirects.js";
 
@@ -32,6 +42,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_SITE = "00000000-0000-0000-0000-000000000000";
 const MAX_ITEMS = 2000;
 const MAX_REFERENCES = 500;
+/** Pages read at a time in the paged overview (their content is dropped after each chunk). */
+const PAGE_CHUNK = 500;
 
 type ReferenceCandidate = {
   itemId: string;
@@ -51,6 +63,72 @@ export class AdminSeoService {
     rawSiteId: string,
     part: "all" | "settings" = "all",
   ): Promise<SeoOverviewResponse> {
+    const r = await this.collect(ctx, rawSiteId, part, false);
+    return {
+      site: r.site,
+      permissions: r.permissions,
+      settings: r.settings,
+      liveSettings: r.liveSettings,
+      items: r.items.slice(0, MAX_ITEMS),
+      redirectedReferences: r.references.slice(0, MAX_REFERENCES),
+    };
+  }
+
+  /**
+   * UX-SCALE-3 (DP-506): one page of the overview. Every row of the site is considered; the
+   * search (name, address or SEO title, case and accents ignored), the filter and the sort run
+   * here, and `counts` gives each filter's rows after the search. The redirected references
+   * cover the whole site, as before.
+   */
+  async overviewPaged(
+    ctx: RequestContext,
+    rawSiteId: string,
+    rawQuery: Record<string, unknown>,
+  ): Promise<SeoOverviewResponse> {
+    const query = parseBody(SeoOverviewQuerySchema, rawQuery);
+    const r = await this.collect(ctx, rawSiteId, query.part, true);
+    const needle = fold(query.q ?? "");
+    const searched = needle
+      ? r.items.filter((i) => [i.name, i.path, i.title ?? ""].some((v) => fold(v).includes(needle)))
+      : r.items;
+    const counts: SeoOverviewCounts = {
+      all: searched.length,
+      attention: 0,
+      noindex: 0,
+      pending: 0,
+      products: 0,
+      pages: 0,
+      inSitemap: 0,
+    };
+    for (const i of searched) {
+      if (seoNeedsAttention(i)) counts.attention += 1;
+      if (i.noindex) counts.noindex += 1;
+      if (i.pendingChanges || !i.live) counts.pending += 1;
+      if (i.source === "product") counts.products += 1;
+      else counts.pages += 1;
+      if (i.inSitemap) counts.inSitemap += 1;
+    }
+    const shown = searched.filter((i) => seoOverviewMatches(i, query.filter));
+    shown.sort(compareBy(query.sort));
+    const win = listWindow(shown.length, query.page, query.pageSize);
+    return {
+      site: r.site,
+      permissions: r.permissions,
+      settings: r.settings,
+      liveSettings: r.liveSettings,
+      items: shown.slice(win.skip, win.skip + query.pageSize),
+      redirectedReferences: r.references.slice(0, MAX_REFERENCES),
+      pagination: win.pagination,
+      counts,
+    };
+  }
+
+  private async collect(
+    ctx: RequestContext,
+    rawSiteId: string,
+    part: "all" | "settings",
+    every: boolean,
+  ) {
     const a = await this.access.begin(ctx);
     const siteId = UUID.test(rawSiteId) ? rawSiteId.toLowerCase() : NO_SITE;
     const has = (permission: string) => a.sitesWith(permission).includes(siteId);
@@ -80,66 +158,94 @@ export class AdminSeoService {
     // DP-215: drafts whose canonical or links point at an active redirect of the site.
     const candidates: ReferenceCandidate[] = [];
 
-    if (permissions.readPages) {
-      const [pages, pubs] = await Promise.all([
-        db.cmsPage.findMany({
-          where: { siteId, locale },
-          select: {
-            id: true,
-            kind: true,
-            templateKey: true,
-            path: true,
-            title: true,
-            version: true,
-            content: true,
-            ...SEO_SELECT,
-          },
-          orderBy: [{ path: "asc" }, { title: "asc" }],
-          take: MAX_ITEMS,
-        }),
-        db.cmsPagePublication.findMany({
-          where: { siteId },
-          select: { pageId: true, status: true, revisionId: true },
-        }),
-      ]);
-      const revisions = pubs.length
-        ? await db.cmsPageRevision.findMany({
-            where: { id: { in: pubs.map((p) => p.revisionId) } },
-            select: { id: true, pageVersion: true, path: true, noindex: true, canonicalPath: true },
-          })
-        : [];
-      for (const page of pages) {
-        const pub = pubs.find((p) => p.pageId === page.id) ?? null;
-        const rev = pub ? (revisions.find((r) => r.id === pub.revisionId) ?? null) : null;
+    // The site defaults: the site's `*.site-seo` fragment in the default language. The draft is
+    // shown to a reader of the pages; the published values are public (the site serves them), so a
+    // product editor sees them in the previews without reading the CMS drafts.
+    const fragment = await db.cmsPage.findFirst({
+      where: {
+        siteId,
+        locale,
+        kind: "FRAGMENT",
+        templateKey: { in: Object.values(CMS_SITE_SEO_KEYS) },
+      },
+      select: { id: true, version: true, content: true },
+      orderBy: { id: "asc" },
+    });
+    if (fragment) {
+      const pub = await db.cmsPagePublication.findUnique({
+        where: { pageId: fragment.id },
+        select: { status: true, revisionId: true },
+      });
+      const rev =
+        pub?.status === "PUBLISHED"
+          ? await db.cmsPageRevision.findUnique({
+              where: { id: pub.revisionId },
+              select: { pageVersion: true, content: true },
+            })
+          : null;
+      const parsed = PublicSiteSeoSettingsSchema.safeParse(rev?.content);
+      liveSettings = parsed.success ? parsed.data : null;
+      if (permissions.readPages) {
+        const live = rev !== null;
+        settings = {
+          pageId: fragment.id,
+          version: fragment.version,
+          published: live,
+          pendingChanges: live && rev.pageVersion !== fragment.version,
+          draft:
+            fragment.content &&
+            typeof fragment.content === "object" &&
+            !Array.isArray(fragment.content)
+              ? (fragment.content as Record<string, unknown>)
+              : {},
+        };
+      }
+    }
+
+    if (permissions.readPages && part === "all") {
+      const pubs = await db.cmsPagePublication.findMany({
+        where: { siteId },
+        select: { pageId: true, status: true, revisionId: true },
+      });
+      const revisions = new Map<
+        string,
+        { pageVersion: number; path: string | null; noindex: boolean; canonicalPath: string | null }
+      >();
+      for (let i = 0; i < pubs.length; i += 1000) {
+        const rows = await db.cmsPageRevision.findMany({
+          where: { id: { in: pubs.slice(i, i + 1000).map((p) => p.revisionId) } },
+          select: { id: true, pageVersion: true, path: true, noindex: true, canonicalPath: true },
+        });
+        for (const r of rows) revisions.set(r.id, r);
+      }
+      const pubOf = new Map(pubs.map((p) => [p.pageId, p]));
+      const select = {
+        id: true,
+        kind: true,
+        templateKey: true,
+        path: true,
+        title: true,
+        version: true,
+        content: true,
+        ...SEO_SELECT,
+      } as const;
+      const where = { siteId, locale, kind: { not: "FRAGMENT" as const }, path: { not: null } };
+      const add = (
+        page: SeoColumns & {
+          id: string;
+          kind: string;
+          templateKey: string;
+          path: string | null;
+          title: string;
+          version: number;
+          content: unknown;
+        },
+      ) => {
+        if (!page.path) return;
+        const pub = pubOf.get(page.id) ?? null;
+        const rev = pub ? (revisions.get(pub.revisionId) ?? null) : null;
         const live = pub?.status === "PUBLISHED" && rev !== null;
         const pendingChanges = live && rev.pageVersion !== page.version;
-        if (page.kind === "FRAGMENT") {
-          if (cmsIsSiteSeo(page.templateKey)) {
-            const [draft, published] = await Promise.all([
-              db.cmsPage.findUnique({ where: { id: page.id }, select: { content: true } }),
-              live
-                ? db.cmsPageRevision.findUnique({
-                    where: { id: rev.id },
-                    select: { content: true },
-                  })
-                : null,
-            ]);
-            const parsed = PublicSiteSeoSettingsSchema.safeParse(published?.content);
-            liveSettings = parsed.success ? parsed.data : null;
-            settings = {
-              pageId: page.id,
-              version: page.version,
-              published: live,
-              pendingChanges,
-              draft:
-                draft?.content && typeof draft.content === "object" && !Array.isArray(draft.content)
-                  ? (draft.content as Record<string, unknown>)
-                  : {},
-            };
-          }
-          continue;
-        }
-        if (!page.path || part === "settings") continue;
         if (page.canonicalPath) {
           candidates.push({
             itemId: page.id,
@@ -180,29 +286,30 @@ export class AdminSeoService {
             !rev.noindex &&
             seoIsSelfCanonical(rev.path, rev.canonicalPath),
         });
-      }
-    }
-
-    if (!permissions.readPages) {
-      // The published defaults are public (the site serves them); a product editor sees them in
-      // the previews without reading the CMS drafts.
-      const page = await db.cmsPage.findFirst({
-        where: { siteId, locale, kind: "FRAGMENT", templateKey: CMS_SITE_SEO_KEYS[site.key] },
-        select: { id: true },
-      });
-      const pub = page
-        ? await db.cmsPagePublication.findUnique({
-            where: { pageId: page.id },
-            select: { status: true, revisionId: true },
-          })
-        : null;
-      if (pub?.status === "PUBLISHED") {
-        const rev = await db.cmsPageRevision.findUnique({
-          where: { id: pub.revisionId },
-          select: { content: true },
+      };
+      if (!every) {
+        const pages = await db.cmsPage.findMany({
+          where,
+          select,
+          orderBy: [{ path: "asc" }, { title: "asc" }],
+          take: MAX_ITEMS,
         });
-        const parsed = PublicSiteSeoSettingsSchema.safeParse(rev?.content);
-        liveSettings = parsed.success ? parsed.data : null;
+        for (const page of pages) add(page);
+      } else {
+        // Every page, a chunk at a time: the content of a chunk is dropped once its links are noted.
+        let cursor: string | null = null;
+        for (;;) {
+          const chunk: Parameters<typeof add>[0][] = await db.cmsPage.findMany({
+            where,
+            select,
+            orderBy: { id: "asc" },
+            take: PAGE_CHUNK,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          });
+          for (const page of chunk) add(page);
+          if (chunk.length < PAGE_CHUNK) break;
+          cursor = chunk[chunk.length - 1]!.id;
+        }
       }
     }
 
@@ -221,25 +328,36 @@ export class AdminSeoService {
           seoNoindex: true,
           seoOgImageId: true,
         },
-        take: MAX_ITEMS,
+        ...(every ? { orderBy: { id: "asc" as const } } : { take: MAX_ITEMS }),
       });
       const ids = listings.map((l) => l.productId);
-      const [products, pubs] = ids.length
-        ? await Promise.all([
-            db.product.findMany({
-              where: { id: { in: ids } },
-              select: { id: true, slug: true, name: true, status: true },
-            }),
-            db.productPublication.findMany({
-              where: { siteId, productId: { in: ids } },
-              select: { productId: true, status: true, listingVersion: true, snapshot: true },
-            }),
-          ])
-        : [[], []];
+      const products = new Map<
+        string,
+        { id: string; slug: string; name: string; status: string }
+      >();
+      const pubOf = new Map<
+        string,
+        { productId: string; status: string; listingVersion: number; snapshot: unknown }
+      >();
+      for (let i = 0; i < ids.length; i += 1000) {
+        const slice = ids.slice(i, i + 1000);
+        const [rows, pubs] = await Promise.all([
+          db.product.findMany({
+            where: { id: { in: slice } },
+            select: { id: true, slug: true, name: true, status: true },
+          }),
+          db.productPublication.findMany({
+            where: { siteId, productId: { in: slice } },
+            select: { productId: true, status: true, listingVersion: true, snapshot: true },
+          }),
+        ]);
+        for (const p of rows) products.set(p.id, p);
+        for (const p of pubs) pubOf.set(p.productId, p);
+      }
       for (const l of listings) {
-        const p = products.find((x) => x.id === l.productId);
+        const p = products.get(l.productId);
         if (!p || p.status === "ARCHIVED") continue;
-        const pub = pubs.find((x) => x.productId === p.id) ?? null;
+        const pub = pubOf.get(p.id) ?? null;
         const live = pub?.status === "PUBLISHED" && l.visibility === "VISIBLE";
         const published = pub ? readSnapshotAddress(pub.snapshot) : null;
         const path = `/products/${published?.slug ?? p.slug}`;
@@ -288,8 +406,29 @@ export class AdminSeoService {
       permissions,
       settings,
       liveSettings,
-      items: items.slice(0, MAX_ITEMS),
-      redirectedReferences: references.slice(0, MAX_REFERENCES),
+      items,
+      references,
     };
   }
+}
+
+/** Lower case without accents, for the search. */
+function fold(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase();
+}
+
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** A total, stable order: every sort ends with the source and the row id. */
+function compareBy(sort: SeoOverviewSort) {
+  return (x: SeoOverviewItem, y: SeoOverviewItem): number => {
+    const bySource = cmp(x.source, y.source); // "cms" before "product"
+    const tail = bySource || cmp(x.id, y.id);
+    if (sort === "name") return cmp(fold(x.name), fold(y.name)) || cmp(x.path, y.path) || tail;
+    if (sort === "path") return cmp(x.path, y.path) || tail;
+    return bySource || cmp(x.path, y.path) || cmp(x.name, y.name) || cmp(x.id, y.id);
+  };
 }

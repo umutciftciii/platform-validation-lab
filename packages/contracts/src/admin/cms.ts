@@ -22,6 +22,7 @@ import { UuidSchema } from "../auth/common.js";
 import { SEO_TEXT_LIMITS, SeoCanonicalPathSchema } from "../seo.js";
 import { SiteLocaleSchema } from "../site-locales.js";
 import { cmsMediaRef, cmsMediaRenderRef } from "./cms-media.js";
+import { ListPaginationSchema } from "./list-paging.js";
 
 export const CMS_API = "/api/v1/admin/cms";
 
@@ -1377,14 +1378,8 @@ export const CmsPageListQuerySchema = z.strictObject({
 });
 export type CmsPageListQuery = z.input<typeof CmsPageListQuerySchema>;
 
-export const CmsListPaginationSchema = z.strictObject({
-  /** The page answered (a page past the end answers the last one). */
-  page: z.number().int().min(1),
-  pageSize: z.number().int().min(1),
-  /** Rows matching the search and filters. */
-  total: z.number().int().min(0),
-  totalPages: z.number().int().min(1),
-});
+/** UX-SCALE-3 (DP-506): the shared list pagination (admin/list-paging.ts). */
+export const CmsListPaginationSchema = ListPaginationSchema;
 export type CmsListPagination = z.infer<typeof CmsListPaginationSchema>;
 
 export const CmsPageListResponseSchema = z.object({
@@ -1398,6 +1393,12 @@ export const CmsPageListResponseSchema = z.object({
    * so the admin need not read every page to know it.
    */
   registryCovered: z.array(z.string()).optional(),
+  /**
+   * UX-SCALE-3 (DP-506): with `type=article`, the designed heading page of the site's news list
+   * in that language (CMS_NEWS_INDEX_KEYS), null when it is not in the CMS yet — so the news list
+   * need not read every page to find it.
+   */
+  newsIndex: CmsPageSummarySchema.nullable().optional(),
 });
 export type CmsPageListResponse = z.infer<typeof CmsPageListResponseSchema>;
 

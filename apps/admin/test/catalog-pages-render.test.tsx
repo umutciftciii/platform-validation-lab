@@ -4,7 +4,16 @@
 // language. Every render is compared with the English HTML recorded before ML-12a
 // (support/en-baseline-render.ts); test/catalog-i18n.test.tsx renders the same pages in Turkish.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BV, C, catalogFixtures, type Page, props, reads } from "./support/catalog-fixtures";
+import {
+  BRANDS_READ,
+  REVIEW_READ,
+  BV,
+  C,
+  catalogFixtures,
+  type Page,
+  props,
+  reads,
+} from "./support/catalog-fixtures";
 import { renderToStaticMarkup } from "./support/en-baseline-render";
 
 // ML-12a: the pages read the console language from the cookie (none here: English).
@@ -87,16 +96,16 @@ describe("catalogue screens render (EN baseline)", () => {
     catalogFixtures({ canEdit: true });
     reads.set(`${C}/sites/${BV}/categories`, { items: [] });
     reads.set(`${C}/spec-definitions`, { items: [] });
-    reads.set(`${C}/global-brands?archived=1`, { items: [], canEdit: true });
-    reads.set(`${C}/review-queue`, { items: [], total: 0, canApprove: true });
+    reads.set(BRANDS_READ, { items: [], canEdit: true });
+    reads.set(REVIEW_READ, { items: [], total: 0, canApprove: true });
     for (const page of [CategoriesPage, SpecsPage, BrandsPage, ReviewPage]) {
       expect(await html(page)).toBeTypeOf("string");
     }
     for (const path of [
       `${C}/sites/${BV}/categories`,
       `${C}/spec-definitions`,
-      `${C}/global-brands?archived=1`,
-      `${C}/review-queue`,
+      BRANDS_READ,
+      REVIEW_READ,
       `${C}/sites/${BV}/categories/translations?locale=en`,
       `${C}/spec-definitions/translations?locale=en`,
     ])

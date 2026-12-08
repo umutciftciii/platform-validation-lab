@@ -4,10 +4,14 @@
  * behind each note are unchanged.
  */
 import {
-  SEO_TEXT_LIMITS,
-  seoCanonicalPathIsValid,
+  SEO_OVERVIEW_FILTERS,
+  SEO_OVERVIEW_SORTS,
   seoLocalePath,
+  seoNeedsAttention,
+  seoOverviewMatches,
+  seoOverviewNotes,
   type SeoOverviewItem,
+  type SeoOverviewSort,
   type SeoRedirectedReference,
 } from "@dream/contracts";
 import type { Translate } from "./i18n/types";
@@ -20,16 +24,16 @@ export function seoPublicPath(path: string): string {
   return seoLocalePath("en", path);
 }
 
-/** The overview's filters (`?filter=`); their labels are `seo.overview.filters.<id>`. */
-export const SEO_FILTERS = [
-  { id: "all" },
-  { id: "attention" },
-  { id: "noindex" },
-  { id: "pending" },
-  { id: "products" },
-  { id: "pages" },
-] as const;
-export type SeoFilter = (typeof SEO_FILTERS)[number]["id"];
+/**
+ * The overview's filters (`?filter=`); their labels are `seo.overview.filters.<id>`.
+ * UX-SCALE-3 (DP-506): the API applies them (contracts `SEO_OVERVIEW_FILTERS`).
+ */
+export const SEO_FILTERS = SEO_OVERVIEW_FILTERS.map((id) => ({ id }));
+export type SeoFilter = (typeof SEO_OVERVIEW_FILTERS)[number];
+
+/** UX-SCALE-3 (DP-506): the sort choices of the paged list (`?sort=`, default `default`). */
+export const SEO_SORTS = SEO_OVERVIEW_SORTS;
+export type SeoSort = SeoOverviewSort;
 
 export function seoFilterLabel(filter: SeoFilter, t: Translate): string {
   return t(`seo.overview.filters.${filter}`);
@@ -37,23 +41,11 @@ export function seoFilterLabel(filter: SeoFilter, t: Translate): string {
 
 export function parseSeoFilter(value: string | string[] | undefined): SeoFilter {
   const v = Array.isArray(value) ? value[0] : value;
-  return SEO_FILTERS.some((f) => f.id === v) ? (v as SeoFilter) : "all";
+  return (SEO_OVERVIEW_FILTERS as readonly string[]).includes(v ?? "") ? (v as SeoFilter) : "all";
 }
 
-type SeoNote = "noDescription" | "descriptionLong" | "titleLong" | "canonicalInvalid" | "canonical";
-
-/** The notes of one row as codes (`seo.overview.notes.<code>`). */
-function seoNoteCodes(item: SeoOverviewItem): SeoNote[] {
-  const notes: SeoNote[] = [];
-  if (!item.description) notes.push("noDescription");
-  else if (item.description.length > SEO_TEXT_LIMITS.description.recommended)
-    notes.push("descriptionLong");
-  if (item.title && item.title.length > SEO_TEXT_LIMITS.title.recommended) notes.push("titleLong");
-  if (item.canonicalPath && !seoCanonicalPathIsValid(item.canonicalPath))
-    notes.push("canonicalInvalid");
-  else if (item.canonicalPath && item.canonicalPath !== item.path) notes.push("canonical");
-  return notes;
-}
+/** The notes of one row as codes (`seo.overview.notes.<code>`; the rules are in contracts). */
+const seoNoteCodes = seoOverviewNotes;
 
 /** Short, readable notes of one row (warnings, never errors). */
 export function seoNotes(item: SeoOverviewItem, t: Translate): string[] {
@@ -66,27 +58,14 @@ export function seoNotes(item: SeoOverviewItem, t: Translate): string[] {
 
 /** A row needs attention for every note except a (valid) canonical pointing elsewhere. */
 export function needsAttention(item: SeoOverviewItem): boolean {
-  return seoNoteCodes(item).some((n) => n !== "canonical");
+  return seoNeedsAttention(item);
 }
 
 export function filterSeoItems(
   items: readonly SeoOverviewItem[],
   filter: SeoFilter,
 ): SeoOverviewItem[] {
-  switch (filter) {
-    case "attention":
-      return items.filter(needsAttention);
-    case "noindex":
-      return items.filter((i) => i.noindex);
-    case "pending":
-      return items.filter((i) => i.pendingChanges || !i.live);
-    case "products":
-      return items.filter((i) => i.source === "product");
-    case "pages":
-      return items.filter((i) => i.source === "cms");
-    default:
-      return [...items];
-  }
+  return items.filter((i) => seoOverviewMatches(i, filter));
 }
 
 /** Where a row is edited: the existing editors (no second SEO editor). */

@@ -12,6 +12,7 @@
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { proposalPagedRead } from "./support/proposals-paged";
 import { ProposalDecision } from "../components/catalog/proposal-decision";
 import { ProposalTextEditor } from "../components/catalog/proposal-editor";
 import { ReviewTabPanel, ReviewTabs } from "../components/catalog/review-tabs";
@@ -42,8 +43,14 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("../lib/server-api", () => ({
   serverRead: async (path: string, schema: { parse(v: unknown): unknown }) => {
-    if (!reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
-    const v = reads.get(path);
+    const paged = proposalPagedRead(
+      path,
+      (k) => reads.has(k),
+      (k) => reads.get(k),
+    );
+    if (!paged && !reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
+    const v = paged ? paged.value : reads.get(path);
+    if (v === undefined) return { ok: false, status: 404, code: "NOT_FOUND" };
     if (v === FAIL) return { ok: false, status: 500, code: "INTERNAL_ERROR" };
     return { ok: true, data: schema.parse(v) };
   },
@@ -173,10 +180,7 @@ describe("Company Review in Turkish: every screen and state", () => {
     ],
     [
       "list without product categories",
-      () =>
-        reads.delete(
-          `${C}/products?siteId=0190f2a1-0000-7000-8000-0000000000b1&sort=name&order=asc&page=1&pageSize=100`,
-        ),
+      () => reads.delete(`${C}/sites/0190f2a1-0000-7000-8000-0000000000b1/categories`),
       list(),
     ],
     [

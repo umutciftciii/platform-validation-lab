@@ -24,6 +24,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import sharp from "sharp";
 import {
   ErrorBodySchema,
+  GlobalBrandListResponseSchema,
   GlobalBrandResponseSchema,
   GlobalProductListResponseSchema,
   GlobalProductResponseSchema,
@@ -1419,5 +1420,99 @@ describe("7. archived products", () => {
       "CONFLICT_STATE",
       { path: "status", rule: "archived" },
     );
+  });
+});
+
+describe("UX-SCALE-3: the paged global brand list (DP-506)", () => {
+  const N = 1200;
+  const page = (who: Staff, q: string) =>
+    who.get(`/global-brands?${q}`).then((r) => {
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return GlobalBrandListResponseSchema.parse(r.body);
+    });
+
+  beforeAll(async () => {
+    const base = Date.parse("2026-03-01T00:00:00Z");
+    await owner.globalBrand.createMany({
+      data: Array.from({ length: N }, (_, i) => {
+        const n = String(i + 1).padStart(4, "0");
+        return {
+          name: `UXS3 Brand ${n}`,
+          nameKey: `uxs3 brand ${n}`,
+          manufacturer: i % 2 ? "UXS3 Odd Works" : "UXS3 Even Works",
+          // Every tenth brand is archived.
+          status: i % 10 === 9 ? ("ARCHIVED" as const) : ("ACTIVE" as const),
+          archivedAt: i % 10 === 9 ? new Date(base) : null,
+          updatedAt: new Date(base + i * 60_000),
+        };
+      }),
+    });
+  }, 60_000);
+
+  it("pages past the old 50-row cap; no row lost or repeated", async () => {
+    const all = await owner.globalBrand.count();
+    expect(all).toBeGreaterThan(N);
+    const first = await page(bvReader, "page=1");
+    expect(first.items).toHaveLength(25);
+    expect(first.pagination).toEqual({
+      page: 1,
+      pageSize: 25,
+      total: all,
+      totalPages: Math.ceil(all / 25),
+    });
+    const ids: string[] = [];
+    for (let p = 1; p <= Math.ceil(all / 100); p++) {
+      const r = await page(bvReader, `page=${p}&pageSize=100`);
+      expect(r.items.length).toBeLessThanOrEqual(100);
+      ids.push(...r.items.map((b) => b.id));
+    }
+    expect(ids).toHaveLength(all);
+    expect(new Set(ids).size).toBe(all);
+    // The older search answer is unchanged (no pagination, at most 50 rows).
+    const legacy = await page(bvReader, "q=uxs3&archived=1");
+    expect(legacy.pagination).toBeUndefined();
+    expect(legacy.items).toHaveLength(50);
+  });
+
+  it("searches, filters by state and sorts in the database", async () => {
+    const odd = await page(bvReader, "q=odd%20works&pageSize=50");
+    expect(odd.pagination?.total).toBe(N / 2);
+    // Every archived brand (i % 10 === 9) has an odd index.
+    expect(odd.counts).toEqual({ active: 480, archived: 120 });
+    const archived = await page(bvReader, "q=uxs3&state=archived&pageSize=100");
+    expect(archived.pagination?.total).toBe(N / 10);
+    expect(archived.items.every((b) => b.status === "ARCHIVED")).toBe(true);
+    const active = await page(bvReader, "q=uxs3&state=active&page=2&pageSize=25");
+    expect(active.pagination?.total).toBe(N - N / 10);
+    expect(active.items.every((b) => b.status === "ACTIVE")).toBe(true);
+    // Name order: active first, then by name.
+    const byName = await page(bvReader, "q=UXS3%20BRAND&pageSize=25");
+    expect(byName.items[0]!.name).toBe("UXS3 Brand 0001");
+    const newest = await page(bvReader, "q=uxs3&sort=updated_desc&pageSize=25");
+    expect(newest.items[0]!.name).toBe("UXS3 Brand 1200");
+    const products = await page(bvReader, "sort=products_desc&pageSize=25");
+    const counts = products.items.map((b) => b.productCount);
+    expect([...counts].sort((x, y) => y - x)).toEqual(counts);
+    const last = await page(bvReader, "q=uxs3&page=999&pageSize=100");
+    expect(last.pagination?.page).toBe(12);
+    expect(last.items).toHaveLength(100);
+    const none = await page(bvReader, "q=no-such-brand-zz&page=1");
+    expect(none.pagination).toEqual({ page: 1, pageSize: 25, total: 0, totalPages: 1 });
+  });
+
+  it("keeps the read rule and refuses bad parameters", async () => {
+    expect((await page(pm, "page=1")).canEdit).toBe(true);
+    expect((await page(comPublisher, "page=1")).pagination?.total).toBeGreaterThan(N);
+    expectError(await nobody.get("/global-brands?page=1"), 403, "FORBIDDEN");
+    for (const bad of [
+      "page=1&pageSize=30",
+      "pageSize=1000",
+      "page=1&sort=x",
+      "page=1&state=x",
+      "page=0",
+      "evil=1&page=1",
+    ]) {
+      expectError(await bvReader.get(`/global-brands?${bad}`), 400, "VALIDATION_FAILED");
+    }
   });
 });

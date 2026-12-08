@@ -29,6 +29,12 @@
  */
 import { z } from "zod";
 import { EmailSchema, UuidSchema } from "../auth/common.js";
+import {
+  LIST_PAGE_SIZES,
+  ListPageSchema,
+  ListPageSizeSchema,
+  ListPaginationSchema,
+} from "./list-paging.js";
 
 const IsoDate = z.iso.datetime({ offset: true });
 
@@ -695,8 +701,23 @@ export const CrmEmailOutboundSchema = z.strictObject({
 });
 export type CrmEmailOutbound = z.infer<typeof CrmEmailOutboundSchema>;
 
+/**
+ * UX-SCALE-3 (DP-506): `page` / `pageSize` (25 / 50 / 100) page the caller's sends, newest first,
+ * with the pagination and the number of failed sends; without them the answer is the newest
+ * CRM_EMAIL_OUTBOX_PAGE_SIZE sends as before.
+ */
+export const CrmEmailOutboxQuerySchema = z.strictObject({
+  page: ListPageSchema,
+  pageSize: ListPageSizeSchema,
+});
 export const CrmEmailOutboxResponseSchema = z.strictObject({
-  items: z.array(CrmEmailOutboundSchema).max(CRM_EMAIL_OUTBOX_PAGE_SIZE),
+  items: z
+    .array(CrmEmailOutboundSchema)
+    .max(Math.max(CRM_EMAIL_OUTBOX_PAGE_SIZE, ...LIST_PAGE_SIZES)),
+  /** UX-SCALE-3: a paged request only. */
+  pagination: ListPaginationSchema.optional(),
+  /** UX-SCALE-3: the caller's failed sends among all of them (a paged request only). */
+  failed: z.number().int().min(0).optional(),
 });
 export type CrmEmailOutboxResponse = z.infer<typeof CrmEmailOutboxResponseSchema>;
 

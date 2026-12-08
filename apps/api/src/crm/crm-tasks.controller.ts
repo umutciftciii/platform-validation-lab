@@ -32,6 +32,10 @@ export class AdminCrmTasksController {
       companyId: single(query["companyId"]),
       personId: single(query["personId"]),
       siteId: single(query["siteId"]),
+      // UX-SCALE-3 (DP-506): a paged list.
+      page: single(query["page"]),
+      pageSize: single(query["pageSize"]),
+      sort: single(query["sort"]),
     });
   }
 

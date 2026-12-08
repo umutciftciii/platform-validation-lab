@@ -7223,6 +7223,97 @@ describe("CRM-3 360° views: overview, people, a person, a company's leads and c
     });
     expect(p.contacts.find((c) => c.kind === "FORM_MESSAGE")?.lead.label).toBeNull();
   });
+
+  it("UX-SCALE-3 (DP-506): numbered pages with a total over 1000 people; filters in the database", async () => {
+    const N = 1050;
+    await owner.crmPerson.createMany({
+      data: Array.from({ length: N }, (_, i) => {
+        const n = String(i + 1).padStart(4, "0");
+        return {
+          siteId: BV,
+          firstName: "Uxs3",
+          lastName: `Person ${n}`,
+          email: `uxs3.person.${n}@people.example`,
+          ownerUserId: i % 3 === 0 ? mgr.userId : null,
+          createdById: mgr.userId,
+          updatedById: mgr.userId,
+        };
+      }),
+    });
+    const people = (q: string) => ok(crm(mgr, `/people?${q}`), CrmPeopleListResponseSchema);
+    const shown = await owner.crmPerson.count({
+      where: {
+        siteId: BV,
+        OR: [{ leads: { some: {} } }, { firstName: { not: null } }, { lastName: { not: null } }],
+      },
+    });
+    // Every person once across the pages, with the total and the page count.
+    const first = await people("page=1&pageSize=100");
+    expect(first.pagination).toEqual({
+      page: 1,
+      pageSize: 100,
+      total: shown,
+      totalPages: Math.ceil(shown / 100),
+    });
+    expect(first.nextCursor).toBeNull();
+    const seen = first.items.map((p) => p.id);
+    for (let page = 2; page <= first.pagination!.totalPages; page++) {
+      const r = await people(`page=${page}&pageSize=100`);
+      expect(r.items.length).toBeLessThanOrEqual(100);
+      seen.push(...r.items.map((p) => p.id));
+    }
+    expect(seen).toHaveLength(shown);
+    expect(new Set(seen).size).toBe(shown);
+    // The overview counts the same people as the list.
+    const overview = await ok(crm(mgr, "/overview"), CrmOverviewResponseSchema);
+    expect(overview.counts.people).toBe(shown);
+    expect(overview.counts.peopleWithoutCompany).toBe(
+      (await people("company=none&page=1")).pagination!.total,
+    );
+    // Search, owner, lead status and sorts on the server.
+    const found = await people("q=uxs3.person&page=2&pageSize=50");
+    expect(found.pagination).toEqual({ page: 2, pageSize: 50, total: N, totalPages: 21 });
+    const mine = await people("q=uxs3.person&personOwner=me&page=1");
+    expect(mine.pagination!.total).toBe(Math.ceil(N / 3));
+    expect(mine.items.every((p) => p.ownerUserId === mgr.userId)).toBe(true);
+    const withNew = await owner.crmPerson.count({
+      where: { siteId: BV, leads: { some: { lead: { status: "NEW" } } } },
+    });
+    const byStatus = await people("status=NEW&page=1&pageSize=100");
+    expect(byStatus.pagination!.total).toBe(withNew);
+    expect(byStatus.items.map((p) => p.id)).toContain(personId);
+    const newest = await people("q=uxs3.person&sort=newest&page=1");
+    const oldest = await people("q=uxs3.person&sort=oldest&page=1");
+    expect(newest.items[0]!.id > oldest.items[0]!.id).toBe(true);
+    // The database stamps updatedAt (one statement: one time): last changed first, ties by id.
+    const changed = await people("q=uxs3.person&sort=updated_desc&page=1&pageSize=100");
+    const stamps = changed.items.map((p) => [p.updatedAt, p.id] as const);
+    for (let i = 1; i < stamps.length; i++) {
+      const [at0, id0] = stamps[i - 1]!;
+      const [at1, id1] = stamps[i]!;
+      expect(at0 > at1 || (at0 === at1 && id0 > id1), `${i}`).toBe(true);
+    }
+    // A page past the end answers the last page; the cursor list still works for the pickers.
+    expect((await people("q=uxs3.person&page=999&pageSize=100")).pagination!.page).toBe(11);
+    const cursorList = await people("q=uxs3.person");
+    expect(cursorList.items).toHaveLength(50);
+    expect(cursorList.nextCursor).not.toBeNull();
+    expect(cursorList.pagination).toBeUndefined();
+    // Site rules and bad parameters.
+    expect(
+      (await ok(crm(mgrCom, "/people?q=uxs3.person&page=1"), CrmPeopleListResponseSchema))
+        .pagination!.total,
+    ).toBe(0);
+    expectError(await crm(editor, "/people?page=1"), 403, "FORBIDDEN");
+    for (const q of [
+      "pageSize=10",
+      "page=0",
+      "sort=name",
+      `page=1&cursor=${cursorList.nextCursor}`,
+    ]) {
+      expectError(await crm(mgr, `/people?${q}`), 400, "VALIDATION_FAILED");
+    }
+  });
 });
 
 describe("CRM-4 unified contact history: timeline, logged contacts, PDF notifications (ADR-032 D12)", () => {
@@ -9902,6 +9993,83 @@ describe("CRM R3 e-mail sending: consent, compose, send, reply, failures, sync d
     const wrong = await send(mgr, { mailboxId: gmailBox, to: [MIRA], companyId: foreign });
     expect(wrong.status).toBe(409);
     expect(rule(wrong.body)).toBe("record_not_here");
+  });
+
+  it("UX-SCALE-3 (DP-506): pages 1000+ sends newest first, counts the failed ones; the older call keeps 50", async () => {
+    const box = await owner.crmMailbox.findUniqueOrThrow({ where: { id: gmailBox } });
+    const N = 1100;
+    const base = Date.parse("2026-01-01T00:00:00Z");
+    await owner.crmEmailOutbound.createMany({
+      data: Array.from({ length: N }, (_, i) => ({
+        id: randomUUID(),
+        siteId: box.siteId,
+        mailboxId: gmailBox,
+        ownerUserId: mgr.userId,
+        clientKey: randomUUID(),
+        status: i % 10 === 0 ? ("FAILED" as const) : ("SENDING" as const),
+        toAddresses: [MIRA],
+        ccAddresses: [],
+        subject: `UXS3 send ${i}`,
+        bodyText: "Paged.",
+        attempts: i % 10 === 0 ? 10 : 0,
+        lastErrorCode: i % 10 === 0 ? "message_rejected" : null,
+        createdAt: new Date(base + i * 60_000),
+        updatedAt: new Date(base + i * 60_000),
+      })),
+    });
+    const total = await owner.crmEmailOutbound.count({ where: { ownerUserId: mgr.userId } });
+    const failed = await owner.crmEmailOutbound.count({
+      where: { ownerUserId: mgr.userId, status: "FAILED" },
+    });
+    expect(total).toBeGreaterThan(N);
+    const page = async (q: string) => {
+      const r = await crm(mgr, "GET", `/email/outbox?${q}`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return CrmEmailOutboxResponseSchema.parse(r.body);
+    };
+    const first = await page("page=1&pageSize=25");
+    expect(first.items).toHaveLength(25);
+    expect(first.pagination).toEqual({
+      page: 1,
+      pageSize: 25,
+      total,
+      totalPages: Math.ceil(total / 25),
+    });
+    expect(first.failed).toBe(failed);
+    const ids: string[] = [];
+    let previous = "9999";
+    for (let n = 1; n <= Math.ceil(total / 100); n++) {
+      const r = await page(`page=${n}&pageSize=100`);
+      expect(r.failed).toBe(failed);
+      for (const item of r.items) {
+        expect(item.createdAt <= previous).toBe(true);
+        previous = item.createdAt;
+        ids.push(item.id);
+      }
+    }
+    expect(ids).toHaveLength(total);
+    expect(new Set(ids).size).toBe(total);
+    // The oldest seeded send is on the last page; a page past the end answers the last page.
+    const last = await page("page=999&pageSize=100");
+    expect(last.pagination?.page).toBe(Math.ceil(total / 100));
+    expect(last.items.at(-1)?.subject).toBe("UXS3 send 0");
+    // The older call (no paging) is unchanged: the newest 50, no pagination.
+    const legacy = CrmEmailOutboxResponseSchema.parse(
+      (await crm(mgr, "GET", "/email/outbox")).body,
+    );
+    expect(legacy.items).toHaveLength(50);
+    expect(legacy.pagination).toBeUndefined();
+    expect(legacy.items.map((i) => i.id)).toEqual(ids.slice(0, 50));
+    // Still the author's own sends only, and bad input is refused.
+    const theirs = CrmEmailOutboxResponseSchema.parse(
+      (await crm(mgr2, "GET", "/email/outbox?page=1&pageSize=100")).body,
+    );
+    expect(theirs.pagination!.total).toBeLessThan(100);
+    expect(theirs.items.some((i) => ids.includes(i.id))).toBe(false);
+    for (const bad of ["pageSize=30", "page=0", "evil=1"]) {
+      expect((await crm(mgr, "GET", `/email/outbox?page=1&${bad}`)).status).toBe(400);
+    }
+    expect((await crm(officer, "GET", "/email/outbox?page=1")).status).toBe(403);
   });
 
   it("switching off stops sending and hides the area; stored sends and e-mails stay; logging by hand stays separate", async () => {
@@ -13374,6 +13542,96 @@ describe("CRM R4 tasks, in-app reminders and the agenda (ADR-032 D19, DP-354; re
     const com = CrmAgendaResponseSchema.parse((await crm(mgrCom, "GET", "/agenda")).body);
     expect(com.overdueTasks).toEqual([]);
   });
+
+  it("UX-SCALE-3 (DP-506): pages every list past the old 100-task cap; counts match the agenda", async () => {
+    const N = 1100;
+    const now = Date.now();
+    await owner.crmTask.createMany({
+      data: Array.from({ length: N }, (_, i) => {
+        const n = String(i + 1).padStart(4, "0");
+        return {
+          siteId: BV,
+          companyId: company,
+          title: `UXS3 task ${n}`,
+          // Half overdue, half ahead; one in five for mgr2.
+          dueAt: new Date(now + (i % 2 ? 1 : -1) * (i + 1) * 3_600_000),
+          ownerUserId: i % 5 === 0 ? mgr2.userId : mgr.userId,
+          priority: i % 3 === 0 ? ("HIGH" as const) : ("NORMAL" as const),
+          createdById: mgr.userId,
+          updatedById: mgr.userId,
+          updatedAt: new Date(now - i * 60_000),
+        };
+      }),
+    });
+    const where = { siteId: BV, title: { startsWith: "UXS3 task" } };
+    const paged = (q: Record<string, string>) => list(mgr, { ...q });
+    // Every row once across the pages of "all", in the list's own order.
+    const all = await paged({ view: "all", q: "UXS3 task", page: "1", pageSize: "100" });
+    expect(all.pagination).toEqual({ page: 1, pageSize: 100, total: N, totalPages: 11 });
+    expect(all.truncated).toBe(false);
+    const seen = all.tasks.map((t) => t.id);
+    for (let page = 2; page <= 11; page++) {
+      const r = await paged({ view: "all", q: "UXS3 task", page: String(page), pageSize: "100" });
+      expect(r.tasks.length).toBeLessThanOrEqual(100);
+      seen.push(...r.tasks.map((t) => t.id));
+    }
+    expect(seen).toHaveLength(N);
+    expect(new Set(seen).size).toBe(N);
+    // Default page size 25; a page past the end answers the last page.
+    const first = await paged({ view: "all", q: "UXS3 task", page: "1" });
+    expect(first.tasks).toHaveLength(25);
+    const last = await paged({ view: "all", q: "UXS3 task", page: "999", pageSize: "50" });
+    expect(last.pagination).toMatchObject({ page: 22, totalPages: 22 });
+    expect(last.tasks).toHaveLength(N - 21 * 50);
+    // Filters and sorts in the database.
+    const overdue = await paged({ view: "overdue", q: "UXS3 task", page: "1", pageSize: "100" });
+    expect(overdue.pagination?.total).toBe(
+      await owner.crmTask.count({
+        where: { ...where, status: { in: ["TODO", "IN_PROGRESS"] }, dueAt: { lt: new Date() } },
+      }),
+    );
+    expect(overdue.tasks.every((t) => t.overdue)).toBe(true);
+    const high = await paged({ view: "all", q: "UXS3 task", priority: "HIGH", page: "1" });
+    expect(high.pagination?.total).toBe(Math.ceil(N / 3));
+    const theirs = await paged({ view: "all", q: "UXS3", ownerUserId: mgr2.userId, page: "1" });
+    expect(theirs.pagination?.total).toBe(N / 5);
+    const byTitle = await paged({ view: "all", q: "UXS3 task", sort: "title", page: "2" });
+    expect(byTitle.tasks[0]!.title).toBe("UXS3 task 0026");
+    const changed = await paged({ view: "all", q: "UXS3 task", sort: "updated_desc", page: "1" });
+    // The database stamps updatedAt itself (one statement: one time), so the order is checked:
+    // last changed first, ties by id (newest first) — stable across pages.
+    const stamps = changed.tasks.map((t) => [t.updatedAt, t.id] as const);
+    for (let i = 1; i < stamps.length; i++) {
+      const [at0, id0] = stamps[i - 1]!;
+      const [at1, id1] = stamps[i]!;
+      expect(at0 > at1 || (at0 === at1 && id0 > id1), `${i}`).toBe(true);
+    }
+    const dueFirst = await paged({ view: "all", q: "UXS3 task", sort: "due_asc", page: "1" });
+    const dues = dueFirst.tasks.map((t) => t.dueAt);
+    expect([...dues].sort()).toEqual(dues);
+    // The "mine" and "overdue" totals are the agenda's counts and the tab counts.
+    const mine = await paged({ view: "mine", page: "1" });
+    const overdueAll = await paged({ view: "overdue", page: "1" });
+    const agenda = CrmAgendaResponseSchema.parse((await crm(mgr, "GET", "/agenda")).body);
+    expect(mine.pagination?.total).toBe(agenda.counts.myTasks);
+    expect(overdueAll.pagination?.total).toBe(agenda.counts.overdueTasks);
+    expect(mine.counts.mine).toBe(mine.pagination?.total);
+    expect(overdueAll.counts.overdue).toBe(overdueAll.pagination?.total);
+    // Without paging the older answer is unchanged: 100 rows and `truncated`.
+    const legacy = await list(mgr, { view: "all", q: "UXS3 task" });
+    expect(legacy.pagination).toBeUndefined();
+    expect(legacy.tasks).toHaveLength(100);
+    expect(legacy.truncated).toBe(true);
+    // Site scope and bad input.
+    const com = await list(mgrCom, { view: "all", q: "UXS3 task", page: "1" });
+    expect(com.pagination?.total).toBe(0);
+    expect((await crm(editor, "GET", "/tasks?view=all&page=1")).status).toBe(403);
+    for (const bad of ["pageSize=30", "pageSize=1000", "page=0", "sort=x", "page=x"]) {
+      expectError(await crm(mgr, "GET", `/tasks?view=all&${bad}`), 400, "VALIDATION_FAILED");
+    }
+    const range = `from=${new Date(now).toISOString()}&to=${new Date(now + 86_400_000).toISOString()}`;
+    expectError(await crm(mgr, "GET", `/tasks?${range}&page=1`), 400, "VALIDATION_FAILED");
+  }, 120_000);
 });
 
 describe("EMAIL-SETUP E3 two streams: new mail first, the history scan behind it, quota waits (ADR-032 D23, DP-369)", () => {

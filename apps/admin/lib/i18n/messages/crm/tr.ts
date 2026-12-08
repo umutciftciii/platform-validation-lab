@@ -315,6 +315,11 @@ export const crm: Messages["crm"] = {
     noAccessText:
       "Kişiler müşteri verisidir. Sitenizde talep erişimi olan bir CRM rolü için bir platform yöneticisine başvurun.",
     newPerson: "Yeni kişi",
+    /** UX-SCALE-3 (DP-506): numaralı liste. */
+    total: { one: "{count} kişi", other: "{count} kişi" },
+    sort: "Sırala",
+    sorts: { newest: "Önce en yeni", oldest: "Önce en eski", updated_desc: "Önce son değişen" },
+    pagerLabel: "Kişi listesinin sayfaları",
     personOwner: "Kişi sorumlusu",
     anyPersonOwner: "Tüm kişi sorumluları",
     personOwnedByMe: "Sorumlu olduğum kişiler",

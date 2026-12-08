@@ -147,6 +147,18 @@ export const companyReview = {
     noMatch: "No product matches this search. Change the search or clear the filters.",
     empty: "No proposals in this view.",
     noText: "No text proposed",
+    /** UX-SCALE-3 (DP-506): the server-paged list. */
+    matching: {
+      one: "{count} proposal matches the search and filters",
+      other: "{count} proposals match the search and filters",
+    },
+    sort: "Sort",
+    sorts: {
+      code: "SKU, then language",
+      name: "Product name (A–Z)",
+      updated_desc: "Last changed first",
+    },
+    pagerLabel: "Pages of the proposal list",
   },
 
   /** One proposal (app/(console)/company-review/[id]/page.tsx). */

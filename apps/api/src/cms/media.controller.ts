@@ -31,9 +31,13 @@ export class CmsMediaController {
   list(
     @Ctx() ctx: RequestContext,
     @Param("siteId") siteId: string,
-    @Query("kind") kind: unknown,
+    @Query() query: Record<string, unknown>,
   ): Promise<CmsMediaListResponse> {
-    return this.media.list(ctx, siteId, kind);
+    // UX-SCALE-3 (DP-506): `page` or `pageSize` asks for one page of the library.
+    if (query["page"] !== undefined || query["pageSize"] !== undefined) {
+      return this.media.listPaged(ctx, siteId, query);
+    }
+    return this.media.list(ctx, siteId, query["kind"]);
   }
 
   @Put("sites/:siteId/media")

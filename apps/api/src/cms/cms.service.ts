@@ -16,6 +16,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   CMS_ARTICLE_TEMPLATE,
+  CMS_NEWS_INDEX_KEYS,
   CMS_SITE_REGISTRY,
   CMS_STANDARD_TEMPLATE,
   CmsPageListQuerySchema,
@@ -461,6 +462,21 @@ export class CmsService {
     };
     if (query.type === "page" && isDefault) {
       response.registryCovered = await CmsService.registryCovered(db, site, locale);
+    }
+    if (query.type === "article") {
+      // UX-SCALE-3 (DP-506): the heading page of the news list (one designed page, if any).
+      const heading = (await db.cmsPage.findFirst({
+        where: {
+          siteId,
+          locale,
+          kind: { not: "TEMPLATE" },
+          templateKey: CMS_NEWS_INDEX_KEYS[site.key],
+        },
+        select: PAGE_SELECT,
+      })) as PageBase | null;
+      response.newsIndex = heading
+        ? toSummary((await attachPublications(db, [heading]))[0] as PageRow, mask)
+        : null;
     }
     return response;
   }

@@ -8,6 +8,19 @@ export const media: Messages["content"]["media"] = {
     "Bu sitenin sayfaları, haber makaleleri ve bağlantı önizlemeleri için görseller ve GIF animasyonlar. Her dosya tek bir siteye aittir.",
   count: { one: "{count} dosya", other: "{count} dosya" },
   filter: { label: "Göster", all: "Tümü", image: "Görseller", animation: "Animasyonlar" },
+  /** UX-SCALE-3 (DP-506): sunucuda sayfalanan kütüphane. */
+  list: {
+    filterCount: "{label} ({count})",
+    searchLabel: "Kütüphanede ara",
+    search: "Ara",
+    searchPlaceholder: "Başlık, alternatif metin veya dosya adı",
+    sort: "Sırala",
+    sorts: { newest: "Önce en yeni", oldest: "Önce en eski", title: "Başlık (A–Z)" },
+    apply: "Uygula",
+    clear: "Aramayı temizle",
+    noMatch: "Bu aramayla eşleşen dosya yok. Aramayı değiştirin veya temizleyin.",
+    pagerLabel: "Medya kütüphanesinin sayfaları",
+  },
   upload: {
     button: "Dosya yükle",
     busy: "{name} yükleniyor…",

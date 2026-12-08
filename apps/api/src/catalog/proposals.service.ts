@@ -20,6 +20,8 @@ import { Inject, Injectable } from "@nestjs/common";
 import {
   ApproveProposalRequestSchema,
   CreateProposalRequestSchema,
+  listWindow,
+  ProposalListQuerySchema,
   ProposalReviewDataSchema,
   proposalContentKey,
   ProposalStatusSchema,
@@ -39,6 +41,7 @@ import { StaffAccessService, type StaffAccess } from "../iam/staff/access.js";
 import type { ActorMask } from "../iam/system-actor.js";
 import { mapDbError, staleVersion } from "./errors.js";
 import { uuidOr404 } from "./specs.service.js";
+import { subtreeIds } from "./tree.js";
 import { assertLocaleEnabled } from "../cms/site-locales.js";
 
 const READ = "product:read";
@@ -59,6 +62,13 @@ const contentSha = (summary: string | null, description: string | null) =>
   sha256(proposalContentKey(summary, description));
 
 const PRODUCT_SELECT = { select: { id: true, code: true, name: true } } as const;
+
+/** UX-SCALE-3: the `where` of a proposal list read (built in parts). */
+type ProposalWhere = NonNullable<
+  NonNullable<
+    Parameters<ReturnType<StaffAccess["db"]>["productContentProposal"]["count"]>[0]
+  >["where"]
+>;
 
 /** DP-191: the text a history event keeps (the database checks it against contentSha256). */
 const eventText = (summary: string | null, description: string | null) => ({
@@ -170,6 +180,156 @@ export class ProposalsService {
         updatedAt: r.updatedAt.toISOString(),
       })),
       counts,
+    };
+  }
+
+  /**
+   * UX-SCALE-3 (DP-506): one page of the proposals of the readable sites (or of one site) —
+   * searched (product name or SKU), filtered (status, category with its sub-categories, language)
+   * and sorted in the database, with the total and the status counts of the search. Only the rows
+   * of the page are read with their review data; each row carries its category on the site.
+   * Same authorization as list.
+   */
+  async listPaged(ctx: RequestContext, rawQuery: unknown): Promise<ProposalListResponse> {
+    const a = await this.access.begin(ctx);
+    const query = parseBody(ProposalListQuerySchema, rawQuery);
+    const readable = a.sitesWith(READ);
+    let siteIds = readable;
+    if (query.siteId) {
+      await a.require(
+        READ,
+        { scope: "site", siteId: query.siteId },
+        { type: "product_proposal", id: null },
+      );
+      siteIds = [query.siteId];
+    } else if (readable.length === 0) {
+      await a.require(READ, { scope: "platform" }, { type: "product_proposal", id: null });
+    }
+    const db = a.db({ siteIds, includePlatform: false });
+    const empty = { REVIEW_PENDING: 0, CHANGES_REQUESTED: 0, APPROVED: 0 };
+    const and: ProposalWhere[] = [{ siteId: { in: siteIds } }];
+    if (query.category) {
+      // The category and its sub-categories (the product list's category filter does the same).
+      const nodes = await db.productCategory.findMany({
+        where: { siteId: { in: siteIds } },
+        select: { id: true, parentId: true },
+      });
+      if (!nodes.some((n) => n.id === query.category)) {
+        return {
+          proposals: [],
+          counts: empty,
+          pagination: listWindow(0, 1, query.pageSize).pagination,
+        };
+      }
+      const categoryIds = subtreeIds(nodes, query.category);
+      and.push({
+        product: {
+          listings: { some: { siteId: { in: siteIds }, categoryId: { in: categoryIds } } },
+        },
+      });
+    }
+    const q = query.q?.replace(/\s+/g, " ");
+    if (q) {
+      and.push({
+        product: {
+          OR: [
+            { name: { contains: q, mode: "insensitive" } },
+            { code: { contains: q, mode: "insensitive" } },
+          ],
+        },
+      });
+    }
+    if (query.locale) and.push({ locale: query.locale });
+    const where: ProposalWhere = { AND: and };
+    const filtered: ProposalWhere = query.status
+      ? { AND: [...and, { status: query.status }] }
+      : where;
+    const [byStatus, total] = await Promise.all([
+      db.productContentProposal.groupBy({
+        by: ["status"],
+        where,
+        _count: { _all: true },
+        orderBy: { status: "asc" },
+      }) as Promise<Array<{ status: keyof typeof empty; _count: { _all: number } }>>,
+      db.productContentProposal.count({ where: filtered }),
+    ]);
+    const counts = { ...empty };
+    for (const r of byStatus) counts[r.status] = r._count._all;
+    const win = listWindow(total, query.page, query.pageSize);
+    const orderBy =
+      query.sort === "name"
+        ? [
+            { product: { name: "asc" as const } },
+            { locale: "asc" as const },
+            { id: "asc" as const },
+          ]
+        : query.sort === "updated_desc"
+          ? [{ updatedAt: "desc" as const }, { id: "desc" as const }]
+          : [
+              { product: { code: "asc" as const } },
+              { locale: "asc" as const },
+              { id: "asc" as const },
+            ];
+    const ids = (
+      await db.productContentProposal.findMany({
+        where: filtered,
+        orderBy,
+        skip: win.skip,
+        take: query.pageSize,
+        select: { id: true },
+      })
+    ).map((r) => r.id);
+    const found = new Map(
+      (
+        await db.productContentProposal.findMany({
+          where: { id: { in: ids } },
+          include: { product: PRODUCT_SELECT },
+        })
+      ).map((r) => [r.id, r]),
+    );
+    const rows = ids.flatMap((id) => {
+      const r = found.get(id);
+      return r ? [r] : [];
+    });
+    const listings = rows.length
+      ? await db.productSiteListing.findMany({
+          where: {
+            siteId: { in: [...new Set(rows.map((r) => r.siteId))] },
+            productId: { in: [...new Set(rows.map((r) => r.productId))] },
+          },
+          select: { siteId: true, productId: true, categoryId: true },
+        })
+      : [];
+    const names = new Map(
+      (listings.length
+        ? await db.productCategory.findMany({
+            where: { id: { in: [...new Set(listings.map((l) => l.categoryId))] } },
+            select: { id: true, name: true },
+          })
+        : []
+      ).map((c) => [c.id, c.name]),
+    );
+    const categoryOf = (siteId: string, productId: string) => {
+      const l = listings.find((x) => x.siteId === siteId && x.productId === productId);
+      return l ? (names.get(l.categoryId) ?? null) : null;
+    };
+    return {
+      proposals: rows.map((r) => ({
+        id: r.id,
+        siteId: r.siteId,
+        productId: r.productId,
+        productCode: r.product.code,
+        productName: r.product.name,
+        locale: r.locale,
+        status: r.status,
+        version: r.version,
+        hasText: r.proposedSummary !== null || r.proposedDescription !== null,
+        itemCounts: itemCounts(r.reviewData),
+        updatedAt: r.updatedAt.toISOString(),
+        categoryName: categoryOf(r.siteId, r.productId),
+      })),
+      counts,
+      pagination: win.pagination,
     };
   }
 

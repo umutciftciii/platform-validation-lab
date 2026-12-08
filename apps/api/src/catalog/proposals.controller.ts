@@ -25,10 +25,13 @@ export class ProposalsController {
   @Get("proposals")
   list(
     @Ctx() ctx: RequestContext,
-    @Query("siteId") siteId?: string,
-    @Query("status") status?: string,
+    @Query() query: Record<string, unknown>,
   ): Promise<ProposalListResponse> {
-    return this.proposals.list(ctx, { siteId, status });
+    // UX-SCALE-3 (DP-506): with `page` or `pageSize` one page of the list.
+    if (query["page"] !== undefined || query["pageSize"] !== undefined) {
+      return this.proposals.listPaged(ctx, query);
+    }
+    return this.proposals.list(ctx, { siteId: query["siteId"], status: query["status"] });
   }
 
   @Get("proposals/:id")
