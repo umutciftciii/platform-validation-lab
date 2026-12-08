@@ -46,9 +46,11 @@ export class CmsController {
   listPages(
     @Ctx() ctx: RequestContext,
     @Param("siteId") siteId: string,
-    @Query("locale") locale: unknown,
+    @Query() query: Record<string, unknown>,
   ): Promise<CmsPageListResponse> {
-    return this.cms.listPages(ctx, siteId, locale);
+    // UX-SCALE-1 (DP-504): with `type` one page of the list (search, filters, sort, total).
+    if (query["type"] !== undefined) return this.cms.listPagesPaged(ctx, siteId, query);
+    return this.cms.listPages(ctx, siteId, query["locale"]);
   }
 
   /** DP-219: the pages, products and categories a menu of the site may link to. */

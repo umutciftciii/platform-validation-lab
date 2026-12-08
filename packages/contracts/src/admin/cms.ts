@@ -1344,9 +1344,60 @@ export const CmsPageSummarySchema = z.object({
 });
 export type CmsPageSummary = z.infer<typeof CmsPageSummarySchema>;
 
+/**
+ * UX-SCALE-1 (DP-504): the paged page list. `GET /sites/:siteId/pages` without `type` answers the
+ * whole list of one language as before (older callers); with `type` it answers one page of pages
+ * (`page`: everything but news articles) or of news articles (`article`), searched, filtered and
+ * sorted on the server, with the total.
+ */
+export const CMS_LIST_PAGE_SIZES = [25, 50, 100] as const;
+export const CMS_LIST_PAGE_SIZE_DEFAULT = 25;
+export const CMS_LIST_TYPES = ["page", "article"] as const;
+export const CMS_LIST_SORTS = ["path", "title", "updated_desc", "updated_asc"] as const;
+export type CmsListSort = (typeof CMS_LIST_SORTS)[number];
+/** Publication filter: never published, on the site (live or with newer changes), taken off. */
+export const CMS_LIST_STATUSES = ["draft", "published", "unpublished"] as const;
+export type CmsListStatus = (typeof CMS_LIST_STATUSES)[number];
+export const CMS_LIST_QUERY_MAX = 100;
+export const CMS_LIST_PAGE_MAX = 10_000;
+
+export const CmsPageListQuerySchema = z.strictObject({
+  locale: z.string().max(35).optional(),
+  type: z.enum(CMS_LIST_TYPES).optional(),
+  q: z.string().trim().max(CMS_LIST_QUERY_MAX).optional(),
+  kind: CmsPageKindSchema.optional(),
+  status: z.enum(CMS_LIST_STATUSES).optional(),
+  sort: z.enum(CMS_LIST_SORTS).default("path"),
+  page: z.coerce.number().int().min(1).max(CMS_LIST_PAGE_MAX).default(1),
+  pageSize: z.coerce
+    .number()
+    .int()
+    .refine((n) => (CMS_LIST_PAGE_SIZES as readonly number[]).includes(n), "page_size")
+    .default(CMS_LIST_PAGE_SIZE_DEFAULT),
+});
+export type CmsPageListQuery = z.input<typeof CmsPageListQuerySchema>;
+
+export const CmsListPaginationSchema = z.strictObject({
+  /** The page answered (a page past the end answers the last one). */
+  page: z.number().int().min(1),
+  pageSize: z.number().int().min(1),
+  /** Rows matching the search and filters. */
+  total: z.number().int().min(0),
+  totalPages: z.number().int().min(1),
+});
+export type CmsListPagination = z.infer<typeof CmsListPaginationSchema>;
+
 export const CmsPageListResponseSchema = z.object({
   site: CmsSiteSchema,
   items: z.array(CmsPageSummarySchema),
+  /** UX-SCALE-1: present with `type` (the paged list); `items` then holds at most `pageSize`. */
+  pagination: CmsListPaginationSchema.optional(),
+  /**
+   * UX-SCALE-1: with `type=page` in the site's default language, the CMS_SITE_REGISTRY keys of
+   * the site that already have their page in the CMS (they leave the "existing site pages" list),
+   * so the admin need not read every page to know it.
+   */
+  registryCovered: z.array(z.string()).optional(),
 });
 export type CmsPageListResponse = z.infer<typeof CmsPageListResponseSchema>;
 

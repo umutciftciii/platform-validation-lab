@@ -41,7 +41,8 @@ function changedKeys(before: Record<string, string>, after: Record<string, strin
 describe("LEGAL-FOOTER: EN renders changed only where approved", () => {
   it("content-en: only the registration panel and the reworded social note", () => {
     const before = load("lf-en", "content-en");
-    const after = load("catalog-en", "content-en");
+    // UX-SCALE-1 re-recorded content-en; the LF recording it replaces is kept in uxs1-en.
+    const after = load("uxs1-en", "content-en");
     const [was, is] = LF_CHANGED["content.menus.footer.socialDescription"]!;
     for (const key of changedKeys(before, after)) {
       const html = after[key]!;
