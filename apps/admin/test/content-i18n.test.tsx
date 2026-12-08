@@ -25,6 +25,7 @@ import {
   type CmsField,
 } from "@dream/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { pagedRead } from "./support/cms-paged";
 import { NoticeProvider } from "../components/catalog/notices";
 import { HistoryPanel } from "../components/cms/history-panel";
 import { ImportButton } from "../components/cms/import-button";
@@ -78,6 +79,12 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("../lib/server-api", () => ({
   serverRead: async (path: string, schema: { parse(v: unknown): unknown }) => {
+    // UX-SCALE-1: a paged list read is answered from the whole-list fixture.
+    const paged = pagedRead(path, (k) => reads.get(k));
+    if (paged) {
+      if (paged.value === undefined) return { ok: false, status: 404, code: "NOT_FOUND" };
+      reads.set(path, paged.value);
+    }
     if (!reads.has(path)) return { ok: false, status: 404, code: "NOT_FOUND" };
     const v = reads.get(path);
     if (v === FAIL) return { ok: false, status: 500, code: "INTERNAL_ERROR" };

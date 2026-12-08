@@ -24,6 +24,8 @@ import { UI1_CHANGED, ui1Added, ui1Removed } from "./support/ui1-texts";
 import { DP016_CHANGED, dp016Added } from "./support/dp016-texts";
 import { LF_CHANGED, lfAdded } from "./support/lf-texts";
 import { lsrAdded } from "./support/lsr-texts";
+import { UXS1_ADDED_KEYS, uxs1Added } from "./support/uxs1-texts";
+import { UXS2_ADDED_KEYS, uxs2Added } from "./support/uxs2-texts";
 import { mediaFinalAdded } from "./support/media-final-texts";
 import { dp039Added } from "./support/dp039-texts";
 import { dp464Added } from "./support/dp464-texts";
@@ -174,6 +176,24 @@ describe("DP-499: the publication card explains the System publisher", () => {
     expect(Object.keys(now).filter(lsrAdded)).toEqual([
       "content.editor.publication.systemPublisher",
     ]);
+  });
+});
+
+describe("UX-SCALE-1: the server-paged content list", () => {
+  it("adds the pager and the list's filters only", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    expect(Object.keys(before).filter(uxs1Added)).toEqual([]);
+    expect(Object.keys(now).filter(uxs1Added).sort()).toEqual([...UXS1_ADDED_KEYS].sort());
+  });
+});
+
+describe("UX-SCALE-2: the compact CRM dashboard", () => {
+  it("adds the dashboard's group labels and card totals only", () => {
+    const before = load("dp275-en", "en-dictionary");
+    const now = leaves(en as unknown as Tree);
+    expect(Object.keys(before).filter(uxs2Added)).toEqual([]);
+    expect(Object.keys(now).filter(uxs2Added).sort()).toEqual([...UXS2_ADDED_KEYS].sort());
   });
 });
 
@@ -410,7 +430,9 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !a12Added(k) &&
           !ui1Added(k) &&
           !lfAdded(k) &&
-          !lsrAdded(k),
+          !lsrAdded(k) &&
+          !uxs1Added(k) &&
+          !uxs2Added(k),
       ),
     ).toEqual([
       "errors.DATABASE_UNAVAILABLE",

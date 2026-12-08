@@ -46,6 +46,8 @@ import {
   CmsPublicNewsSchema,
   CmsPageListResponseSchema,
   CmsPageResponseSchema,
+  CMS_ARTICLE_TEMPLATE,
+  CMS_SITE_REGISTRY,
   ErrorBodySchema,
   PublicSeoResolveResponseSchema,
   PublicSiteSeoResponseSchema,
@@ -10519,5 +10521,168 @@ describe("34. MEDIA-FINAL: live-only files, versions, GIF metadata, orphan clean
     expect(await storage.get(`cms/${orphanDir}/original`)).toBeNull();
     // Every item's files are intact.
     for (const i of items) expect(await storage.get(i.storageKey)).not.toBeNull();
+  });
+});
+
+describe("35. UX-SCALE-1: the paged page list (DP-504)", () => {
+  const N = 1000;
+  const list = (who: Staff, q: string) =>
+    who.get(`/sites/${BV}/pages?${q}`).then((r) => {
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return CmsPageListResponseSchema.parse(r.body);
+    });
+  // A function: BV is known only once the suite's beforeAll ran.
+  const notArticle = () => ({
+    siteId: BV,
+    locale: "en",
+    NOT: { kind: "TEMPLATE" as const, templateKey: CMS_ARTICLE_TEMPLATE },
+  });
+
+  beforeAll(async () => {
+    const base = Date.parse("2026-01-01T00:00:00Z");
+    const ids = Array.from({ length: N }, () => randomUUID());
+    await owner.cmsPage.createMany({
+      data: ids.map((id, i) => {
+        const n = String(i + 1).padStart(4, "0");
+        return {
+          id,
+          translationGroupId: id,
+          siteId: BV,
+          kind: "TEMPLATE" as const,
+          templateKey: "standard",
+          path: `/uxs-p${n}`,
+          locale: "en",
+          title: `UXS Page ${n}`,
+          content: { sections: [] },
+          createdById: root.userId,
+          updatedById: root.userId,
+          updatedAt: new Date(base + i * 60_000),
+        };
+      }),
+    });
+  }, 60_000);
+
+  it("answers one page of 25 by default with the total", async () => {
+    const total = await owner.cmsPage.count({ where: notArticle() });
+    expect(total).toBeGreaterThanOrEqual(N);
+    const r = await list(bvEditor, "type=page");
+    expect(r.items).toHaveLength(25);
+    expect(r.pagination).toEqual({
+      page: 1,
+      pageSize: 25,
+      total,
+      totalPages: Math.ceil(total / 25),
+    });
+    expect(r.items.some((p) => p.templateKey === CMS_ARTICLE_TEMPLATE)).toBe(false);
+  });
+
+  it("pages, searches and sorts in the database; never more rows than the page size", async () => {
+    const p2 = await list(bvEditor, "type=page&q=uxs-p&sort=title&page=2&pageSize=100");
+    expect(p2.items).toHaveLength(100);
+    expect(p2.pagination).toEqual({ page: 2, pageSize: 100, total: N, totalPages: 10 });
+    expect(p2.items[0]!.title).toBe("UXS Page 0101");
+    expect(p2.items[99]!.title).toBe("UXS Page 0200");
+    const newest = await list(bvEditor, "type=page&q=UXS%20PAGE&sort=updated_desc&pageSize=50");
+    expect(newest.pagination?.total).toBe(N);
+    expect(newest.items.map((p) => p.title).slice(0, 2)).toEqual([
+      "UXS Page 1000",
+      "UXS Page 0999",
+    ]);
+    const oldest = await list(bvEditor, "type=page&q=uxs-p&sort=updated_asc&pageSize=50");
+    expect(oldest.items[0]!.title).toBe("UXS Page 0001");
+    // A page past the end answers the last page.
+    const last = await list(bvEditor, "type=page&q=uxs-p&page=999&pageSize=100");
+    expect(last.pagination?.page).toBe(10);
+    expect(last.items).toHaveLength(100);
+    const one = await list(bvEditor, "type=page&q=uxs-p0777");
+    expect(one.items.map((p) => p.path)).toEqual(["/uxs-p0777"]);
+    const none = await list(bvEditor, "type=page&q=no-such-page-zz");
+    expect(none.items).toEqual([]);
+    expect(none.pagination).toEqual({ page: 1, pageSize: 25, total: 0, totalPages: 1 });
+  });
+
+  it("filters by kind and publication", async () => {
+    const design = await list(bvEditor, "type=page&kind=DESIGN&pageSize=100");
+    expect(design.items.every((p) => p.kind === "DESIGN")).toBe(true);
+    expect(design.pagination?.total).toBe(
+      await owner.cmsPage.count({ where: { ...notArticle(), kind: "DESIGN" } }),
+    );
+    const pubs = await owner.cmsPagePublication.findMany({
+      where: { siteId: BV },
+      select: { pageId: true, status: true },
+    });
+    const ids = (status?: string) =>
+      pubs.filter((p) => status === undefined || p.status === status).map((p) => p.pageId);
+    const published = await list(bvEditor, "type=page&status=published&pageSize=100");
+    expect(published.pagination?.total).toBe(
+      await owner.cmsPage.count({ where: { ...notArticle(), id: { in: ids("PUBLISHED") } } }),
+    );
+    expect(published.items.every((p) => p.publication?.status === "PUBLISHED")).toBe(true);
+    const unpublished = await list(bvEditor, "type=page&status=unpublished&pageSize=100");
+    expect(unpublished.items.every((p) => p.publication?.status === "UNPUBLISHED")).toBe(true);
+    const drafts = await list(bvEditor, "type=page&status=draft&q=uxs-p");
+    expect(drafts.pagination?.total).toBe(N);
+    expect(drafts.items.every((p) => p.publication === null)).toBe(true);
+    expect((await list(bvEditor, "type=page&status=published&q=uxs-p")).pagination?.total).toBe(0);
+  });
+
+  it("lists news articles apart; the registry state matches the whole list", async () => {
+    const articles = await list(bvEditor, "type=article&pageSize=100");
+    expect(articles.items.every((p) => p.templateKey === CMS_ARTICLE_TEMPLATE)).toBe(true);
+    expect(articles.pagination?.total).toBe(
+      await owner.cmsPage.count({
+        where: { siteId: BV, locale: "en", kind: "TEMPLATE", templateKey: CMS_ARTICLE_TEMPLATE },
+      }),
+    );
+    expect(articles.registryCovered).toBeUndefined();
+    // The older whole list (no `type`) is unchanged: every page of the language, no paging.
+    const whole = await list(bvEditor, "");
+    expect(whole.pagination).toBeUndefined();
+    expect(whole.items).toHaveLength(
+      await owner.cmsPage.count({ where: { siteId: BV, locale: "en" } }),
+    );
+    const imported = new Set(
+      whole.items.filter((p) => p.kind !== "TEMPLATE").map((p) => p.templateKey),
+    );
+    const paths = new Set(whole.items.map((p) => p.path));
+    const expected = CMS_SITE_REGISTRY.filter(
+      (e) =>
+        e.site === "BV" && (imported.has(e.key) || (e.kind === "TEMPLATE" && paths.has(e.path))),
+    ).map((e) => e.key);
+    const paged = await list(bvEditor, "type=page");
+    expect(paged.registryCovered).toEqual(expected);
+  });
+
+  it("keeps the site scope and refuses unknown parameters", async () => {
+    expect((await list(bvReader, "type=page")).pagination?.total).toBeGreaterThanOrEqual(N);
+    expectError(await comEditor.get(`/sites/${BV}/pages?type=page`), 403, "FORBIDDEN");
+    expectError(await nobody.get(`/sites/${BV}/pages?type=page`), 403, "FORBIDDEN");
+    // The Corporate site sees none of the BV pages.
+    const com = CmsPageListResponseSchema.parse(
+      (await comEditor.get(`/sites/${COM}/pages?type=page&q=uxs-p`)).body,
+    );
+    expect(com.pagination?.total).toBe(0);
+    expect(com.items).toEqual([]);
+    expectError(
+      await bvEditor.get(`/sites/${BV}/pages?type=page&pageSize=30`),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(
+      await bvEditor.get(`/sites/${BV}/pages?type=page&pageSize=1000`),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(
+      await bvEditor.get(`/sites/${BV}/pages?type=page&sort=x`),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(
+      await bvEditor.get(`/sites/${BV}/pages?type=page&evil=1`),
+      400,
+      "VALIDATION_FAILED",
+    );
+    expectError(await bvEditor.get(`/sites/${BV}/pages?type=other`), 400, "VALIDATION_FAILED");
   });
 });
