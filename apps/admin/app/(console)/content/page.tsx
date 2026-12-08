@@ -1,10 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
+  CMS_LIST_SORTS,
+  CMS_LIST_STATUSES,
+  CMS_PAGE_KINDS,
   CMS_SITE_REGISTRY,
   CmsContextResponseSchema,
   CmsPageListResponseSchema,
-  cmsIsArticle,
+  type CmsListSort,
+  type CmsListStatus,
+  type CmsPageKind,
   type CmsRegistryEntry,
   type CmsSite,
 } from "@dream/contracts";
@@ -19,14 +24,29 @@ import {
   publicationState,
   RegistryPill,
 } from "../../../components/cms/parts";
-import { PageHeader, SiteSwitcher } from "../../../components/catalog/parts";
+import { FIELD, PageHeader, SiteSwitcher } from "../../../components/catalog/parts";
 import { Icon } from "../../../components/icons";
-import { buttonStyles, EmptyState, ErrorState, Panel, StatusPill } from "../../../components/ui";
+import { ListPager } from "../../../components/list-pager";
+import {
+  buttonStyles,
+  cx,
+  EmptyState,
+  ErrorState,
+  Panel,
+  StatusPill,
+} from "../../../components/ui";
 import { cmsText } from "../../../lib/cms-text";
 import { ADMIN_TIME_ZONE } from "../../../lib/i18n/config";
 import { dateTimeFormat } from "../../../lib/i18n/format";
 import { getAdminLocale, getTranslator } from "../../../lib/i18n/server";
 import type { Translate } from "../../../lib/i18n/types";
+import {
+  readChoice,
+  readPage,
+  readPageSize,
+  readSearch,
+  type ListPageSize,
+} from "../../../lib/list-paging";
 import { serverRead } from "../../../lib/server-api";
 import { requireStaffSession } from "../../../lib/server-session";
 
@@ -45,10 +65,34 @@ const DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   timeZone: ADMIN_TIME_ZONE,
 };
 
+/** UX-SCALE-1 (DP-504): the list state kept in the address. */
+interface ListState {
+  q: string;
+  kind: CmsPageKind | undefined;
+  status: CmsListStatus | undefined;
+  sort: CmsListSort;
+  page: number;
+  pageSize: ListPageSize;
+}
+
+function listHref(sp: string, locale: string | null, f: ListState): string {
+  const q = new URLSearchParams({ site: sp });
+  if (locale) q.set("locale", locale);
+  if (f.q) q.set("q", f.q);
+  if (f.kind) q.set("kind", f.kind);
+  if (f.status) q.set("status", f.status);
+  if (f.sort !== "path") q.set("sort", f.sort);
+  if (f.pageSize !== 25) q.set("pageSize", String(f.pageSize));
+  if (f.page > 1) q.set("page", String(f.page));
+  return `/content?${q.toString()}`;
+}
+
 /**
  * CMS S1 (DP-015): the pages of one site. CMS pages (drafts) on top; below them every other
  * route of the site and who manages it today (designed pages waiting for their import, legal
  * texts in versioned contracts, product pages in the catalogue).
+ * UX-SCALE-1 (DP-504): the CMS pages are paged, searched, filtered and sorted on the server
+ * (25 / 50 / 100 a page, state in the address); the existing site pages fold away.
  */
 export default async function ContentPage({ searchParams }: PageProps<"/content">) {
   await requireStaffSession();
@@ -78,24 +122,41 @@ export default async function ContentPage({ searchParams }: PageProps<"/content"
   const wanted = typeof params["locale"] === "string" ? params["locale"] : defaultLocale;
   const locale = site.locales.some((l) => l.locale === wanted) ? wanted : defaultLocale;
   const isDefault = locale === defaultLocale;
+  const state: ListState = {
+    q: readSearch(params),
+    kind: readChoice(params, "kind", CMS_PAGE_KINDS),
+    status: readChoice(params, "status", CMS_LIST_STATUSES),
+    sort: readChoice(params, "sort", CMS_LIST_SORTS, "path"),
+    page: readPage(params),
+    pageSize: readPageSize(params),
+  };
+  const filtered = Boolean(state.q || state.kind || state.status);
+  const localeParam = isDefault ? null : locale;
+  const hrefFor = (f: Partial<ListState>) => listHref(sp, localeParam, { ...state, ...f });
+  // News articles (DP-020) have their own list under /content/news: `type=page` leaves them out.
+  const apiQuery = new URLSearchParams({
+    type: "page",
+    sort: state.sort,
+    page: String(state.page),
+    pageSize: String(state.pageSize),
+  });
+  if (!isDefault) apiQuery.set("locale", locale);
+  if (state.q) apiQuery.set("q", state.q);
+  if (state.kind) apiQuery.set("kind", state.kind);
+  if (state.status) apiQuery.set("status", state.status);
   const list = await serverRead(
-    `${CMS}/sites/${site.id}/pages${isDefault ? "" : `?locale=${encodeURIComponent(locale)}`}`,
+    `${CMS}/sites/${site.id}/pages?${apiQuery.toString()}`,
     CmsPageListResponseSchema,
   );
-  // A registry entry leaves the list once its page exists in the CMS: designed pages and
-  // fragments by their key, content pages by their path.
-  // News articles (DP-020) have their own list under /content/news.
-  const pages = list.ok ? list.data.items.filter((p) => !cmsIsArticle(p)) : [];
-  const imported = new Set(pages.filter((p) => p.kind !== "TEMPLATE").map((p) => p.templateKey));
-  // Every path, articles included: an imported article (DP-206) leaves the registry list too.
-  const paths = new Set((list.ok ? list.data.items : []).map((p) => p.path));
+  const pages = list.ok ? list.data.items : [];
+  const pagination = list.ok ? list.data.pagination : undefined;
+  const total = pagination?.total ?? pages.length;
+  // A registry entry leaves the list once its page exists in the CMS (the API says which:
+  // designed pages and fragments by their key, content pages and articles by their path).
+  const covered = new Set(list.ok ? (list.data.registryCovered ?? []) : []);
+  // A failed read covers nothing: the routes are listed as before, never "all in the CMS".
   const routes = isDefault
-    ? CMS_SITE_REGISTRY.filter(
-        (e) =>
-          e.site === site.key &&
-          !imported.has(e.key) &&
-          !(e.kind === "TEMPLATE" && paths.has(e.path)),
-      )
+    ? CMS_SITE_REGISTRY.filter((e) => e.site === site.key && !covered.has(e.key))
     : [];
 
   return (
@@ -140,15 +201,100 @@ export default async function ContentPage({ searchParams }: PageProps<"/content"
       <Panel
         id="cms-pages"
         title={t("content.pages.list.panelTitle")}
-        description={list.ok ? t("content.pages.list.count", { count: pages.length }) : undefined}
-        bodyClassName="px-0! pb-2! pt-3!"
+        description={
+          list.ok
+            ? filtered
+              ? t("content.pages.list.countFiltered", { count: total })
+              : t("content.pages.list.count", { count: total })
+            : undefined
+        }
+        bodyClassName="px-0! pb-3! pt-3!"
       >
+        <form
+          method="get"
+          action="/content"
+          role="search"
+          aria-label={t("content.pages.list.filters.label")}
+          className="grid grid-cols-1 gap-3 border-b border-line px-5 pb-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto]"
+        >
+          <input type="hidden" name="site" value={sp} />
+          {localeParam ? <input type="hidden" name="locale" value={localeParam} /> : null}
+          {state.pageSize !== 25 ? (
+            <input type="hidden" name="pageSize" value={state.pageSize} />
+          ) : null}
+          <label className="relative block sm:col-span-2 lg:col-span-1">
+            <span className="sr-only">{t("content.pages.list.filters.search")}</span>
+            <Icon
+              name="search"
+              size={17}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
+            />
+            <input
+              type="search"
+              name="q"
+              defaultValue={state.q}
+              maxLength={100}
+              placeholder={t("content.pages.list.filters.searchPlaceholder")}
+              className={cx(FIELD, "pl-9")}
+            />
+          </label>
+          <label>
+            <span className="sr-only">{t("content.pages.list.filters.kind")}</span>
+            <select name="kind" defaultValue={state.kind ?? ""} className={FIELD}>
+              <option value="">{t("content.pages.list.filters.kindAll")}</option>
+              {CMS_PAGE_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {t(`content.common.kind.${k}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">{t("content.pages.list.filters.status")}</span>
+            <select name="status" defaultValue={state.status ?? ""} className={FIELD}>
+              <option value="">{t("content.pages.list.filters.statusAll")}</option>
+              <option value="draft">{t("content.pages.list.filters.statusDraft")}</option>
+              <option value="published">{t("content.pages.list.filters.statusPublished")}</option>
+              <option value="unpublished">
+                {t("content.pages.list.filters.statusUnpublished")}
+              </option>
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">{t("content.pages.list.filters.sort")}</span>
+            <select name="sort" defaultValue={state.sort} className={FIELD}>
+              <option value="path">{t("content.pages.list.filters.sortPath")}</option>
+              <option value="title">{t("content.pages.list.filters.sortTitle")}</option>
+              <option value="updated_desc">
+                {t("content.pages.list.filters.sortUpdatedDesc")}
+              </option>
+              <option value="updated_asc">{t("content.pages.list.filters.sortUpdatedAsc")}</option>
+            </select>
+          </label>
+          <div className="flex items-center gap-3">
+            <button type="submit" className={cx(buttonStyles.primary, "shrink-0")}>
+              {t("content.pages.list.filters.apply")}
+            </button>
+            {filtered ? (
+              <Link
+                href={hrefFor({ q: "", kind: undefined, status: undefined, page: 1 })}
+                className="whitespace-nowrap text-sm font-medium text-petrol-strong hover:underline"
+              >
+                {t("content.pages.list.filters.clear")}
+              </Link>
+            ) : null}
+          </div>
+        </form>
         {!list.ok ? (
           <ErrorState title={t("content.pages.list.loadError")}>
             {list.status === 403
               ? t("content.pages.shared.forbidden")
               : t("content.pages.shared.tryAgain")}
           </ErrorState>
+        ) : pages.length === 0 && filtered ? (
+          <EmptyState icon="search" title={t("content.pages.list.noMatchTitle")}>
+            {t("content.pages.list.noMatchBody")}
+          </EmptyState>
         ) : pages.length === 0 ? (
           <EmptyState
             icon="content"
@@ -166,7 +312,7 @@ export default async function ContentPage({ searchParams }: PageProps<"/content"
           </EmptyState>
         ) : (
           <ul
-            className="divide-y divide-line border-t border-line"
+            className="divide-y divide-line"
             aria-label={t("content.pages.list.listLabel", { site: site.name })}
           >
             {pages.map((p) => (
@@ -214,6 +360,14 @@ export default async function ContentPage({ searchParams }: PageProps<"/content"
             ))}
           </ul>
         )}
+        {pagination && pagination.total > 0 ? (
+          <ListPager
+            pagination={pagination}
+            hrefFor={(page, pageSize) => hrefFor({ page, pageSize })}
+            t={t}
+            label={t("content.pages.list.pagerLabel")}
+          />
+        ) : null}
       </Panel>
 
       <SiteLanguagesPanel site={site} t={t} locale={uiLocale} />
@@ -228,14 +382,24 @@ export default async function ContentPage({ searchParams }: PageProps<"/content"
           {routes.length === 0 ? (
             <EmptyState icon="check" title={t("content.pages.list.routesEmpty")} />
           ) : (
-            <ul
-              className="divide-y divide-line border-t border-line"
-              aria-label={t("content.pages.list.routesLabel", { site: site.name })}
-            >
-              {routes.map((e) => (
-                <RouteRow key={e.key} entry={e} site={site} t={t} />
-              ))}
-            </ul>
+            <details className="group/routes">
+              <summary className="mx-5 mb-3 inline-flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-petrol-strong hover:underline sm:mx-6 [&::-webkit-details-marker]:hidden">
+                <Icon
+                  name="chevron"
+                  size={16}
+                  className="transition-transform group-open/routes:rotate-90"
+                />
+                {t("content.pages.list.routesShow", { count: routes.length })}
+              </summary>
+              <ul
+                className="divide-y divide-line border-t border-line"
+                aria-label={t("content.pages.list.routesLabel", { site: site.name })}
+              >
+                {routes.map((e) => (
+                  <RouteRow key={e.key} entry={e} site={site} t={t} />
+                ))}
+              </ul>
+            </details>
           )}
         </Panel>
       ) : null}

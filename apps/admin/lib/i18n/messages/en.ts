@@ -55,6 +55,16 @@ export const en = {
       /** DP-274: the close (×) button of a dialog form. */
       close: "Close",
     },
+    /** UX-SCALE (DP-504): components/list-pager.tsx, the pager of a server-paged list. */
+    pagination: {
+      range: "{from}–{to} of {total}",
+      perPage: "Per page",
+      perPageOption: { one: "Show {count} row per page", other: "Show {count} rows per page" },
+      previous: "Previous page",
+      next: "Next page",
+      page: "Page {page}",
+      pageOf: "Page {page} of {pages}",
+    },
   },
   language: {
     label: "Language",
