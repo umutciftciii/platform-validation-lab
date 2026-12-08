@@ -268,6 +268,28 @@ export const crm = {
     staffCompaniesOf: "Companies of {name}: {n}",
     staffPeopleOf: "People of {name}: {n}",
     staffLeadsOf: "Open leads of {name}: {n}",
+    /** UX-SCALE-2 (DP-505): the compact dashboard — figures on top, a few rows per card. */
+    compact: {
+      description:
+        "Today's agenda, key figures and the latest activity. Each card shows a few rows; open it for the full list.",
+      agendaLabel: "Agenda",
+      recordsLabel: "Records",
+      meetings: "Meetings",
+      meetingsEmpty: "No meetings today or in the next 7 days.",
+      meetingsTotal: {
+        one: "{count} meeting today or in the next 7 days",
+        other: "{count} meetings today or in the next 7 days",
+      },
+      overdueTotal: { one: "{count} overdue task", other: "{count} overdue tasks" },
+      myTasksTotal: { one: "{count} open task of yours", other: "{count} open tasks of yours" },
+      activityShown: { one: "The latest entry", other: "The latest {count} entries" },
+      staffTotal: { one: "{count} staff member", other: "{count} staff members" },
+      staffMore: {
+        one: "Show {count} more staff member",
+        other: "Show {count} more staff members",
+      },
+      companiesTotal: { one: "{count} company", other: "{count} companies" },
+    },
   },
   /** CRM-3: the people list. */
   peopleList: {

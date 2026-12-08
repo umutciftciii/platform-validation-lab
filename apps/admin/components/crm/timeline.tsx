@@ -25,7 +25,7 @@ import { statusLabel } from "../../lib/leads-view";
 import { SITE_SHORT } from "../catalog/parts";
 import { cx, StatusPill, type PillTone } from "../ui";
 
-const TONE: Record<CrmTimelineType, PillTone> = {
+export const TONE: Record<CrmTimelineType, PillTone> = {
   CALL: "petrol",
   MEETING: "petrol",
   EMAIL: "petrol",
@@ -65,7 +65,7 @@ export function readTimelineCursor(raw: unknown): string {
 }
 
 /** The headline of an entry: the change it records, or its subject / the start of its text. */
-function headline(e: CrmTimelineItem, t: Translate): string {
+export function headline(e: CrmTimelineItem, t: Translate): string {
   const person = e.person?.displayName ?? t("crm.timeline.unnamedPerson");
   const lead = e.lead?.label ?? t("crm.timeline.unnamedLead");
   switch (e.event) {

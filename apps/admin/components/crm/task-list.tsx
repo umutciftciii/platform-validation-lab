@@ -61,6 +61,7 @@ export function TaskList({
   empty,
   showOwner = true,
   showAbout = true,
+  compact = false,
 }: {
   tasks: readonly CrmTask[];
   t: Translate;
@@ -68,6 +69,9 @@ export function TaskList({
   empty: string;
   showOwner?: boolean;
   showAbout?: boolean;
+  /** UX-SCALE-2 (DP-505): a dashboard card — the title on at most two lines (the full title on
+   * hover and on the task), no "overdue" pill (the red due line says it). */
+  compact?: boolean;
 }) {
   if (tasks.length === 0) {
     return (
@@ -96,11 +100,17 @@ export function TaskList({
                   href={`/crm/tasks/${task.id}`}
                   className={cx(
                     "inline-flex items-center gap-1.5 font-medium text-ink underline-offset-2 hover:underline",
+                    compact && "items-start",
                     task.status === "CANCELLED" && "line-through text-ink-3",
                   )}
+                  title={compact ? task.title : undefined}
                 >
-                  <Icon name={closed ? "check" : "list"} size={14} />
-                  <span>{task.title}</span>
+                  <Icon
+                    name={closed ? "check" : "list"}
+                    size={14}
+                    className={compact ? "mt-1 shrink-0" : undefined}
+                  />
+                  <span className={compact ? "line-clamp-2" : undefined}>{task.title}</span>
                 </Link>
                 <p
                   className={cx(
@@ -126,7 +136,7 @@ export function TaskList({
                     {t("crmTasks.priorityLabel", { priority: t("crmTasks.priority.HIGH") })}
                   </StatusPill>
                 ) : null}
-                {task.overdue ? (
+                {task.overdue && !compact ? (
                   <StatusPill key="overdue" tone="amber">
                     {t("crmTasks.detail.overdue")}
                   </StatusPill>

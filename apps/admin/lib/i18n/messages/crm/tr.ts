@@ -267,6 +267,28 @@ export const crm: Messages["crm"] = {
     staffCompaniesOf: "{name} firmaları: {n}",
     staffPeopleOf: "{name} kişileri: {n}",
     staffLeadsOf: "{name} açık talepleri: {n}",
+    /** UX-SCALE-2 (DP-505): kompakt pano — sayılar üstte, kart başına birkaç satır. */
+    compact: {
+      description:
+        "Bugünün ajandası, temel sayılar ve son aktiviteler. Her kart birkaç satır gösterir; tüm liste için kartı açın.",
+      agendaLabel: "Ajanda",
+      recordsLabel: "Kayıtlar",
+      meetings: "Toplantılar",
+      meetingsEmpty: "Bugün ve önümüzdeki 7 günde toplantı yok.",
+      meetingsTotal: {
+        one: "Bugün ve önümüzdeki 7 günde {count} toplantı",
+        other: "Bugün ve önümüzdeki 7 günde {count} toplantı",
+      },
+      overdueTotal: { one: "{count} geciken görev", other: "{count} geciken görev" },
+      myTasksTotal: {
+        one: "Size atanan {count} açık görev",
+        other: "Size atanan {count} açık görev",
+      },
+      activityShown: { one: "Son kayıt", other: "Son {count} kayıt" },
+      staffTotal: { one: "{count} personel", other: "{count} personel" },
+      staffMore: { one: "{count} personel daha göster", other: "{count} personel daha göster" },
+      companiesTotal: { one: "{count} firma", other: "{count} firma" },
+    },
   },
   peopleList: {
     title: "Kişiler",
