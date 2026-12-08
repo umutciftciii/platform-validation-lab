@@ -398,7 +398,6 @@ describe("CRM R4 overview agenda", () => {
       "Overdue tasks",
       "Upcoming reminders",
       "Unread notifications",
-      "No planned meetings in the next 7 days.",
     ]) {
       expect(out, text).toContain(text);
     }
@@ -424,6 +423,117 @@ describe("CRM R4 overview agenda", () => {
     ]) {
       expect(tr, text).toContain(text);
     }
+  });
+
+  it("UX-SCALE-2: shows at most five rows a card with the totals, however many there are", async () => {
+    const many = Array.from({ length: 5 }, (_, i) =>
+      task({
+        id: `0190f3a0-0000-7000-8000-00000000${String(7000 + i).padStart(4, "0")}`,
+        title: `Overdue ${i + 1}`,
+        overdue: true,
+      }),
+    );
+    const meetings = Array.from({ length: 5 }, (_, i) =>
+      meeting({
+        id: `0190f3a0-0000-7000-8000-00000000${String(8000 + i).padStart(4, "0")}`,
+        title: `Upcoming ${i + 1}`,
+        startsAt: "2026-12-02T09:00:00.000Z",
+        endsAt: "2026-12-02T10:00:00.000Z",
+      }),
+    );
+    const staff = Array.from({ length: 50 }, (_, i) => ({
+      staff: {
+        id: `0190f3a0-0000-7000-8000-00000000${String(9000 + i).padStart(4, "0")}`,
+        displayName: `Staff ${String(i + 1).padStart(2, "0")}`,
+        active: true,
+      },
+      companies: 60 - i,
+      people: 10,
+      openLeads: 2,
+    }));
+    reads.set(ADMIN_CRM_OVERVIEW_API, {
+      ...OVERVIEW,
+      counts: { ...OVERVIEW.counts, companies: 1000 },
+      staffLoad: staff,
+    });
+    reads.set(ADMIN_CRM_AGENDA_API, {
+      ...AGENDA,
+      todayMeetings: meetings.slice(0, 2),
+      upcomingMeetings: meetings,
+      overdueTasks: many,
+      myTasks: many,
+      counts: {
+        ...AGENDA.counts,
+        todayMeetings: 2,
+        upcomingMeetings: 340,
+        overdueTasks: 1000,
+        myTasks: 250,
+      },
+    });
+    const out = await page(OverviewPage());
+    // Meetings: today's first, then the upcoming ones — five rows in all, the total of both.
+    const meetingRows = out.match(/href="\/crm\/calendar\/0190f3a0-[^"]+"/g) ?? [];
+    expect(meetingRows).toHaveLength(5);
+    expect(out).toContain("342 meetings today or in the next 7 days");
+    expect(out).toContain("1000 overdue tasks");
+    expect(out).toContain("250 open tasks of yours");
+    expect(out).toContain("1000 companies");
+    expect((out.match(/>Overdue \d<\/span>/g) ?? []).length).toBe(10);
+    // Long titles are cut to two lines in the cards (the full title on hover); the red due line
+    // says "overdue", so the cards carry no extra "Overdue" pill.
+    expect((out.match(/<span class="line-clamp-2">Overdue \d<\/span>/g) ?? []).length).toBe(10);
+    expect(out).toContain('title="Overdue 1"');
+    expect(out).toContain('title="Upcoming 1"');
+    expect(out).not.toMatch(/<span[^>]*>Overdue<\/span>/);
+    // Five staff rows in view, the other 45 folded behind a summary.
+    expect(out).toContain("50 staff members");
+    expect(out).toContain("Show 45 more staff members");
+    expect(out.indexOf("Staff 05")).toBeLessThan(out.indexOf("Show 45 more"));
+    expect(out.indexOf("Staff 06")).toBeGreaterThan(out.indexOf("Show 45 more"));
+    // Each card opens its full list.
+    for (const href of [
+      "/crm/calendar?view=week&amp;date=2026-11-29",
+      "/crm/tasks?view=overdue",
+      "/crm/companies",
+    ]) {
+      expect(out, href).toContain(`href="${href}"`);
+    }
+    expect((out.match(/>Show all</g) ?? []).length).toBe(4);
+    const tr = await page(OverviewPage(), "tr");
+    for (const text of [
+      "Ajanda",
+      "Kayıtlar",
+      "Toplantılar",
+      "Bugün ve önümüzdeki 7 günde 342 toplantı",
+      "1000 geciken görev",
+      "45 personel daha göster",
+      "Tümünü göster",
+    ]) {
+      expect(tr, text).toContain(text);
+    }
+    expect(tr).not.toContain("Show all");
+  });
+
+  it("UX-SCALE-2: says when a card is empty", async () => {
+    reads.set(ADMIN_CRM_OVERVIEW_API, OVERVIEW);
+    reads.set(ADMIN_CRM_AGENDA_API, {
+      ...AGENDA,
+      todayMeetings: [],
+      upcomingMeetings: [],
+      myTasks: [],
+      overdueTasks: [],
+      counts: {
+        ...AGENDA.counts,
+        todayMeetings: 0,
+        upcomingMeetings: 0,
+        myTasks: 0,
+        overdueTasks: 0,
+      },
+    });
+    const out = await page(OverviewPage());
+    expect(out).toContain("No meetings today or in the next 7 days.");
+    expect(out).toContain("0 meetings today or in the next 7 days");
+    expect(out).toContain("No activity yet.");
   });
 
   it("leaves the agenda out without access, and says when it failed", async () => {

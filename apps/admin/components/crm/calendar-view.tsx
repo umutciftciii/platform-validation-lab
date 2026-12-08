@@ -354,6 +354,7 @@ export function MeetingList({
   empty,
   now,
   showWith = true,
+  compact = false,
 }: {
   meetings: readonly CrmMeeting[];
   f: CalendarFormats;
@@ -362,6 +363,8 @@ export function MeetingList({
   /** The page's time (reminders due). */
   now: number;
   showWith?: boolean;
+  /** UX-SCALE-2 (DP-505): a dashboard card — the title on at most two lines (full on hover). */
+  compact?: boolean;
 }) {
   if (meetings.length === 0) {
     return (
@@ -386,8 +389,10 @@ export function MeetingList({
                   href={`/crm/calendar/${m.id}`}
                   className={cx(
                     "font-medium text-ink underline-offset-2 hover:underline",
+                    compact && "line-clamp-2",
                     m.status === "CANCELLED" && "line-through text-ink-3",
                   )}
+                  title={compact ? m.title : undefined}
                 >
                   {m.title}
                 </Link>
