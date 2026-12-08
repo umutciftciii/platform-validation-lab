@@ -53,6 +53,19 @@ export const tr: Messages = {
       /** DP-274: form modalının kapatma (×) düğmesi. */
       close: "Kapat",
     },
+    /** UX-SCALE (DP-504): components/list-pager.tsx, sunucu taraflı sayfalı listenin sayfalayıcısı. */
+    pagination: {
+      range: "{total} kayıttan {from}–{to}",
+      perPage: "Sayfa başına",
+      perPageOption: {
+        one: "Sayfa başına {count} satır göster",
+        other: "Sayfa başına {count} satır göster",
+      },
+      previous: "Önceki sayfa",
+      next: "Sonraki sayfa",
+      page: "Sayfa {page}",
+      pageOf: "Sayfa {page} / {pages}",
+    },
   },
   language: {
     label: "Dil",

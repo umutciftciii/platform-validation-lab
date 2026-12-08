@@ -85,6 +85,10 @@
 // note is reworded; the lead notification settings gain the company mailboxes. content-en and
 // leads-en are recorded again with LF_RECORD_EN=1 (only those files). The UI-1 recordings they
 // replace are kept in fixtures/lf-en, and test/lf-en-texts.test.ts allows only those changes.
+// UX-SCALE-1 (DP-504): the content list is paged on the server — a search and filter form above
+// the CMS pages, the pager under them, the existing site pages folded behind a summary; content-en
+// is recorded again with UXS1_RECORD_EN=1 (only that file). The LEGAL-FOOTER recording it replaces
+// is kept in fixtures/uxs1-en, and test/uxs1-en-texts.test.ts allows only those changes.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -122,7 +126,8 @@ const RECORD =
   process.env["A11_RECORD_EN"] === "1" ||
   process.env["UI1_RECORD_EN"] === "1" ||
   process.env["DP489_RECORD_EN"] === "1" ||
-  process.env["LF_RECORD_EN"] === "1";
+  process.env["LF_RECORD_EN"] === "1" ||
+  process.env["UXS1_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

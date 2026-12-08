@@ -16,7 +16,9 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   CMS_ARTICLE_TEMPLATE,
+  CMS_SITE_REGISTRY,
   CMS_STANDARD_TEMPLATE,
+  CmsPageListQuerySchema,
   CmsArticleCreateRequestSchema,
   CmsArticleDraftRequestSchema,
   CmsFixedDraftRequestSchema,
@@ -56,6 +58,7 @@ import {
   contentLinkPaths,
 } from "@dream/contracts";
 import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
+import type { SiteScopedClient } from "../iam/site-scope.js";
 import { ApiError, parseBody } from "../iam/http/api-error.js";
 import { Clock } from "../iam/http/clock.js";
 import type { RequestContext } from "../iam/http/request-context.js";
@@ -139,6 +142,14 @@ function changedFields(before: PageRow, after: Record<string, unknown>): string[
   };
   return Object.keys(after).filter((k) => old[k] !== after[k]);
 }
+
+/** UX-SCALE-1: the `where` of a page list read (built in parts, searched and filtered). */
+type CmsPageWhere = NonNullable<
+  NonNullable<Parameters<SiteScopedClient["cmsPage"]["findMany"]>[0]>["where"]
+>;
+type CmsPageOrder = NonNullable<
+  NonNullable<Parameters<SiteScopedClient["cmsPage"]["findMany"]>[0]>["orderBy"]
+>;
 
 @Injectable()
 export class CmsService {
@@ -342,6 +353,153 @@ export class CmsService {
       }
     }
     return { site, items };
+  }
+
+  /**
+   * UX-SCALE-1 (DP-504): one page of the list of one language — pages (`type=page`, every page
+   * but news articles) or news articles (`type=article`) — searched (title or address), filtered
+   * (kind, publication) and sorted in the database, with the total. A page past the end answers
+   * the last page. Same authorization and site scope as listPages.
+   */
+  async listPagesPaged(
+    ctx: RequestContext,
+    rawSiteId: unknown,
+    rawQuery: unknown,
+  ): Promise<CmsPageListResponse> {
+    const a = await this.access.begin(ctx);
+    const siteId = await CmsService.requireSite(a, READ, rawSiteId);
+    const query = parseBody(CmsPageListQuerySchema, rawQuery);
+    const site = await CmsService.site(a, siteId);
+    const locale = CmsService.listLocale(site, query.locale);
+    const db = a.db({ siteIds: [siteId], includePlatform: false });
+    const article = { kind: "TEMPLATE", templateKey: CMS_ARTICLE_TEMPLATE } as const;
+    const and: CmsPageWhere[] = [
+      { siteId, locale },
+      query.type === "article" ? article : { NOT: article },
+    ];
+    if (query.q) {
+      and.push({
+        OR: [
+          { title: { contains: query.q, mode: "insensitive" } },
+          { path: { contains: query.q, mode: "insensitive" } },
+        ],
+      });
+    }
+    if (query.kind) and.push({ kind: query.kind });
+    if (query.status) {
+      // The site-scoped client refuses to-one filters into the publication (site-scope.ts), so
+      // the publication filter reads the page ids of the site's publications first.
+      const published = await db.cmsPagePublication.findMany({
+        where: {
+          siteId,
+          ...(query.status === "draft"
+            ? {}
+            : { status: query.status === "published" ? "PUBLISHED" : "UNPUBLISHED" }),
+        },
+        select: { pageId: true },
+      });
+      const ids = published.map((p) => p.pageId);
+      and.push(query.status === "draft" ? { id: { notIn: ids } } : { id: { in: ids } });
+    }
+    const where: CmsPageWhere = { AND: and };
+    const orderBy: CmsPageOrder =
+      query.sort === "title"
+        ? [{ title: "asc" }, { id: "asc" }]
+        : query.sort === "updated_desc"
+          ? [{ updatedAt: "desc" }, { id: "desc" }]
+          : query.sort === "updated_asc"
+            ? [{ updatedAt: "asc" }, { id: "asc" }]
+            : [{ kind: "asc" }, { path: "asc" }, { title: "asc" }, { id: "asc" }];
+    const total = await db.cmsPage.count({ where });
+    const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
+    const page = Math.min(query.page, totalPages);
+    // The page's ids in order first (search, filters, sort, offset in the database), then the
+    // page rows themselves: never more than `pageSize` drafts are read.
+    const ids = (
+      await db.cmsPage.findMany({
+        where,
+        orderBy,
+        skip: (page - 1) * query.pageSize,
+        take: query.pageSize,
+        select: { id: true },
+      })
+    ).map((r) => r.id);
+    const found = new Map(
+      (
+        (await db.cmsPage.findMany({
+          where: { siteId, id: { in: ids } },
+          select: PAGE_SELECT,
+        })) as PageBase[]
+      ).map((r) => [r.id, r]),
+    );
+    const rows = await attachPublications(
+      db,
+      ids.flatMap((id) => {
+        const r = found.get(id);
+        return r ? [r] : [];
+      }),
+    );
+    const mask = await a.actorMask();
+    const items = rows.map((r) => toSummary(r, mask));
+    const isDefault = locale === defaultLocaleOf(site);
+    if (isDefault && items.length > 0) {
+      const groups = await translationsOf(
+        db,
+        site,
+        rows.map((r) => r.translationGroupId),
+      );
+      for (const item of items) {
+        item.translations = (groups.get(item.translationGroupId ?? "") ?? []).filter(
+          (t) => !t.isSource,
+        );
+      }
+    }
+    const response: CmsPageListResponse = {
+      site,
+      items,
+      pagination: { page, pageSize: query.pageSize, total, totalPages },
+    };
+    if (query.type === "page" && isDefault) {
+      response.registryCovered = await CmsService.registryCovered(db, site, locale);
+    }
+    return response;
+  }
+
+  /**
+   * UX-SCALE-1: the registry entries of the site whose page is in the CMS (a designed page or
+   * fragment by its key, a content page by its address; an article at that address counts too).
+   * Reads at most one row per registry entry.
+   */
+  private static async registryCovered(
+    db: CmsDb,
+    site: CmsSite,
+    locale: string,
+  ): Promise<string[]> {
+    const entries = CMS_SITE_REGISTRY.filter((e) => e.site === site.key);
+    if (entries.length === 0) return [];
+    const paths = entries
+      .filter((e) => e.kind === "TEMPLATE" && e.path !== null)
+      .map((e) => e.path as string);
+    const rows = await db.cmsPage.findMany({
+      where: {
+        siteId: site.id,
+        locale,
+        OR: [
+          { kind: { not: "TEMPLATE" }, templateKey: { in: entries.map((e) => e.key) } },
+          ...(paths.length ? [{ path: { in: paths } }] : []),
+        ],
+      },
+      select: { kind: true, templateKey: true, path: true },
+    });
+    return entries
+      .filter((e) =>
+        rows.some(
+          (r) =>
+            (r.kind !== "TEMPLATE" && r.templateKey === e.key) ||
+            (e.kind === "TEMPLATE" && r.path === e.path),
+        ),
+      )
+      .map((e) => e.key);
   }
 
   async getPage(ctx: RequestContext, rawId: string): Promise<CmsPageResponse> {
