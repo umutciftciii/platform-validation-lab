@@ -2274,6 +2274,111 @@ button.site-nav-link {
   line-height: 1.4;
 }
 
+/* DP-514: the validation block's motion (applications-validation.tsx). The plain rules above
+   are the static layout (reduced motion, no script) and the end state of both modes below; the
+   modes change only opacity, transform and colours, so the layout never moves. */
+.apps-validation-list li {
+  position: relative;
+}
+
+/* Scroll: values written by the component from the page's scroll position. Each defaults to 1,
+   so nothing is dim before the first paint. */
+.apps-validation[data-motion="scroll"] .apps-validation-title {
+  opacity: var(--v-head, 1);
+  transform: translate3d(0, calc((1 - var(--v-head, 1)) * 32px), 0);
+}
+
+.apps-validation[data-motion="scroll"] .apps-validation-intro {
+  opacity: var(--v-intro, 1);
+  transform: translate3d(0, calc((1 - var(--v-intro, 1)) * 20px), 0);
+}
+
+.apps-validation[data-motion="scroll"] .apps-validation-list li {
+  border-left-color: rgb(163 178 193 / 0.28);
+  background: linear-gradient(
+    90deg,
+    rgb(233 162 59 / calc(0.12 * var(--v-glow, 0))),
+    transparent 75%
+  );
+  opacity: calc(0.38 + 0.62 * var(--v-fill, 1));
+  transform: translate3d(calc((1 - var(--v-fill, 1)) * 10px), 0, 0);
+}
+
+/* The amber line grows down the requirement as it is lit, and stays. */
+.apps-validation[data-motion="scroll"] .apps-validation-list li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -2px;
+  width: 2px;
+  background: var(--color-amber);
+  box-shadow: 0 0 calc(14px * var(--v-glow, 0)) rgb(233 162 59 / 0.85);
+  transform: scaleY(var(--v-fill, 1));
+  transform-origin: top;
+}
+
+.apps-validation[data-motion="scroll"] :is(.apps-validation-note, .apps-validation-cta) {
+  opacity: calc(0.4 + 0.6 * var(--v-final, 1));
+  transform: translate3d(0, calc((1 - var(--v-final, 1)) * 16px), 0);
+}
+
+.apps-validation[data-motion="scroll"] .apps-validation-cta {
+  text-decoration: underline;
+  text-decoration-color: rgb(233 162 59 / var(--v-final, 1));
+  text-underline-offset: 6px;
+}
+
+/* Keyboard or skip-link focus inside the block shows all of it at once. */
+.apps-validation[data-motion="scroll"]:focus-within {
+  --v-head: 1 !important;
+  --v-intro: 1 !important;
+  --v-final: 1 !important;
+}
+
+.apps-validation[data-motion="scroll"]:focus-within li {
+  --v-fill: 1 !important;
+  --v-glow: 0 !important;
+}
+
+/* Reveal: once, in reading order, as the block arrives (phones and short screens). */
+.apps-validation[data-motion="reveal"]
+  :is(
+    .apps-validation-title,
+    .apps-validation-intro,
+    .apps-validation-list li,
+    .apps-validation-note,
+    .apps-validation-cta
+  ) {
+  transition:
+    opacity 650ms ease-out,
+    transform 850ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.apps-validation[data-motion="reveal"] .apps-validation-intro {
+  transition-delay: 120ms;
+}
+
+.apps-validation[data-motion="reveal"] .apps-validation-list li {
+  transition-delay: calc(240ms + var(--v-index, 0) * 110ms);
+}
+
+.apps-validation[data-motion="reveal"] :is(.apps-validation-note, .apps-validation-cta) {
+  transition-delay: 600ms;
+}
+
+.apps-validation[data-motion="reveal"][data-visible="false"]
+  :is(
+    .apps-validation-title,
+    .apps-validation-intro,
+    .apps-validation-list li,
+    .apps-validation-note,
+    .apps-validation-cta
+  ) {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0);
+}
+
 .apps-cta:focus-visible,
 .apps-nav-item:focus-visible {
   border-radius: 5px;
@@ -4174,4 +4279,189 @@ select.tp-contact-input {
 .hx a:not(.news-card-link):focus-visible {
   outline: 2px solid var(--color-amber);
   outline-offset: 3px;
+}
+
+/* -------------------------------------------------------------------------- */
+/* DP-514: key target markets as picture cards (components/home/market-cards). */
+/* One column, two from 900 px. The picture fills the card under a dark shade; */
+/* the region and its countries sit on it. Only opacity, transform and the     */
+/* edge's shadow change, so no card ever changes size.                         */
+/* -------------------------------------------------------------------------- */
+
+.mk-grid {
+  --mk-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  display: grid;
+  gap: clamp(1rem, 1.6vw, 1.5rem);
+  margin-top: clamp(1.75rem, 4svh, 2.5rem);
+  list-style: none;
+}
+
+@media (min-width: 900px) {
+  .mk-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mk-card {
+  position: relative;
+  overflow: clip;
+  isolation: isolate;
+  border-radius: 24px;
+  background: radial-gradient(ellipse 80% 70% at 75% 35%, var(--color-navy), var(--color-ink) 80%);
+  box-shadow: inset 0 0 0 1px rgb(237 243 247 / 0.1);
+  transition: box-shadow 500ms ease;
+}
+
+.mk-body {
+  position: relative;
+  display: flex;
+  aspect-ratio: 4 / 5;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+@media (min-width: 600px) {
+  .mk-body {
+    aspect-ratio: 16 / 10;
+  }
+}
+
+@media (min-width: 900px) {
+  .mk-body {
+    aspect-ratio: 4 / 3;
+  }
+}
+
+.mk-media {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+}
+
+.mk-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 50%;
+  transition: transform 1400ms var(--mk-ease);
+}
+
+/* The wide picture keeps its map (on the right) in a narrower frame. */
+@media (min-width: 600px) {
+  .mk-image {
+    object-position: 72% 50%;
+  }
+}
+
+.mk-shade {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(to top, rgb(0 4 7 / 0.94) 0%, rgb(0 4 7 / 0.6) 34%, transparent 66%),
+    linear-gradient(to right, rgb(0 4 7 / 0.4), transparent 60%);
+}
+
+.mk-text {
+  display: grid;
+  gap: 0.6rem;
+  padding: clamp(1.25rem, 2.6vw, 2.25rem);
+}
+
+.mk-text::before {
+  content: "";
+  width: 2.5rem;
+  height: 2px;
+  margin-bottom: 0.35rem;
+  background: var(--color-amber);
+  transform: scaleX(0.55);
+  transform-origin: left;
+  transition: transform 600ms var(--mk-ease);
+}
+
+.mk-title {
+  color: var(--color-glass);
+  font-size: clamp(1.875rem, 3.2vw, 2.875rem);
+  font-stretch: 108%;
+  font-weight: 500;
+  line-height: 1.04;
+  text-wrap: balance;
+  transition: color 500ms ease;
+}
+
+.mk-countries {
+  max-width: 36ch;
+  color: #d5dee7;
+  font-size: clamp(1rem, 1.15vw, 1.125rem);
+  line-height: 1.5;
+  text-shadow: 0 1px 14px rgb(0 4 7 / 0.7);
+  transition: color 500ms ease;
+}
+
+.mk-note {
+  margin-top: 1rem;
+  color: var(--color-steel);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+/* A pointer that hovers: an amber edge and a light accent. */
+@media (hover: hover) {
+  .mk-card:hover {
+    box-shadow:
+      inset 0 0 0 1px rgb(233 162 59 / 0.6),
+      0 24px 70px -30px rgb(233 162 59 / 0.5);
+  }
+
+  .mk-card:hover .mk-countries {
+    color: #fff;
+  }
+
+  .mk-card:hover .mk-title {
+    color: #fff7ea;
+  }
+}
+
+/* ... and, with motion, the picture grows very slightly and the accent line extends. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .mk-card:hover .mk-image {
+    transform: scale(1.04);
+  }
+
+  .mk-card:hover .mk-text::before {
+    transform: scaleX(1);
+  }
+}
+
+/* Reveal: once per card as it arrives; the right-hand card of a row follows its neighbour.
+   data-reveal is false on the server, without script and with reduced motion. */
+.mk-grid[data-reveal="true"] .mk-card {
+  transition:
+    opacity 800ms ease-out calc(var(--mk-delay, 0) * 1ms),
+    transform 1000ms var(--mk-ease) calc(var(--mk-delay, 0) * 1ms),
+    box-shadow 500ms ease;
+}
+
+@media (min-width: 900px) {
+  .mk-grid[data-reveal="true"] .mk-card {
+    --mk-delay: calc(var(--mk-column, 0) * 140);
+  }
+}
+
+.mk-grid[data-reveal="true"] .mk-card[data-visible="false"] {
+  opacity: 0;
+  transform: translate3d(0, 32px, 0);
+}
+
+.mk-grid[data-reveal="true"] .mk-card[data-visible="false"] .mk-image {
+  transform: scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mk-card,
+  .mk-image,
+  .mk-text::before {
+    transition: none;
+  }
 }

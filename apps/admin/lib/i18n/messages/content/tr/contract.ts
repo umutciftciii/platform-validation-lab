@@ -202,6 +202,11 @@ export const contract: Messages["content"]["contract"] = {
       "Bu dildeki en yeni üç yayımlanmış makale bu başlığın altında listelenir; yayımlanmış makale yoksa bölüm gizlenir.",
     bvHomeInsightsAllLabel: "Tüm makaleler bağlantısı",
     bvHomeClosingLabel: "Kapanış çağrısı",
+    // DP-514: the region images of the key target markets.
+    bvHomeMarketsImageHint:
+      "Yalnız temsilî: hiçbir zaman şirketin kendi operasyonları veya ortaklıkları olarak sunulmaz.",
+    bvHomeMarketsImageNoteHint:
+      "Bir bölgenin görseli olduğunda kartların altında gösterilir; ör. haritaların temsilî olduğu.",
   },
   /** CMS'de (henüz) olmayan rotaların notları (CMS_SITE_REGISTRY). */
   registry: {

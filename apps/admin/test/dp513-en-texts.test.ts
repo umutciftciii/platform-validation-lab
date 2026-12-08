@@ -70,7 +70,8 @@ function additions(before: string[], after: string[]): string[] | null {
 
 describe("DP-513: EN renders changed only where approved", () => {
   const before = load("dp513-en", "content-en");
-  const after = load("catalog-en", "content-en");
+  // DP-514 recorded content-en again; the DP-513 recording is kept in fixtures/dp514-en.
+  const after = load("dp514-en", "content-en");
 
   it("adds only the optional home sections to the BV home page's editor", () => {
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
