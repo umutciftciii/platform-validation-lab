@@ -94,6 +94,10 @@
 // company-review-render, content-en and seo-en are recorded again with UXS3_RECORD_EN=1 (only
 // those files). The recordings they replace are kept in fixtures/uxs3-en, and
 // test/uxs3-en-texts.test.ts allows only those changes.
+// DP-513: the BV home page's editor gains the optional portfolio, markets, partnership, insights
+// and closing sections; content-en is recorded again with DP513_RECORD_EN=1 (only that file). The
+// UX-SCALE-3 recording it replaces is kept in fixtures/dp513-en, and test/dp513-en-texts.test.ts
+// allows only those changes.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -133,7 +137,8 @@ const RECORD =
   process.env["DP489_RECORD_EN"] === "1" ||
   process.env["LF_RECORD_EN"] === "1" ||
   process.env["UXS1_RECORD_EN"] === "1" ||
-  process.env["UXS3_RECORD_EN"] === "1";
+  process.env["UXS3_RECORD_EN"] === "1" ||
+  process.env["DP513_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

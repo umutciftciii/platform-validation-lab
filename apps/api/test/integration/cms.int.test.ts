@@ -799,6 +799,12 @@ describe("6. import from code", () => {
       "services",
       "ctl",
       "applications",
+      // DP-513: the optional sections of the live home page.
+      "portfolio",
+      "markets",
+      "partnership",
+      "insights",
+      "closing",
     ]);
     expect(await owner.cmsPage.count({ where: { siteId: BV, templateKey: "bv.home" } })).toBe(0);
 

@@ -178,6 +178,30 @@ export const contract: Messages["content"]["contract"] = {
     corporateHomeNewsLabel: "Son haberler",
     corporateHomeNewsHint: "Bu başlığın altında yayımlanmış en yeni üç yazı listelenir.",
     corporateProductsCoaHint: "COA talepleri iletişim sayfasına yönlendirilir.",
+    // DP-513: the optional BV home sections.
+    bvHomePortfolioLabel: "Ürün portföyü",
+    bvHomePortfolioHint:
+      "Her kart bir katalog kategorisidir: adı ve ürün sayısı yayındaki katalogdan gelir; yayında ürünü olmayan kategori gösterilmez.",
+    bvHomeSectionTitleLabel: "Başlık (boş: bölüm gizlenir)",
+    bvHomePortfolioItemsLabel: "Kategoriler",
+    bvHomePortfolioItemLabel: "Kategori",
+    bvHomePortfolioCategoryLabel: "Kategori kısa adı (slug)",
+    bvHomePortfolioCategoryHint:
+      "Kategorinin katalogdaki adresi, ör. base-oil (/products?category=base-oil gibi).",
+    bvHomePortfolioCardLinkLabel: "Kart bağlantısı metni",
+    bvHomePortfolioAllLabel: "Kartların altındaki düğme",
+    bvHomePortfolioAllHint: "ör. View Full Portfolio → /products.",
+    bvHomeMarketsLabel: "Hedef pazarlar",
+    bvHomeMarketsHint: "Yalnız şirketin teyit ettiği pazarlar; stok fotoğraf yok.",
+    bvHomeMarketsRegionsLabel: "Bölgeler",
+    bvHomeMarketsRegionLabel: "Bölge",
+    bvHomeMarketsCountriesLabel: "Ülkeler",
+    bvHomePartnershipLabel: "Stratejik ortaklık",
+    bvHomeInsightsLabel: "Son yazılar",
+    bvHomeInsightsHint:
+      "Bu dildeki en yeni üç yayımlanmış makale bu başlığın altında listelenir; yayımlanmış makale yoksa bölüm gizlenir.",
+    bvHomeInsightsAllLabel: "Tüm makaleler bağlantısı",
+    bvHomeClosingLabel: "Kapanış çağrısı",
   },
   /** CMS'de (henüz) olmayan rotaların notları (CMS_SITE_REGISTRY). */
   registry: {

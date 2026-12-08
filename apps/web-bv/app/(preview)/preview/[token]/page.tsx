@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { HomePage, HomeSkeleton, HomeUnavailable } from "@/components/home/home-page";
 import { ArticlePage, NewsList } from "@/components/news/news-pages";
 import { TemplatePage } from "@/components/template/template-page";
-import { newsPreview } from "@/lib/cms-home";
+import { getHomeFeeds, newsPreview } from "@/lib/cms-home";
 import { previewRead as preview } from "@/lib/preview-read";
 
 /**
@@ -38,7 +38,7 @@ async function Preview({ params }: { params: PageProps<"/preview/[token]">["para
     case "article":
       return <ArticlePage view={res.data} />;
     case "home":
-      return <HomePage view={res.data} />;
+      return <HomePage view={res.data} feeds={await getHomeFeeds(res.data)} />;
     case "newsIndex": {
       // DP-153: the heading's draft above the published articles.
       const list = await newsPreview(res.data);
