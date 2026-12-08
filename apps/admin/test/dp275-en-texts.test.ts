@@ -281,6 +281,31 @@ describe("COM-1: the SEO descriptions name the chosen site", () => {
   });
 });
 
+/** DP-513: the field texts of the optional BV home sections (new contract texts only). */
+const DP513_ADDED_KEYS = [
+  "content.contract.design.bvHomePortfolioLabel",
+  "content.contract.design.bvHomePortfolioHint",
+  "content.contract.design.bvHomeSectionTitleLabel",
+  "content.contract.design.bvHomePortfolioItemsLabel",
+  "content.contract.design.bvHomePortfolioItemLabel",
+  "content.contract.design.bvHomePortfolioCategoryLabel",
+  "content.contract.design.bvHomePortfolioCategoryHint",
+  "content.contract.design.bvHomePortfolioCardLinkLabel",
+  "content.contract.design.bvHomePortfolioAllLabel",
+  "content.contract.design.bvHomePortfolioAllHint",
+  "content.contract.design.bvHomeMarketsLabel",
+  "content.contract.design.bvHomeMarketsHint",
+  "content.contract.design.bvHomeMarketsRegionsLabel",
+  "content.contract.design.bvHomeMarketsRegionLabel",
+  "content.contract.design.bvHomeMarketsCountriesLabel",
+  "content.contract.design.bvHomePartnershipLabel",
+  "content.contract.design.bvHomeInsightsLabel",
+  "content.contract.design.bvHomeInsightsHint",
+  "content.contract.design.bvHomeInsightsAllLabel",
+  "content.contract.design.bvHomeClosingLabel",
+] as const;
+const dp513Added = (k: string) => (DP513_ADDED_KEYS as readonly string[]).includes(k);
+
 describe("DP-275: the English dictionary changed only where approved", () => {
   const before = load("dp275-en", "en-dictionary");
   const now = leaves(en as unknown as Tree);
@@ -410,11 +435,15 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     expect(Object.keys(before).filter(a11Added)).toEqual([]);
     // A1.2 (DP-215, DP-216) adds new messages only.
     expect(Object.keys(before).filter(a12Added)).toEqual([]);
+    // DP-513 adds the field texts of the optional BV home sections only.
+    expect(Object.keys(before).filter(dp513Added)).toEqual([]);
+    expect(Object.keys(now).filter(dp513Added).sort()).toEqual([...DP513_ADDED_KEYS].sort());
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
         (k) =>
           !(k in before) &&
+          !dp513Added(k) &&
           !ml13b(k) &&
           !dp287(k) &&
           !dp298(k) &&

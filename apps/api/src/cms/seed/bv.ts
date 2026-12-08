@@ -15,6 +15,7 @@ import { COOKIE_SETTINGS_SEEDS } from "@dream/contracts";
 import type {
   BvFooterMenuInput,
   BvHomeContent,
+  BvHomeExtras,
   BvNavMenuInput,
   BvNewsIndexContent,
   BvSiteSeoContent,
@@ -335,7 +336,79 @@ export const BV_HOME_SEED: BvHomeContent = {
       },
     ],
   },
+  ...bvHomeExtrasSeed(),
 };
+
+/**
+ * BV-HOME (2026-12-08): the live home page's portfolio, markets, partnership, insights and closing
+ * sections (https://dreampetroleumbv.com/en, read 2026-12-08). Wording as live, except where a
+ * clause makes an unconfirmed claim (docs/cms/bv-content-claims.md): it is left out, nothing is
+ * added. Left out: "aligned with international quality standards", "Premium quality …
+ * refined to meet the highest industry standards", "ensuring maximum efficiency and reliability",
+ * "and competitive pricing across all markets", every counter and the stock market photos (404 on
+ * the live site). The regions and countries are the ones About Us already publishes.
+ */
+function bvHomeExtrasSeed(): Required<BvHomeExtras> {
+  return {
+    portfolio: {
+      eyebrow: "Product Portfolio",
+      title: "Base Oils and Petrochemical Supply Solutions",
+      intro:
+        "Our product offering is tailored to diverse industrial, commercial, and energy market requirements.",
+      items: [
+        {
+          category: "base-oil",
+          description:
+            "Mineral and synthetic base oils for lubricants and industrial applications.",
+        },
+        {
+          category: "solvent-oil",
+          description: "Chemical solvents for various industrial processes.",
+        },
+        { category: "white-oil", description: null },
+        { category: "vaseline", description: null },
+      ],
+      cardLink: "Read More",
+      all: { label: "View Full Portfolio", href: "/products" },
+    },
+    markets: {
+      eyebrow: "Our Presence",
+      title: "Key Target Markets",
+      intro: null,
+      regions: [
+        { name: "Europe", countries: "Germany, Hungary, Poland, Spain, Netherlands, Belgium" },
+        { name: "Middle East", countries: "UAE, Saudi Arabia, Kuwait, Bahrain, Qatar" },
+        { name: "Asia", countries: "South Korea, China, Thailand, Taiwan" },
+        { name: "Americas", countries: "USA" },
+      ],
+    },
+    partnership: {
+      eyebrow: "Strategic Partnership",
+      title: "Transparent, Structured, and Long-Term Commercial Value",
+      intro:
+        "Our approach combines disciplined risk management, flexible structures, and consistent execution across international midstream and downstream markets.",
+      points: [
+        { text: "Structured solutions aligned with global trade requirements." },
+        { text: "Risk-managed contracts and controlled commercial exposure." },
+        { text: "Reliable execution across sea and road logistics channels." },
+        { text: "Long-term partnerships built on operational transparency." },
+      ],
+      cta: { label: "Learn More", href: "/strategic-partnership" },
+    },
+    insights: {
+      eyebrow: "Our Thinking",
+      title: "Latest Insights",
+      intro:
+        "Industry updates, market commentary and operational news from the Dream Petroleum BV team.",
+      all: { label: "View All Posts", href: "/news" },
+    },
+    closing: {
+      title: "Ready to power your business with global energy solutions?",
+      text: "Connect with our expert team for tailored solutions.",
+      button: { label: "Get In Touch", href: "/contact" },
+    },
+  };
+}
 
 export const BV_NAV_SEED: BvNavMenuInput = {
   items: [

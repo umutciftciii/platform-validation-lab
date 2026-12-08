@@ -4067,3 +4067,111 @@ select.tp-contact-input {
 .member-signout {
   margin-top: 2rem;
 }
+
+/* -------------------------------------------------------------------------- */
+/* DP-513: optional home sections (portfolio, partnership, markets, insights,  */
+/* closing call) in the template language: ink ground, the template's cards  */
+/* and buttons, no motion. Each section stands alone between the showcases.   */
+/* -------------------------------------------------------------------------- */
+
+.hx {
+  background: var(--color-ink);
+  color: var(--color-glass);
+  padding-block: clamp(3.5rem, 10svh, 6.5rem);
+}
+
+/* A section that follows another optional one needs no second full gap. */
+.hx + .hx {
+  padding-top: clamp(1rem, 3svh, 2rem);
+}
+
+.hx-band {
+  background: radial-gradient(ellipse 70% 60% at 85% 50%, var(--color-navy), var(--color-ink) 75%);
+}
+
+.hx-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem 3rem;
+}
+
+.hx-title {
+  margin-top: 0.5rem;
+}
+
+.hx-action {
+  margin-top: 0;
+}
+
+.hx-grid {
+  margin-top: clamp(1.75rem, 4svh, 2.5rem);
+}
+
+.hx-media {
+  background: var(--color-navy);
+}
+
+.hx-media-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+.hx-count {
+  color: var(--color-steel);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.hx-split {
+  display: grid;
+  gap: 2rem 4rem;
+  align-items: center;
+}
+
+@media (min-width: 900px) {
+  .hx-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.hx-points {
+  display: grid;
+  gap: 1rem;
+}
+
+.hx-points li {
+  position: relative;
+  padding: 1.1rem 1.25rem 1.1rem 2.75rem;
+  border-radius: 14px;
+  background: rgb(237 243 247 / 0.035);
+  box-shadow: inset 0 0 0 1px rgb(237 243 247 / 0.1);
+  color: #cdd8e2;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.hx-points li::before {
+  content: "";
+  position: absolute;
+  top: 1.55rem;
+  left: 1.25rem;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--color-amber);
+}
+
+.hx-closing-title {
+  max-width: 22ch;
+}
+
+.hx a:not(.news-card-link):focus-visible {
+  outline: 2px solid var(--color-amber);
+  outline-offset: 3px;
+}

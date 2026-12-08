@@ -4,7 +4,7 @@ import { cache, Suspense } from "react";
 
 import { HomePage, HomeSkeleton, HomeUnavailable } from "@/components/home/home-page";
 import { OrganizationJsonLd } from "@/components/seo/json-ld";
-import { getPublishedHome } from "@/lib/cms-home";
+import { getHomeFeeds, getPublishedHome } from "@/lib/cms-home";
 import { type RouteLocale } from "@/lib/locale-routing";
 import { readyLocale } from "@/lib/page-locale";
 import { cmsPageSeo, noindexMetadata, pageMetadata, siteSeo } from "@/lib/seo";
@@ -59,10 +59,11 @@ async function PublishedHome({ params }: { params: PageProps<"/[locale]">["param
   const locale = await localeOf(params);
   const res = await published(locale);
   if (!res.ok) return <HomeUnavailable reason={res.reason} locale={locale} />;
+  const feeds = await getHomeFeeds(res.data);
   return (
     <>
       <OrganizationJsonLd locale={locale} />
-      <HomePage view={res.data} />
+      <HomePage view={res.data} feeds={feeds} />
     </>
   );
 }

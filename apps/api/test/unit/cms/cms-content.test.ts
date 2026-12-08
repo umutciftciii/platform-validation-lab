@@ -185,6 +185,55 @@ describe("BV import seeds", () => {
     ).toBe(true);
   });
 
+  it("DP-513: the optional home sections are valid, optional and carry no counter or claim", () => {
+    const { portfolio, markets, partnership, insights, closing, ...before } = BV_HOME_SEED;
+    // A stored revision from before these sections (EN and the NL drafts) stays valid; every
+    // group is null then and its section hidden.
+    expect(contentIsValid("DESIGN", "bv.home", before, "BV")).toBe(true);
+    expect(
+      contentIsValid(
+        "DESIGN",
+        "bv.home",
+        {
+          ...before,
+          portfolio: {
+            eyebrow: null,
+            title: null,
+            intro: null,
+            items: [],
+            cardLink: null,
+            all: null,
+          },
+        },
+        "BV",
+      ),
+    ).toBe(true);
+    const text = JSON.stringify({ portfolio, markets, partnership, insights, closing });
+    for (const claim of [
+      /\d/, // no counter, volume, share, year or quality figure at all
+      /leadership|years of|partners worldwide|countries served|trusted by/i,
+      /certified|guarantee|world-class|\bleading\b|largest|\bISO\b|ASTM|Rotterdam|Amsterdam/i,
+    ]) {
+      expect(text, String(claim)).not.toMatch(claim);
+    }
+    // Links go to pages of the BV registry or to the catalogue.
+    const hrefs = [...text.matchAll(/"href":"([^"]+)"/g)].map((m) => m[1]!);
+    expect(hrefs.sort()).toEqual(["/contact", "/news", "/products", "/strategic-partnership"]);
+    for (const href of hrefs.filter((h) => h !== "/products")) {
+      expect(
+        CMS_SITE_REGISTRY.some((e) => e.site === "BV" && e.path === href),
+        href,
+      ).toBe(true);
+    }
+    // The portfolio names catalogue category slugs only; names and counts come from the API.
+    expect(portfolio?.items.map((i) => i.category)).toEqual([
+      "base-oil",
+      "solvent-oil",
+      "white-oil",
+      "vaseline",
+    ]);
+  });
+
   it("reports invalid content with content.* paths", () => {
     let error: unknown;
     try {
