@@ -349,6 +349,8 @@ export const BV_HOME_SEED: BvHomeContent = {
  * the live site). The regions and countries are the ones About Us already publishes.
  */
 function bvHomeExtrasSeed(): Required<BvHomeExtras> {
+  // DP-514: the region images are library files; the seed has none (chosen per environment).
+  const NO_REGION_IMAGE = { image: null, imageSmall: null, imageAlt: null };
   return {
     portfolio: {
       eyebrow: "Product Portfolio",
@@ -376,11 +378,30 @@ function bvHomeExtrasSeed(): Required<BvHomeExtras> {
       title: "Key Target Markets",
       intro: null,
       regions: [
-        { name: "Europe", countries: "Germany, Hungary, Poland, Spain, Netherlands, Belgium" },
-        { name: "Middle East", countries: "UAE, Saudi Arabia, Kuwait, Bahrain, Qatar" },
-        { name: "Asia", countries: "South Korea, China, Thailand, Taiwan" },
-        { name: "Americas", countries: "USA" },
+        {
+          name: "Europe",
+          countries: "Germany, Hungary, Poland, Spain, Netherlands, Belgium",
+          ...NO_REGION_IMAGE,
+        },
+        {
+          name: "Middle East",
+          countries: "UAE, Saudi Arabia, Kuwait, Bahrain, Qatar",
+          ...NO_REGION_IMAGE,
+        },
+        {
+          name: "Asia",
+          countries: "South Korea, China, Thailand, Taiwan",
+          ...NO_REGION_IMAGE,
+        },
+        {
+          name: "Americas",
+          countries: "USA",
+          ...NO_REGION_IMAGE,
+        },
       ],
+      // DP-514: shown with the region images.
+      imageNote:
+        "Map visuals are illustrative. The highlighted connections do not depict company operations or partnerships.",
     },
     partnership: {
       eyebrow: "Strategic Partnership",

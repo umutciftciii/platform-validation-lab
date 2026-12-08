@@ -512,7 +512,8 @@ describe("the contract texts of the CMS", () => {
     // and the latest news heading (label and hint). COOKIE-1: +2, the notes of the two sites'
     // cookie settings (its editor's texts are the admin's own, not contract texts). DP-513: +20,
     // the optional BV home sections (portfolio, markets, partnership, insights, closing call).
-    expect(texts.length).toBe(200);
+    // DP-514: +2, the hint of a market region's image and of the image note (its label exists).
+    expect(texts.length).toBe(202);
     expect(texts.filter((s) => !hasCmsText(s))).toEqual([]);
     expect(texts.filter((s) => cmsText(s, en) !== s)).toEqual([]);
   });

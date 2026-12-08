@@ -234,6 +234,37 @@ describe("BV import seeds", () => {
     ]);
   });
 
+  it("DP-514: a market region may carry library images; its alt text then is required", () => {
+    const markets = BV_HOME_SEED.markets!;
+    const src = "/cms-media/bv/0b6f1c1e-5a6d-4d43-9c55-1f9a3f5d2a10/1536x1024.webp";
+    const small = "/cms-media/bv/1c7a2d2f-6b7e-4e54-8d66-2a0b4a6e3b21/819x1024.webp";
+    const home = (regions: unknown[], imageNote: string | null = markets.imageNote ?? null) => ({
+      ...BV_HOME_SEED,
+      markets: { ...markets, regions, imageNote },
+    });
+    // A revision saved before the images (regions of name and countries only) stays valid.
+    const plain = markets.regions.map(({ name, countries }) => ({ name, countries }));
+    expect(contentIsValid("DESIGN", "bv.home", home(plain, null), "BV")).toBe(true);
+    const [first, ...rest] = plain;
+    const withImage = { ...first, image: src, imageSmall: small, imageAlt: "Illustrative map." };
+    expect(contentIsValid("DESIGN", "bv.home", home([withImage, ...rest]), "BV")).toBe(true);
+    // An image without its alt text, or a file of the other site, is refused.
+    expect(
+      contentIsValid("DESIGN", "bv.home", home([{ ...withImage, imageAlt: null }, ...rest]), "BV"),
+    ).toBe(false);
+    expect(
+      contentIsValid(
+        "DESIGN",
+        "bv.home",
+        home([{ ...withImage, image: src.replace("/bv/", "/corporate/") }, ...rest]),
+        "BV",
+      ),
+    ).toBe(false);
+    // The note goes with the images: they are illustrative, not the company's operations.
+    expect(markets.imageNote).toMatch(/illustrative/i);
+    expect(markets.imageNote).toMatch(/do not depict company operations or partnerships/);
+  });
+
   it("reports invalid content with content.* paths", () => {
     let error: unknown;
     try {
