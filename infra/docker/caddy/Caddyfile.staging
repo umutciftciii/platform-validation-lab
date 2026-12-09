@@ -57,6 +57,10 @@
 # every other request is asked about first (forward_auth: 2xx passes, anything else, a redirect to
 # the login page or a 401, goes back to the visitor). The gate cookie is removed before the app
 # sees the request. Gate down → 502 (fail closed).
+# The apps build absolute redirects on their tailnet origin (DP_PUBLIC_ORIGIN_BV = :8443: the
+# locale root, legacy 301s, admin redirects), which an internet visitor cannot reach: a Location on
+# the tailnet port ({args[1]}) is rewritten to this entry ({args[2]}). Only the Location header; the
+# tailnet sites and the apps are unchanged.
 (gated) {
 	handle /__gate/* {
 		reverse_proxy gate:8080
@@ -67,6 +71,7 @@
 		}
 		reverse_proxy {args[0]} {
 			header_up Cookie `(^|;\s*)__Host-dp_gate=[^;]*` ""
+			header_down Location `^https://([^/:]+):{args[1]}(/|$)` "{args[2]}"
 		}
 	}
 }
@@ -98,11 +103,11 @@ https://:8446 {
 # DP-517: BV behind the access gate (Funnel 443 → host 127.0.0.1:18447 → here)
 https://:9443 {
 	import staging
-	import gated web-bv:3000
+	import gated web-bv:3000 8443 https://$1/
 }
 
 # DP-517: admin behind the access gate (Funnel 10000 → host 127.0.0.1:18448 → here)
 https://:9445 {
 	import staging
-	import gated admin:3000
+	import gated admin:3000 8445 https://$1:10000/
 }
