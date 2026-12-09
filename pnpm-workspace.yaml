@@ -18,13 +18,26 @@ onlyBuiltDependencies:
 ignoredBuiltDependencies:
   - argon2
 
-# Security overrides. Scoped to one parent and pinned; remove once upstream depends on a fixed
-# version.
+# Security overrides. Pinned, and scoped to one parent or to the vulnerable range only; remove
+# once upstream depends on a fixed version.
 overrides:
-  # GHSA-g3hv-75wg-m249 / CVE-2026-118764 (minimatch >=7 <11.0.1, globparts DoS; DP-085).
+  # GHSA-g3hv-75wg-m249 / CVE-2026-118764 (minimatch >=7 <11.0.1, globparts DoS; DP-085), then
+  # GHSA-cf2h-pxjq-68xw / CVE-2026-140008 (11.0.0-11.0.6, quadratic compile) and
+  # GHSA-c859-jr93-m5j4 / CVE-2026-140006 (7.4.0-11.0.7, escape(); DP-507, Dependabot #4/#5) and
+  # GHSA-3924-r96c-gp9w / CVE-2026-141514 (11.0.6-11.0.9, shared matcher cache; low; pnpm audit).
+  # 11.0.10 is the first fixed release; 11.0.11+ change extglob range matching, not needed here.
   # typescript-estree 8.72.x still asks for ^10.2.2. It only calls minimatch(path, pattern,
-  # { dot: true }), which 11.x keeps. Lint-time only.
-  "@typescript-eslint/typescript-estree>minimatch": "11.0.1"
+  # { dot: true }), which 11.x keeps, and never escape(). Lint-time only. The other minimatch in
+  # the tree (3.1.5, eslint and its plugins) is outside every open advisory range.
+  "@typescript-eslint/typescript-estree>minimatch": "11.0.10"
+  # GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (critical), GHSA-m6qr-m48x-3xhh / CVE-2026-137198 and
+  # GHSA-w3gc-668g-rf8f / CVE-2026-137197 (cross-spawn >=7.0.0 <7.1.1; DP-507, Dependabot #3/#6/#7).
+  # All three are Windows-only command/argument injection; our images and CI run Linux. Parents:
+  # eslint 9.39.x, cross-env 10.1.0 (via argon2's package.json, install script not run) and
+  # foreground-child 3.3.1 (via @prisma/dev), all on ^7.0.x. 7.1.2 keeps the 7.x API, engines and
+  # dependencies and also fixes the 7.1.0 batch-file regression; 8.x is ESM-only (Node >=22.13).
+  # The range selector leaves any parent that already resolves >=7.1.2 alone.
+  "cross-spawn@>=7.0.0 <7.1.2": "7.1.2"
   # GHSA-7589-6fvf-x4pw / CVE-2026-121707 (effect <=3.22.0, Schema.TemplateLiteral ReDoS; DP-249,
   # Dependabot #2). @prisma/config 7.10.1 pins effect 3.20.0; Prisma's 7.11.0 line moves to the
   # same 3.22.1. @prisma/config never uses TemplateLiteral and only decodes our own
