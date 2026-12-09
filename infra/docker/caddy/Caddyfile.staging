@@ -10,11 +10,36 @@
 # - Every response carries X-Robots-Tag: staging is never indexed (robots.txt says the same).
 # - The edge appends the client address to X-Forwarded-For; the apps count one hop
 #   (DP_TRUSTED_PROXY_HOPS=1, DP-100).
+# - DP-517: two more ports, 9443 (BV) and 9445 (admin), each behind the access gate (gate service,
+#   infra/docker/staging/gate). They are the only ones Tailscale Funnel may publish to the internet
+#   (`staging.sh external on`: Funnel 443 → 9443, Funnel 10000 → 9445). The Funnel forwarder sends a
+#   PROXY protocol header, so the gate and the apps see the visitor's address. Corporate (8444),
+#   Mailpit (8446) and the tailnet ports 8443/8445 never get a gated twin and are never funnelled.
 {
 	admin off
 	auto_https off
 	persist_config off
 	servers {
+		protocols h1 h2
+	}
+	servers :9443 {
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				allow 127.0.0.1/32 172.16.0.0/12 192.168.0.0/16 10.0.0.0/8
+			}
+			tls
+		}
+		protocols h1 h2
+	}
+	servers :9445 {
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				allow 127.0.0.1/32 172.16.0.0/12 192.168.0.0/16 10.0.0.0/8
+			}
+			tls
+		}
 		protocols h1 h2
 	}
 }
@@ -25,6 +50,24 @@
 		X-Robots-Tag "noindex, nofollow, noarchive"
 		Strict-Transport-Security "max-age=300"
 		-Server
+	}
+}
+
+# DP-517: the access gate in front of one app. /__gate/* is the gate's own page (login, logout);
+# every other request is asked about first (forward_auth: 2xx passes, anything else, a redirect to
+# the login page or a 401, goes back to the visitor). The gate cookie is removed before the app
+# sees the request. Gate down → 502 (fail closed).
+(gated) {
+	handle /__gate/* {
+		reverse_proxy gate:8080
+	}
+	handle {
+		forward_auth gate:8080 {
+			uri /__gate/check
+		}
+		reverse_proxy {args[0]} {
+			header_up Cookie `(^|;\s*)__Host-dp_gate=[^;]*` ""
+		}
 	}
 }
 
@@ -50,4 +93,16 @@ https://:8445 {
 https://:8446 {
 	import staging
 	reverse_proxy mailpit:8025
+}
+
+# DP-517: BV behind the access gate (Funnel 443 → host 127.0.0.1:18447 → here)
+https://:9443 {
+	import staging
+	import gated web-bv:3000
+}
+
+# DP-517: admin behind the access gate (Funnel 10000 → host 127.0.0.1:18448 → here)
+https://:9445 {
+	import staging
+	import gated admin:3000
 }

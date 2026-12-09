@@ -53,9 +53,13 @@ RUN --mount=type=cache,id=dream-petroleum-platform-pnpm,target=/pnpm/store \
 
 FROM deps AS build
 COPY . .
+# DP-517: --prefer-offline, not --offline. The store is a BuildKit cache mount; when the deps layer
+# comes from a layer cache (CI imports it from the GitHub cache) `pnpm fetch` did not run in this
+# build and the mount may lack packages (ERR_PNPM_NO_OFFLINE_TARBALL). The lockfile still pins every
+# version and integrity hash; a package missing from the store is downloaded instead of failing.
 RUN --mount=type=cache,id=dream-petroleum-platform-pnpm,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store \
- && pnpm install --frozen-lockfile --offline
+ && pnpm install --frozen-lockfile --prefer-offline
 # Node heap cap per process; turbo.json limits parallel tasks to 2. BuildKit cannot hard-limit
 # memory per build on Docker Desktop, so stack.sh budgets this build before starting it.
 RUN NODE_OPTIONS=--max-old-space-size=1536 pnpm turbo run build
@@ -68,7 +72,7 @@ RUN NODE_OPTIONS=--max-old-space-size=1536 pnpm turbo run lint typecheck test
 # from the finished build, drops every node_modules tree (dev tools: TypeScript, ESLint, Vitest,
 # Turbo, Tailwind, ...) and the Turbopack build caches, then reinstalls only the `dependencies` of
 # the four services and of the two workspace packages they load at runtime (contracts, ui) from the
-# same pnpm store, offline. The projects are named one by one: `--filter <pkg>...` would also pick
+# same pnpm store (prefer-offline, see the build stage). The projects are named one by one: `--filter <pkg>...` would also pick
 # their workspace devDependencies (@dream/config brings ESLint, @dream/test-utils). The musl builds
 # of native packages (Next.js SWC, ...) are removed afterwards: the base image is Debian (glibc), so
 # they can never load (the lockfile records no libc field, so `pnpm install --libc` cannot skip them).
@@ -83,7 +87,7 @@ RUN find . -name node_modules -type d -prune -exec rm -rf {} + \
  && find . -name '*.tsbuildinfo' -delete
 RUN --mount=type=cache,id=dream-petroleum-platform-pnpm,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store \
- && pnpm install --frozen-lockfile --offline --prod \
+ && pnpm install --frozen-lockfile --prefer-offline --prod \
       --filter @dream/api --filter @dream/web-bv --filter @dream/web-corporate \
       --filter @dream/admin --filter @dream/contracts --filter @dream/ui \
  && rm -rf node_modules/.pnpm/*-linux-*-musl@*
