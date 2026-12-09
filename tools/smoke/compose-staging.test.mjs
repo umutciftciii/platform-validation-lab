@@ -53,6 +53,7 @@ const LONG_RUNNING = [
   "web-corporate",
   "admin",
   "edge",
+  "gate",
 ];
 
 test("own Compose project and network, nothing shared with other stacks", () => {
@@ -71,7 +72,7 @@ test("only the edge publishes ports, and only on loopback", () => {
     const b = lines.join("\n");
     if (name === "edge") {
       const ports = b.match(/- "([^"]+)"/g) ?? [];
-      assert.equal(ports.length, 4);
+      assert.equal(ports.length, 6, "4 tailnet ports + 2 gated ports (DP-517)");
       for (const p of ports) assert.match(p, /^- "127\.0\.0\.1:/, p);
     } else {
       assert.doesNotMatch(b, /^\s{4}ports:/m, `${name} must not publish a port`);
@@ -220,4 +221,72 @@ test("CRM-EMAIL-UX: DP_EMAIL_* only, the key store on its own volume, the API's 
     assert.doesNotMatch(body(s), /email-keyring/, `${s} must not mount the key store`);
   // The backup copies the key file next to the dump.
   assert.match(read("infra/docker/staging/staging.sh"), /email-keyring\.tar/);
+});
+
+test("DP-517: only BV and admin get a gated port, the gate fails closed, Funnel only 443/10000", () => {
+  const caddy = read("infra/docker/caddy/Caddyfile.staging");
+  const sites = [...caddy.matchAll(/^https:\/\/:(\d+) \{\n([\s\S]*?)^\}/gm)].map((m) => [
+    m[1],
+    m[2],
+  ]);
+  const site = (port) => sites.find(([p]) => p === port)?.[1] ?? "";
+  assert.deepEqual(
+    sites.map(([p]) => p),
+    ["8443", "8444", "8445", "8446", "9443", "9445"],
+  );
+  assert.match(site("9443"), /import gated web-bv:3000/);
+  assert.match(site("9445"), /import gated admin:3000/);
+  for (const p of ["8443", "8444", "8445", "8446"]) assert.doesNotMatch(site(p), /gated/, p);
+  // Corporate and Mailpit are never behind a gated (internet) port.
+  assert.doesNotMatch(caddy, /gated web-corporate|gated mailpit/);
+  const snippet = /\(gated\) \{([\s\S]*?)^\}/m.exec(caddy)?.[1] ?? "";
+  assert.match(snippet, /forward_auth gate:8080 \{\s*uri \/__gate\/check/);
+  assert.match(snippet, /handle \/__gate\/\* \{\s*reverse_proxy gate:8080/);
+  assert.match(snippet, /header_up Cookie `[^`]*__Host-dp_gate[^`]*` ""/);
+  for (const p of ["9443", "9445"])
+    assert.match(caddy, new RegExp(`servers :${p} \\{[\\s\\S]*?proxy_protocol[\\s\\S]*?tls`), p);
+
+  const gate = body("gate");
+  assert.match(gate, /profiles: \[external\]/);
+  assert.match(gate, /read_only: true/);
+  assert.match(gate, /DP_GATE_PASSWORD_SCRYPT: \$\{DP_GATE_PASSWORD_SCRYPT:-\}/);
+  assert.doesNotMatch(gate, /^\s{4}ports:/m);
+  assert.match(gate, /- \.\/staging\/gate:\/gate:ro/);
+
+  const api = body("api");
+  const line = (v) => api.split("\n").find((l) => l.includes(`${v}:`)) ?? "";
+  assert.match(line("DP_ALLOWED_ORIGINS_WEB_BV"), /,https:\/\/\$\{STAGING_HOST\}$/);
+  assert.match(line("DP_ALLOWED_ORIGINS_ADMIN"), /,https:\/\/\$\{STAGING_HOST\}:10000$/);
+  assert.doesNotMatch(
+    line("DP_ALLOWED_ORIGINS_WEB_CORPORATE"),
+    /10000|\$\{STAGING_HOST\},|\$\{STAGING_HOST\}$/,
+  );
+  // The tailnet origin stays first (preview and enrolment links use the first one).
+  assert.match(
+    line("DP_ALLOWED_ORIGINS_WEB_BV"),
+    /DP_ALLOWED_ORIGINS_WEB_BV: https:\/\/\$\{STAGING_HOST\}:\$\{STAGING_PORT_BV/,
+  );
+
+  const sh = read("infra/docker/staging/staging.sh");
+  assert.match(
+    sh,
+    /EXT_FUNNEL=\("443:\$\{STAGING_LOCAL_PORT_EXT_BV:-18447\}" "10000:\$\{STAGING_LOCAL_PORT_EXT_ADMIN:-18448\}"\)/,
+  );
+  const code = sh
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  const funnels = [...code.matchAll(/\$TAILSCALE" funnel [^\n]*/g)].map((m) => m[0]);
+  assert.ok(funnels.length > 0);
+  for (const f of funnels) assert.doesNotMatch(f, /reset|8443|8444|8445|8446|:22\b/, f);
+  // The gate is proven to redirect before anything is published, and off stops it.
+  assert.ok(
+    sh.indexOf('die "external on: port $p is not gated') <
+      sh.indexOf("funnel --bg --yes --proxy-protocol 2"),
+  );
+  assert.match(sh, /dc --profile external stop gate/);
+  // DP-517: the hash ($-separated) is written single-quoted, so neither bash nor Compose expands it.
+  assert.match(sh, /printf "DP_GATE_PASSWORD_SCRYPT='%s'\\n" "\$hash"/);
+  // The password is generated on the host and never echoed.
+  assert.doesNotMatch(code, /echo[^\n]*\$pw\b|log[^\n]*\$pw\b/);
 });
