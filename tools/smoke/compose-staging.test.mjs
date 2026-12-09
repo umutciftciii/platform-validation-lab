@@ -285,6 +285,8 @@ test("DP-517: only BV and admin get a gated port, the gate fails closed, Funnel 
       sh.indexOf("funnel --bg --yes --proxy-protocol 2"),
   );
   assert.match(sh, /dc --profile external stop gate/);
+  // DP-517: the hash ($-separated) is written single-quoted, so neither bash nor Compose expands it.
+  assert.match(sh, /printf "DP_GATE_PASSWORD_SCRYPT='%s'\\n" "\$hash"/);
   // The password is generated on the host and never echoed.
   assert.doesNotMatch(code, /echo[^\n]*\$pw\b|log[^\n]*\$pw\b/);
 });

@@ -125,7 +125,7 @@ export function createGate(options) {
   const SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "same-origin",
     "X-Frame-Options": "DENY",
     "Content-Security-Policy":
       "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -162,12 +162,16 @@ ${kind === "err" && message ? `<p class="err">${esc(message)}</p>` : ""}
 </form>`,
     );
 
-  /** A form POST must come from the gated origin itself (the edge keeps the visitor's Host). */
+  /**
+   * A form POST must come from the gated origin itself (the edge keeps the visitor's Host). A
+   * browser may send `Origin: null` for a form post (privacy settings, a no-referrer policy); then
+   * only its own Sec-Fetch-Site: same-origin counts.
+   */
   const sameOrigin = (req) => {
     const origin = req.headers.origin;
     const host = req.headers.host;
     if (!host) return false;
-    if (origin !== undefined) return origin === `https://${host}`;
+    if (origin !== undefined && origin !== "null") return origin === `https://${host}`;
     return req.headers["sec-fetch-site"] === "same-origin";
   };
 

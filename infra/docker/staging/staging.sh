@@ -381,7 +381,9 @@ cmd_external() {
       [[ "$hash" =~ ^scrypt\$ ]] || die "external password: unexpected hash output"
       tmp="$(mktemp "$STG_HOME/.env.staging.XXXXXX")"
       grep -v '^DP_GATE_PASSWORD_SCRYPT=' "$ENV_FILE" > "$tmp" || true
-      printf 'DP_GATE_PASSWORD_SCRYPT=%s\n' "$hash" >> "$tmp"
+      # Single quotes: the hash contains '$', which `. .env.staging` (bash) and Compose's env file
+      # would otherwise expand. Neither expands inside single quotes; the hash has no quote.
+      printf "DP_GATE_PASSWORD_SCRYPT='%s'\n" "$hash" >> "$tmp"
       chmod 600 "$tmp"; mv -f "$tmp" "$ENV_FILE"
       printf '%s\n' "$pw" > "$pwfile"; chmod 600 "$pwfile"; pw=""
       log "external password: new password in $pwfile (mode 600), hash in .env.staging; nothing printed"
