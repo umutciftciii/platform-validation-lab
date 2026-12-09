@@ -409,10 +409,22 @@ function bvHomeExtrasSeed(): Required<BvHomeExtras> {
       intro:
         "Our approach combines disciplined risk management, flexible structures, and consistent execution across international midstream and downstream markets.",
       points: [
-        { text: "Structured solutions aligned with global trade requirements." },
-        { text: "Risk-managed contracts and controlled commercial exposure." },
-        { text: "Reliable execution across sea and road logistics channels." },
-        { text: "Long-term partnerships built on operational transparency." },
+        {
+          title: "Structured Solutions",
+          text: "Structured solutions aligned with global trade requirements.",
+        },
+        {
+          title: "Risk Management",
+          text: "Risk-managed contracts and controlled commercial exposure.",
+        },
+        {
+          title: "Reliable Execution",
+          text: "Reliable execution across sea and road logistics channels.",
+        },
+        {
+          title: "Long-Term Partnerships",
+          text: "Long-term partnerships built on operational transparency.",
+        },
       ],
       cta: { label: "Learn More", href: "/strategic-partnership" },
     },

@@ -43,7 +43,8 @@ function additions(before: string[], after: string[]): string[] | null {
 
 describe("DP-514: EN renders changed only where approved", () => {
   const before = load("dp514-en", "content-en");
-  const after = load("catalog-en", "content-en");
+  // DP-515 recorded content-en again; the DP-514 recording is kept in fixtures/dp515-en.
+  const after = load("dp515-en", "content-en");
 
   it("adds only the markets' image note to the BV home page's editor", () => {
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());

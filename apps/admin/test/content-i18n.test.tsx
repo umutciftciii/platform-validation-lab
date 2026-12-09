@@ -513,7 +513,8 @@ describe("the contract texts of the CMS", () => {
     // cookie settings (its editor's texts are the admin's own, not contract texts). DP-513: +20,
     // the optional BV home sections (portfolio, markets, partnership, insights, closing call).
     // DP-514: +2, the hint of a market region's image and of the image note (its label exists).
-    expect(texts.length).toBe(202);
+    // DP-515: +2, the hints of a partnership point's stage name and of the closing call.
+    expect(texts.length).toBe(204);
     expect(texts.filter((s) => !hasCmsText(s))).toEqual([]);
     expect(texts.filter((s) => cmsText(s, en) !== s)).toEqual([]);
   });

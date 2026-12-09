@@ -4174,9 +4174,10 @@ select.tp-contact-input {
 }
 
 /* -------------------------------------------------------------------------- */
-/* DP-513: optional home sections (portfolio, partnership, markets, insights,  */
-/* closing call) in the template language: ink ground, the template's cards  */
-/* and buttons, no motion. Each section stands alone between the showcases.   */
+/* DP-513: optional home sections (portfolio, partnership, markets, insights)  */
+/* in the template language: ink ground, the template's cards and buttons.    */
+/* Each section stands alone between the showcases. DP-515: the partnership   */
+/* (.pt-*) and insights (.ins-*) have their own blocks at the end of the file. */
 /* -------------------------------------------------------------------------- */
 
 .hx {
@@ -4188,10 +4189,6 @@ select.tp-contact-input {
 /* A section that follows another optional one needs no second full gap. */
 .hx + .hx {
   padding-top: clamp(1rem, 3svh, 2rem);
-}
-
-.hx-band {
-  background: radial-gradient(ellipse 70% 60% at 85% 50%, var(--color-navy), var(--color-ink) 75%);
 }
 
 .hx-head {
@@ -4231,49 +4228,6 @@ select.tp-contact-input {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
-}
-
-.hx-split {
-  display: grid;
-  gap: 2rem 4rem;
-  align-items: center;
-}
-
-@media (min-width: 900px) {
-  .hx-split {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-}
-
-.hx-points {
-  display: grid;
-  gap: 1rem;
-}
-
-.hx-points li {
-  position: relative;
-  padding: 1.1rem 1.25rem 1.1rem 2.75rem;
-  border-radius: 14px;
-  background: rgb(237 243 247 / 0.035);
-  box-shadow: inset 0 0 0 1px rgb(237 243 247 / 0.1);
-  color: #cdd8e2;
-  font-size: 1rem;
-  line-height: 1.5;
-}
-
-.hx-points li::before {
-  content: "";
-  position: absolute;
-  top: 1.55rem;
-  left: 1.25rem;
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 999px;
-  background: var(--color-amber);
-}
-
-.hx-closing-title {
-  max-width: 22ch;
 }
 
 .hx a:not(.news-card-link):focus-visible {
@@ -4462,6 +4416,661 @@ select.tp-contact-input {
   .mk-card,
   .mk-image,
   .mk-text::before {
+    transition: none;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* DP-515: strategic partnership as connected stages (home/partnership-       */
+/* stages.tsx). The points stand on one amber line: across on wide screens,  */
+/* down the left edge on phones. Static (no script, reduced motion): every   */
+/* stage lit and the whole line drawn. In the scroll layout the component     */
+/* writes --pt-fill/--pt-active/--pt-line per stage and --pt-final on the     */
+/* section; only opacity, transform and colours follow them (no CLS).        */
+/* -------------------------------------------------------------------------- */
+
+.pt {
+  --pt-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --pt-node: 2.75rem;
+  --pt-gap: clamp(1.5rem, 3vw, 3rem);
+  --pt-rule: rgb(237 243 247 / 0.14);
+  position: relative;
+  overflow: clip;
+  isolation: isolate;
+  background: radial-gradient(ellipse 70% 60% at 85% 35%, var(--color-navy), var(--color-ink) 75%);
+}
+
+/* A faint amber light under the stages; it warms as the story completes. */
+.pt-glow {
+  position: absolute;
+  inset: auto -10% -35% -10%;
+  z-index: -1;
+  height: 75%;
+  background: radial-gradient(ellipse 45% 50% at 50% 50%, rgb(233 162 59 / 0.11), transparent 72%);
+  opacity: calc(0.45 + 0.55 * var(--pt-final, 1));
+  pointer-events: none;
+}
+
+.pt-head {
+  max-width: 54rem;
+}
+
+.pt-title {
+  max-width: 20ch;
+  margin-top: 0.75rem;
+  color: var(--color-glass);
+  font-size: clamp(2.25rem, min(4.6vw, 8svh), 4rem);
+  font-stretch: 108%;
+  font-weight: 500;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+
+.pt-intro {
+  max-width: 46rem;
+  margin-top: 1.25rem;
+  color: #cdd8e2;
+  font-size: clamp(1.05rem, 1.3vw, 1.25rem);
+  line-height: 1.5;
+}
+
+.pt-track {
+  margin-top: clamp(2.75rem, 7svh, 4.5rem);
+}
+
+.pt-stages {
+  display: grid;
+  list-style: none;
+}
+
+/* Phones: down the left edge, the line from one node to the next. */
+.pt-stage {
+  position: relative;
+  min-height: var(--pt-node);
+  padding: 0.35rem 0 2.25rem calc(var(--pt-node) + 1.25rem);
+}
+
+.pt-stage:last-child {
+  padding-bottom: 0;
+}
+
+.pt-stage:not(:last-child)::before,
+.pt-stage:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--pt-node) + 0.4rem);
+  bottom: 0.4rem;
+  left: calc(var(--pt-node) / 2 - 1px);
+  width: 2px;
+  border-radius: 2px;
+}
+
+.pt-stage:not(:last-child)::before {
+  background: var(--pt-rule);
+}
+
+/* The line into the next stage fills as that stage lights (--pt-line, 1 at rest). */
+.pt-stage:not(:last-child)::after {
+  background: linear-gradient(to bottom, var(--color-amber), rgb(233 162 59 / 0.7));
+  box-shadow: 0 0 12px rgb(233 162 59 / 0.35);
+  transform: scaleY(var(--pt-line, 1));
+  transform-origin: top;
+}
+
+.pt-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  width: var(--pt-node);
+  height: var(--pt-node);
+  place-items: center;
+  border-radius: 999px;
+  background: rgb(233 162 59 / calc(0.1 * var(--pt-fill, 1) + 0.9 * var(--pt-active, 0)));
+  box-shadow:
+    inset 0 0 0 1.5px rgb(233 162 59 / calc(0.3 + 0.7 * var(--pt-fill, 1))),
+    0 0 0 calc(7px * var(--pt-active, 0)) rgb(233 162 59 / 0.12),
+    0 0 calc(32px * var(--pt-active, 0)) rgb(233 162 59 / calc(0.5 * var(--pt-active, 0)));
+  /* The number turns dark as the node fills with amber (the active stage). */
+  color: color-mix(
+    in srgb,
+    var(--color-ink) clamp(0%, calc(var(--pt-active, 0) * 250%), 100%),
+    var(--color-amber)
+  );
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.pt-stage-title {
+  color: var(--color-glass);
+  font-size: clamp(1.25rem, 1.7vw, 1.6rem);
+  font-stretch: 108%;
+  font-weight: 500;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.pt-stage-text {
+  max-width: 34ch;
+  margin-top: 0.6rem;
+  color: #cdd8e2;
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+.pt-final {
+  margin-top: clamp(2.5rem, 6svh, 3.75rem);
+}
+
+.pt-cta {
+  gap: 0.65rem;
+  margin-top: 0;
+  box-shadow:
+    0 0 0 calc(5px * var(--pt-final, 1)) rgb(233 162 59 / 0.16),
+    0 18px 50px -18px rgb(233 162 59 / calc(0.6 * var(--pt-final, 1)));
+  transition:
+    background-color 160ms ease-out,
+    box-shadow 300ms ease-out;
+}
+
+.pt-cta-arrow {
+  transition: transform 300ms var(--pt-ease);
+}
+
+.pt-cta:hover .pt-cta-arrow,
+.pt-cta:focus-visible .pt-cta-arrow {
+  transform: translateX(4px);
+}
+
+.pt a:focus-visible {
+  outline: 2px solid var(--color-amber);
+  outline-offset: 3px;
+}
+
+/* Wide screens: the stages side by side, the line across from node to node. */
+@media (min-width: 900px) {
+  .pt-stages {
+    grid-template-columns: repeat(var(--pt-count, 4), minmax(0, 1fr));
+    column-gap: var(--pt-gap);
+  }
+
+  .pt-stage,
+  .pt-stage:last-child {
+    padding: calc(var(--pt-node) + 1.75rem) 0 0;
+  }
+
+  .pt-stage:not(:last-child)::before,
+  .pt-stage:not(:last-child)::after {
+    top: calc(var(--pt-node) / 2 - 1px);
+    right: calc(0.6rem - var(--pt-gap));
+    bottom: auto;
+    left: calc(var(--pt-node) + 0.6rem);
+    width: auto;
+    height: 2px;
+  }
+
+  .pt-stage:not(:last-child)::after {
+    background: linear-gradient(to right, var(--color-amber), rgb(233 162 59 / 0.7));
+    transform: scaleX(var(--pt-line, 1));
+    transform-origin: left;
+  }
+}
+
+/* Scroll: the active stage strongest, the lit ones a step back, the ones to come faint. */
+.pt[data-motion="scroll"] .pt-stage-title {
+  opacity: calc(0.3 + 0.5 * var(--pt-fill, 1) + 0.2 * var(--pt-active, 0));
+  transform: translate3d(0, calc((1 - var(--pt-fill, 1)) * 14px), 0);
+}
+
+.pt[data-motion="scroll"] .pt-stage-text {
+  opacity: calc(0.25 + 0.45 * var(--pt-fill, 1) + 0.3 * var(--pt-active, 0));
+  transform: translate3d(0, calc((1 - var(--pt-fill, 1)) * 18px), 0);
+}
+
+.pt[data-motion="scroll"] .pt-final {
+  opacity: calc(0.4 + 0.6 * var(--pt-final, 1));
+  transform: translate3d(0, calc((1 - var(--pt-final, 1)) * 12px), 0);
+}
+
+/* Reveal (phones, short screens): each stage lights once as it arrives. */
+.pt[data-motion="reveal"] .pt-stage {
+  --pt-fill: 1;
+}
+
+.pt[data-motion="reveal"] .pt-stage[data-visible="false"] {
+  --pt-fill: 0;
+}
+
+.pt[data-motion="reveal"] .pt-stage-title,
+.pt[data-motion="reveal"] .pt-stage-text,
+.pt[data-motion="reveal"] .pt-final {
+  transition:
+    opacity 700ms ease-out,
+    transform 900ms var(--pt-ease);
+}
+
+.pt[data-motion="reveal"] .pt-node {
+  transition:
+    background-color 500ms ease,
+    box-shadow 500ms ease;
+}
+
+.pt[data-motion="reveal"] .pt-stage-text {
+  transition-delay: 120ms;
+}
+
+.pt[data-motion="reveal"] .pt-stage[data-visible="false"] .pt-stage-title,
+.pt[data-motion="reveal"] .pt-stage[data-visible="false"] .pt-stage-text,
+.pt[data-motion="reveal"] .pt-final[data-visible="false"] {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0);
+}
+
+/* The line into a stage that has not arrived stays dark. */
+.pt[data-motion="reveal"] .pt-stage:not(:last-child)::after {
+  transition: transform 800ms var(--pt-ease) 200ms;
+}
+
+.pt[data-motion="reveal"] .pt-stage:has(+ .pt-stage[data-visible="false"])::after {
+  transform: scaleY(0);
+}
+
+@media (min-width: 900px) {
+  .pt[data-motion="reveal"] .pt-stage:has(+ .pt-stage[data-visible="false"])::after {
+    transform: scaleX(0);
+  }
+}
+
+/* A keyboard focus inside the section shows the whole story at once. */
+.pt[data-motion]:focus-within {
+  --pt-final: 1 !important;
+}
+
+.pt[data-motion]:focus-within .pt-stage {
+  --pt-fill: 1 !important;
+  --pt-line: 1 !important;
+}
+
+.pt[data-motion]:focus-within .pt-stage-title,
+.pt[data-motion]:focus-within .pt-stage-text,
+.pt[data-motion]:focus-within .pt-final {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+.pt[data-motion]:focus-within .pt-stage::after {
+  transform: none !important;
+}
+
+/* -------------------------------------------------------------------------- */
+/* DP-515: latest insights as a featured article (home-extras.tsx). The       */
+/* newest article wide (picture ~55%, text ~45%; stacked on phones), up to   */
+/* two more as compact cards under it. The whole feature is one link (the    */
+/* title's ::after, as .news-card); hover only lights the edge and grows the  */
+/* picture very slightly.                                                     */
+/* -------------------------------------------------------------------------- */
+
+.ins {
+  --ins-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.ins-feature {
+  position: relative;
+  display: grid;
+  margin-top: clamp(1.75rem, 4svh, 2.5rem);
+  overflow: clip;
+  isolation: isolate;
+  border-radius: 24px;
+  background: radial-gradient(ellipse 90% 80% at 85% 15%, var(--color-navy), #030b14 80%);
+  box-shadow: inset 0 0 0 1px rgb(237 243 247 / 0.1);
+  transition: box-shadow 400ms ease;
+}
+
+.ins-feature .news-card-link::after {
+  border-radius: 24px;
+}
+
+.ins-feature-media {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 10;
+  background: var(--color-navy);
+}
+
+.ins-feature-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 1200ms var(--ins-ease);
+}
+
+.ins-feature-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgb(3 11 20 / 0.6), transparent 45%);
+  pointer-events: none;
+}
+
+.ins-feature-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1rem;
+  padding: clamp(1.5rem, 3.5vw, 3.5rem);
+}
+
+.ins-feature-title {
+  color: var(--color-glass);
+  font-size: clamp(1.6rem, 2.6vw, 2.5rem);
+  font-stretch: 108%;
+  font-weight: 500;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+/* A controlled length: four lines at most. */
+.ins-feature-excerpt {
+  display: -webkit-box;
+  max-width: 46ch;
+  overflow: hidden;
+  color: #cdd8e2;
+  font-size: clamp(1rem, 1.1vw, 1.1rem);
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.ins-read {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  color: var(--color-amber);
+  font-weight: 600;
+}
+
+.ins-read-arrow {
+  transition: transform 300ms var(--ins-ease);
+}
+
+.ins-more {
+  display: grid;
+  gap: clamp(1rem, 1.6vw, 1.5rem);
+  margin-top: clamp(1rem, 1.6vw, 1.5rem);
+  list-style: none;
+}
+
+.ins-card-body {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, 34%) minmax(0, 1fr);
+  width: 100%;
+}
+
+.ins-card-body:not(:has(.ins-card-media)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ins-card-media {
+  overflow: hidden;
+  border-radius: 14px 0 0 14px;
+  background: var(--color-navy);
+}
+
+.ins-card-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 8.5rem;
+  object-fit: cover;
+}
+
+.ins-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1.25rem;
+}
+
+.ins-card-title {
+  color: var(--color-glass);
+  font-size: 1.125rem;
+  font-stretch: 108%;
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+@media (min-width: 640px) {
+  .ins-more {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 900px) {
+  .ins-feature[data-cover="true"] {
+    grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  }
+
+  .ins-feature-media {
+    min-height: clamp(22rem, 34vw, 30rem);
+    aspect-ratio: auto;
+  }
+
+  .ins-feature-shade {
+    background: linear-gradient(to right, transparent 55%, rgb(3 11 20 / 0.85));
+  }
+}
+
+@media (hover: hover) {
+  .ins-feature:hover {
+    box-shadow:
+      inset 0 0 0 1px rgb(233 162 59 / 0.55),
+      0 30px 80px -40px rgb(233 162 59 / 0.45);
+  }
+
+  .ins-feature:hover .ins-read-arrow {
+    transform: translateX(4px);
+  }
+}
+
+.ins-feature:focus-within .ins-read-arrow {
+  transform: translateX(4px);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .ins-feature:hover .ins-feature-image {
+    transform: scale(1.03);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* DP-515: the home page's one closing call: the footer's own call, staged    */
+/* larger (site-footer.tsx, variant "home"). A faint amber light behind the   */
+/* headline; the button fills with amber on hover and focus. Scroll-linked    */
+/* by CSS only, never looping; at rest without view timelines.               */
+/* -------------------------------------------------------------------------- */
+
+.site-footer[data-variant="home"] {
+  overflow-x: clip;
+}
+
+.site-footer[data-variant="home"] .site-footer-inner {
+  padding-top: clamp(7rem, 15vw, 13rem);
+}
+
+.site-footer[data-variant="home"] .site-footer-call {
+  position: relative;
+  isolation: isolate;
+}
+
+.site-footer-glow {
+  position: absolute;
+  top: 50%;
+  left: -12%;
+  z-index: -1;
+  width: min(72rem, 130%);
+  height: 260%;
+  background: radial-gradient(
+    ellipse 42% 38% at 32% 50%,
+    rgb(233 162 59 / 0.16),
+    rgb(233 162 59 / 0.05) 48%,
+    transparent 72%
+  );
+  opacity: 0.75;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.site-footer[data-variant="home"] .site-footer-headline {
+  max-width: 12ch;
+  font-size: clamp(2.75rem, min(7vw, 12svh), 5rem);
+  line-height: 0.98;
+}
+
+.site-footer[data-variant="home"] .site-footer-cta {
+  gap: 0.75rem;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 3.5rem;
+  padding-inline: 2.25rem;
+  font-size: 1.06rem;
+  transition:
+    color 300ms ease-out,
+    box-shadow 300ms ease-out;
+}
+
+.site-footer[data-variant="home"] .site-footer-cta::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--color-amber);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 450ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.site-footer-cta-arrow {
+  transition: transform 300ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.site-footer[data-variant="home"] .site-footer-cta:focus-visible {
+  color: var(--color-ink);
+}
+
+.site-footer[data-variant="home"] .site-footer-cta:focus-visible::before {
+  transform: scaleX(1);
+}
+
+.site-footer[data-variant="home"] .site-footer-cta:focus-visible .site-footer-cta-arrow {
+  transform: translateX(4px);
+}
+
+@media (hover: hover) {
+  .site-footer[data-variant="home"] .site-footer-cta:hover {
+    background: transparent;
+    box-shadow:
+      inset 0 0 0 1.5px var(--color-amber),
+      0 18px 50px -18px rgb(233 162 59 / 0.6);
+    color: var(--color-ink);
+  }
+
+  .site-footer[data-variant="home"] .site-footer-cta:hover::before {
+    transform: scaleX(1);
+  }
+
+  .site-footer[data-variant="home"] .site-footer-cta:hover .site-footer-cta-arrow {
+    transform: translateX(4px);
+  }
+}
+
+@media (min-width: 900px) {
+  .site-footer[data-variant="home"] .site-footer-cta {
+    min-height: 3.75rem;
+    padding-inline: 2.75rem;
+  }
+}
+
+/* Scroll-linked entrances (CSS only): the partnership heading, the insights and the closing call. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .pt-head,
+    .ins .hx-head,
+    .ins-feature,
+    .ins-card {
+      animation: dp515-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 5% entry 85%;
+    }
+
+    .site-footer[data-variant="home"] .site-footer-call {
+      animation: none;
+    }
+
+    .site-footer[data-variant="home"] .site-footer-headline {
+      animation: dp515-rise-far linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 35%;
+    }
+
+    .site-footer[data-variant="home"] .site-footer-cta {
+      animation: dp515-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 20% cover 30%;
+    }
+
+    .site-footer-glow {
+      animation: dp515-glow linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 60%;
+    }
+  }
+}
+
+@keyframes dp515-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 1.5rem, 0);
+  }
+}
+
+@keyframes dp515-rise-far {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 2.5rem, 0);
+  }
+}
+
+@keyframes dp515-glow {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.85);
+  }
+
+  65% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0.75;
+    transform: translateY(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pt-cta,
+  .pt-cta-arrow,
+  .ins-feature,
+  .ins-feature-image,
+  .ins-read-arrow,
+  .site-footer[data-variant="home"] .site-footer-cta,
+  .site-footer[data-variant="home"] .site-footer-cta::before,
+  .site-footer-cta-arrow {
     transition: none;
   }
 }

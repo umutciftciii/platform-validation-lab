@@ -368,7 +368,15 @@ function bvHomeExtraFields(): CmsField[] {
           itemLabel: "Point",
           min: 0,
           max: 6,
-          fields: [text("text", "Point", 200)],
+          fields: [
+            // DP-515: the stage's short name in the connected stages (optional: a point saved
+            // before it is shown with its text alone).
+            {
+              ...optional("title", "Title", 60),
+              hint: "The stage's short name on the home page, e.g. Risk Management. Empty: the point is shown with its text alone.",
+            },
+            text("text", "Point", 200),
+          ],
         },
         button("cta", "Button"),
       ],
@@ -386,6 +394,8 @@ function bvHomeExtraFields(): CmsField[] {
       key: "closing",
       label: "Closing call to action",
       optional: true,
+      // DP-515: the footer's call ("Let's Move Energy Forward.") is the home page's only closing call.
+      hint: "Not shown on the home page: the footer's call to action closes the page. Kept so that saved content stays valid.",
       fields: [
         optional("title", "Heading (empty: the section is hidden)", 160),
         optional("text", "Text", 400, true),
@@ -424,8 +434,15 @@ export interface BvHomeExtras {
         imageNote?: string | null;
       })
     | null;
-  partnership: (BvHomeHead & { points: { text: string }[]; cta: BvHomeLink }) | null;
+  partnership:
+    | (BvHomeHead & {
+        /** DP-515: `title` is the stage's short name (absent in content saved before it). */
+        points: { title?: string | null; text: string }[];
+        cta: BvHomeLink;
+      })
+    | null;
   insights: (BvHomeHead & { all: BvHomeLink }) | null;
+  /** DP-515: stored and edited, no longer shown on the home page (the footer's call closes it). */
   closing: { title: string | null; text: string | null; button: BvHomeLink } | null;
 }
 

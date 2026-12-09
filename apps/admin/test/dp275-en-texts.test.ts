@@ -313,6 +313,13 @@ const DP514_ADDED_KEYS = [
 ] as const;
 const dp514Added = (k: string) => (DP514_ADDED_KEYS as readonly string[]).includes(k);
 
+/** DP-515: the hints of a partnership point's stage name and of the (no longer shown) closing call. */
+const DP515_ADDED_KEYS = [
+  "content.contract.design.bvHomePartnershipPointTitleHint",
+  "content.contract.design.bvHomeClosingHint",
+] as const;
+const dp515Added = (k: string) => (DP515_ADDED_KEYS as readonly string[]).includes(k);
+
 describe("DP-275: the English dictionary changed only where approved", () => {
   const before = load("dp275-en", "en-dictionary");
   const now = leaves(en as unknown as Tree);
@@ -448,6 +455,9 @@ describe("DP-275: the English dictionary changed only where approved", () => {
     // DP-514 adds the field texts of the market regions' images only.
     expect(Object.keys(before).filter(dp514Added)).toEqual([]);
     expect(Object.keys(now).filter(dp514Added).sort()).toEqual([...DP514_ADDED_KEYS].sort());
+    // DP-515 adds the hints of the partnership's stage names and of the closing call only.
+    expect(Object.keys(before).filter(dp515Added)).toEqual([]);
+    expect(Object.keys(now).filter(dp515Added).sort()).toEqual([...DP515_ADDED_KEYS].sort());
     // DP-285 adds the message of the new API error code DATABASE_UNAVAILABLE.
     expect(
       Object.keys(now).filter(
@@ -455,6 +465,7 @@ describe("DP-275: the English dictionary changed only where approved", () => {
           !(k in before) &&
           !dp513Added(k) &&
           !dp514Added(k) &&
+          !dp515Added(k) &&
           !ml13b(k) &&
           !dp287(k) &&
           !dp298(k) &&
