@@ -126,6 +126,7 @@ test("the login page is a no-store, noindex form without scripts", async () => {
   assert.match(r.body, /name="next" value="\/en"/);
   assert.doesNotMatch(r.body, /<script/i);
   assert.match(r.headers["content-security-policy"], /default-src 'none'/);
+  assert.equal(r.headers["referrer-policy"], "same-origin");
   assert.equal(r.headers["x-frame-options"], "DENY");
 });
 
@@ -141,6 +142,31 @@ test("login: cross-origin and non-form posts are refused, a wrong password is 40
     form({ password: PASSWORD }),
   );
   assert.equal(noOrigin.status, 403);
+  // A browser that sends Origin: null (DP-517 staging finding) passes only with its own
+  // Sec-Fetch-Site: same-origin.
+  const nullCross = await call(
+    "POST",
+    "/__gate/login",
+    {
+      origin: "null",
+      "sec-fetch-site": "cross-site",
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    form({ password: PASSWORD }),
+  );
+  assert.equal(nullCross.status, 403);
+  const nullSame = await call(
+    "POST",
+    "/__gate/login",
+    {
+      origin: "null",
+      "sec-fetch-site": "same-origin",
+      "content-type": "application/x-www-form-urlencoded",
+      "x-forwarded-for": "198.51.100.9",
+    },
+    form({ password: PASSWORD, next: "/en" }),
+  );
+  assert.equal(nullSame.status, 303);
   const json = await call(
     "POST",
     "/__gate/login",
