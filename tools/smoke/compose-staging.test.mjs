@@ -234,8 +234,8 @@ test("DP-517: only BV and admin get a gated port, the gate fails closed, Funnel 
     sites.map(([p]) => p),
     ["8443", "8444", "8445", "8446", "9443", "9445"],
   );
-  assert.match(site("9443"), /import gated web-bv:3000/);
-  assert.match(site("9445"), /import gated admin:3000/);
+  assert.match(site("9443"), /import gated web-bv:3000 8443 https:\/\/\$1\/$/m);
+  assert.match(site("9445"), /import gated admin:3000 8445 https:\/\/\$1:10000\/$/m);
   for (const p of ["8443", "8444", "8445", "8446"]) assert.doesNotMatch(site(p), /gated/, p);
   // Corporate and Mailpit are never behind a gated (internet) port.
   assert.doesNotMatch(caddy, /gated web-corporate|gated mailpit/);
@@ -243,6 +243,11 @@ test("DP-517: only BV and admin get a gated port, the gate fails closed, Funnel 
   assert.match(snippet, /forward_auth gate:8080 \{\s*uri \/__gate\/check/);
   assert.match(snippet, /handle \/__gate\/\* \{\s*reverse_proxy gate:8080/);
   assert.match(snippet, /header_up Cookie `[^`]*__Host-dp_gate[^`]*` ""/);
+  // Absolute redirects to the tailnet port are moved onto the internet entry (Location only).
+  assert.match(
+    snippet,
+    /header_down Location `\^https:\/\/\(\[\^\/:\]\+\):\{args\[1\]\}\(\/\|\$\)` "\{args\[2\]\}"/,
+  );
   for (const p of ["9443", "9445"])
     assert.match(caddy, new RegExp(`servers :${p} \\{[\\s\\S]*?proxy_protocol[\\s\\S]*?tls`), p);
 
