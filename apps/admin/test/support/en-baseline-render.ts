@@ -102,6 +102,10 @@
 // note; content-en is recorded again with DP514_RECORD_EN=1 (only that file). The DP-513 recording
 // it replaces is kept in fixtures/dp514-en, and test/dp514-en-texts.test.ts allows only those
 // changes.
+// DP-515: the BV home page's editor gains the hint of a partnership point's stage name and of the
+// closing call; content-en is recorded again with DP515_RECORD_EN=1 (only that file). The DP-514
+// recording it replaces is kept in fixtures/dp515-en, and test/dp515-en-texts.test.ts allows only
+// those changes.
 //
 // The only difference removed before comparing is React's `<!-- -->` separator between adjacent
 // text nodes: a sentence that was "text {value}" in JSX is one translated string now.
@@ -143,7 +147,8 @@ const RECORD =
   process.env["UXS1_RECORD_EN"] === "1" ||
   process.env["UXS3_RECORD_EN"] === "1" ||
   process.env["DP513_RECORD_EN"] === "1" ||
-  process.env["DP514_RECORD_EN"] === "1";
+  process.env["DP514_RECORD_EN"] === "1" ||
+  process.env["DP515_RECORD_EN"] === "1";
 
 export function normalizeEn(html: string): string {
   return html.replaceAll("<!-- -->", "");

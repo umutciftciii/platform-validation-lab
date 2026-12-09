@@ -265,6 +265,33 @@ describe("BV import seeds", () => {
     expect(markets.imageNote).toMatch(/do not depict company operations or partnerships/);
   });
 
+  it("DP-515: a partnership point may carry a stage name; content saved before it stays valid", () => {
+    const partnership = BV_HOME_SEED.partnership!;
+    const home = (points: unknown[]) => ({
+      ...BV_HOME_SEED,
+      partnership: { ...partnership, points },
+    });
+    // The seed names the four stages of the connected story, in order.
+    expect(partnership.points.map((p) => p.title)).toEqual([
+      "Structured Solutions",
+      "Risk Management",
+      "Reliable Execution",
+      "Long-Term Partnerships",
+    ]);
+    expect(contentIsValid("DESIGN", "bv.home", BV_HOME_SEED, "BV")).toBe(true);
+    // A revision saved before the stage names (text only, or a null name) stays valid.
+    const plain = partnership.points.map(({ text }) => ({ text }));
+    expect(contentIsValid("DESIGN", "bv.home", home(plain), "BV")).toBe(true);
+    expect(
+      contentIsValid("DESIGN", "bv.home", home(plain.map((p) => ({ ...p, title: null }))), "BV"),
+    ).toBe(true);
+    // A stage name is a short label.
+    const long = [{ title: "x".repeat(61), text: "Structured solutions." }];
+    expect(contentIsValid("DESIGN", "bv.home", home(long), "BV")).toBe(false);
+    // The closing call is no longer shown on the home page, but a stored one stays valid.
+    expect(BV_HOME_SEED.closing?.title).toBeTruthy();
+  });
+
   it("reports invalid content with content.* paths", () => {
     let error: unknown;
     try {

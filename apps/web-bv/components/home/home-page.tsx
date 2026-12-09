@@ -4,7 +4,6 @@ import ProductGroupsShowcase from "@/components/ui/product-groups-showcase";
 import ServicesShowcase from "@/components/ui/services-showcase";
 import { HashScroll } from "@/components/hash-scroll";
 import {
-  HomeClosing,
   HomeInsights,
   HomeMarkets,
   HomePartnership,
@@ -23,6 +22,7 @@ import { DEFAULT_LOCALE, type RouteLocale } from "@/lib/locale-routing";
  * (navigation, footer) is left out; nothing is filled from code. DP-513: the optional sections
  * (portfolio, partnership, markets, insights, closing call) sit between them, each hidden without
  * its CMS group; `feeds` are the live catalogue categories and published articles they list.
+ * DP-515: the CMS closing call is no longer rendered: the footer's call closes the page.
  */
 export function HomePage({
   view,
@@ -47,9 +47,9 @@ export function HomePage({
         <ApplicationsShowcase {...home.applications} />
         <HomeMarkets section={extras.markets} />
         <HomeInsights section={extras.insights} articles={feeds.articles} locale={view.locale} />
-        <HomeClosing section={extras.closing} />
       </main>
-      {view.footer ? <SiteFooter content={view.footer} /> : null}
+      {/* DP-515: the footer's call is the home page's one closing call, staged larger here. */}
+      {view.footer ? <SiteFooter content={view.footer} variant="home" /> : null}
       <HashScroll />
     </>
   );

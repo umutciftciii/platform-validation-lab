@@ -207,6 +207,11 @@ export const contract: Messages["content"]["contract"] = {
       "Yalnız temsilî: hiçbir zaman şirketin kendi operasyonları veya ortaklıkları olarak sunulmaz.",
     bvHomeMarketsImageNoteHint:
       "Bir bölgenin görseli olduğunda kartların altında gösterilir; ör. haritaların temsilî olduğu.",
+    // DP-515: the stage name of a partnership point; the closing call is no longer shown.
+    bvHomePartnershipPointTitleHint:
+      "Aşamanın ana sayfadaki kısa adı, ör. Risk Management. Boş: nokta yalnız metniyle gösterilir.",
+    bvHomeClosingHint:
+      "Ana sayfada gösterilmez: sayfayı footer'daki çağrı kapatır. Kayıtlı içerik geçerli kalsın diye korunur.",
   },
   /** CMS'de (henüz) olmayan rotaların notları (CMS_SITE_REGISTRY). */
   registry: {

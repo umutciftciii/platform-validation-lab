@@ -32,11 +32,17 @@ function legalLink(
  * COOKIE-1 (ADR-035): the cookie consent (@dream/ui CookieConsent, the page's only client part
  * here) from the published `bv.site-cookies` fragment of the page's language; "Cookie settings"
  * and the cookie policy in the legal line, where they exist.
+ *
+ * DP-515: `variant="home"` stages the call (headline and button) as the home page's one closing
+ * call: larger, over a faint amber light, its own entrance (CSS only, see `.site-footer[data-variant]`).
+ * The content, the markup and every other page's footer are unchanged.
  */
 export default async function SiteFooter({
   content,
+  variant,
 }: {
   content: SiteFooterContent;
+  variant?: "home";
 }) {
   const { contact } = content;
   const locale = isRouteLocale(content.locale) ? content.locale : null;
@@ -49,9 +55,10 @@ export default async function SiteFooter({
 
   return (
     <>
-    <footer className="site-footer">
+    <footer className="site-footer" data-variant={variant}>
       <div className="site-footer-inner">
         <div className="site-footer-call">
+          {variant ? <div className="site-footer-glow" aria-hidden="true" /> : null}
           <h2 className="site-footer-headline">{content.headline}</h2>
           {content.cta === null ? null : content.cta.href === null ? (
             // DP-219: the button's page is not live: text instead of a link that would 404.
@@ -62,6 +69,11 @@ export default async function SiteFooter({
           ) : (
             <a href={content.cta.href} className="site-footer-cta" {...newTabProps(content.cta)}>
               {content.cta.label}
+              {variant ? (
+                <span className="site-footer-cta-arrow" aria-hidden="true">
+                  →
+                </span>
+              ) : null}
               {content.cta.newTab ? <span className="sr-only"> {content.newTab}</span> : null}
             </a>
           )}

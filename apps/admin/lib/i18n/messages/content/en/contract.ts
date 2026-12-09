@@ -207,6 +207,11 @@ export const contract = {
       "Illustrative only: never presented as the company's own operations or partnerships.",
     bvHomeMarketsImageNoteHint:
       "Shown under the cards when a region has an image, e.g. that the maps are illustrative.",
+    // DP-515: the stage name of a partnership point; the closing call is no longer shown.
+    bvHomePartnershipPointTitleHint:
+      "The stage's short name on the home page, e.g. Risk Management. Empty: the point is shown with its text alone.",
+    bvHomeClosingHint:
+      "Not shown on the home page: the footer's call to action closes the page. Kept so that saved content stays valid.",
   },
   /** Notes of the routes not (yet) in the CMS (CMS_SITE_REGISTRY). */
   registry: {
