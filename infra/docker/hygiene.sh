@@ -31,7 +31,7 @@ HYGIENE_CACHE_HOURS="${DP_HYGIENE_CACHE_HOURS:-72}"
 STAGING_REPO="${DP_STAGING_IMAGE_REPO:-dream-petroleum-staging-app}"
 STAGING_HOST_DIR="${DP_STAGING_HOST_DIR:-$HOME/dream-petroleum-staging}"
 # Step commands of infra/docker/Dockerfile that no other project's build runs (awk regex).
-HYGIENE_CACHE_MARKERS='dream-petroleum-platform-pnpm|pnpm fetch --frozen-lockfile|pnpm install --frozen-lockfile --offline|max-old-space-size=1536 pnpm turbo run|chown -R node:node apps/web-bv/[.]next'
+HYGIENE_CACHE_MARKERS='dream-petroleum-platform-pnpm|pnpm fetch --frozen-lockfile|pnpm install --frozen-lockfile --(prefer-)?offline|max-old-space-size=1536 pnpm turbo run|chown -R node:node apps/web-bv/[.]next'
 
 # Image ids that are never removed, one per line: the promotion tags and every image a container
 # was created from.
