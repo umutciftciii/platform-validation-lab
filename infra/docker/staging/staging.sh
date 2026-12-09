@@ -14,6 +14,7 @@
 #   staging.sh tls-renew                                       tailnet certificate (DP-422, below)
 #   staging.sh tls-status                                      which certificate each port serves
 #   staging.sh tls-schedule install|status|remove              daily tls-renew (launchd agent)
+#   staging.sh external password|on|off|status                 DP-517 internet access (Funnel + gate)
 #   staging.sh status | budget | psql | export-ca <file> | stop | start
 #
 # Deploy order (STG-1 §8): backup → backup verified by a restore → image checked → migrate →
@@ -349,6 +350,91 @@ cmd_serve() {
   esac
 }
 
+# DP-517: external test access. Tailscale Funnel publishes exactly two ports to the internet, each
+# to a gated edge port: 443 → BV (127.0.0.1:18447 → edge 9443), 10000 → admin (127.0.0.1:18448 →
+# edge 9445). Raw TCP (TLS stays the edge's) with a PROXY protocol v2 header (the visitor's address).
+# Corporate, Mailpit, SSH and the tailnet ports 8443–8446 are never funnelled. `off` removes both
+# Funnel entries and stops the gate, so a gated port that is still reached answers 502.
+EXT_FUNNEL=("443:${STAGING_LOCAL_PORT_EXT_BV:-18447}" "10000:${STAGING_LOCAL_PORT_EXT_ADMIN:-18448}")
+ext_local() { # loopback port → "<http code> <redirect target>" of an anonymous page request
+  local p="$1" h="$STAGING_HOST" ca="" out
+  local -a tls=(--resolve "$STAGING_HOST:$p:127.0.0.1")
+  if [[ "$(edge_cert_mode)" != tailnet ]]; then
+    ca="$(mktemp)"; docker run --rm -v "${PROJECT}_certs:/c:ro" "$PG_IMAGE" cat /c/ca.crt > "$ca"; h=localhost; tls=(--cacert "$ca")
+  fi
+  out="$(curl -sS "${tls[@]}" -o /dev/null -H 'Accept: text/html' -w '%{http_code} %{redirect_url}' --max-time 20 "https://$h:$p/" 2>/dev/null || echo "000 -")"
+  [[ -n "$ca" ]] && rm -f "$ca"
+  printf '%s\n' "$out"
+}
+cmd_external() {
+  load_env
+  local pwfile="$STG_HOME/out/external-gate-password.txt"
+  case "${1:-status}" in
+    password)
+      # A new random password: the hash into .env.staging, the password into a 600 file. Neither is
+      # printed. A running gate is recreated, so every open gate session ends.
+      [[ -x "$(command -v openssl)" ]] || die "openssl missing"
+      umask 077; mkdir -p "$STG_HOME/out"
+      local pw hash tmp; pw="$(rand 18)"
+      hash="$(printf '%s' "$pw" | docker run --rm -i --network none --memory 128m -v "$DOCKER_DIR/staging/gate:/gate:ro" \
+        "$DP_STAGING_IMAGE" node /gate/gate.mjs hash)" || die "external password: hashing failed"
+      [[ "$hash" =~ ^scrypt\$ ]] || die "external password: unexpected hash output"
+      tmp="$(mktemp "$STG_HOME/.env.staging.XXXXXX")"
+      grep -v '^DP_GATE_PASSWORD_SCRYPT=' "$ENV_FILE" > "$tmp" || true
+      printf 'DP_GATE_PASSWORD_SCRYPT=%s\n' "$hash" >> "$tmp"
+      chmod 600 "$tmp"; mv -f "$tmp" "$ENV_FILE"
+      printf '%s\n' "$pw" > "$pwfile"; chmod 600 "$pwfile"; pw=""
+      log "external password: new password in $pwfile (mode 600), hash in .env.staging; nothing printed"
+      load_env
+      if docker ps -q -f name='^dream-staging-gate$' | grep -q .; then
+        dc --profile external up -d --no-deps --force-recreate gate; wait_healthy dream-staging-gate 60
+        log "external password: gate recreated, every gate session ended"
+      fi ;;
+    on)
+      [[ -n "${DP_GATE_PASSWORD_SCRYPT:-}" ]] || die "external on: no DP_GATE_PASSWORD_SCRYPT (staging.sh external password)"
+      if ! docker port dream-staging-edge 9443 >/dev/null 2>&1 || ! docker port dream-staging-edge 9445 >/dev/null 2>&1; then
+        log "external on: the edge has no gated ports yet, recreating it"
+        dc up -d --no-deps --force-recreate edge; wait_healthy dream-staging-edge 60
+      fi
+      dc --profile external up -d --no-deps gate; wait_healthy dream-staging-gate 60
+      # Gate first: both gated ports must send an anonymous visitor to the login page.
+      local p r
+      for p in "${STAGING_LOCAL_PORT_EXT_BV:-18447}" "${STAGING_LOCAL_PORT_EXT_ADMIN:-18448}"; do
+        r="$(ext_local "$p")"; [[ "$r" == 302\ */__gate/login* ]] || die "external on: port $p is not gated ($r); nothing published"
+      done
+      local m
+      for m in "${EXT_FUNNEL[@]}"; do
+        "$TAILSCALE" funnel --bg --yes --proxy-protocol 2 --tcp "${m%%:*}" "tcp://127.0.0.1:${m##*:}" >/dev/null \
+          || { cmd_external off >/dev/null 2>&1 || true; die "external on: tailscale funnel ${m%%:*} failed (ACL nodeAttr funnel?); everything turned off again"; }
+      done
+      cmd_external status ;;
+    off)
+      local m
+      for m in "${EXT_FUNNEL[@]}"; do
+        "$TAILSCALE" funnel --tcp "${m%%:*}" off >/dev/null 2>&1 || true
+        "$TAILSCALE" serve --tcp "${m%%:*}" off >/dev/null 2>&1 || true
+      done
+      dc --profile external stop gate >/dev/null 2>&1 || true
+      cmd_external status ;;
+    status)
+      local ok=1 p fs
+      fs="$("$TAILSCALE" funnel status 2>&1 || true)"
+      echo "funnel:"; grep -E '^\S|Funnel on' <<<"$fs" | sed 's/^/  /' || true
+      for p in 443 10000; do
+        if grep -qE ":$p \(Funnel on\)" <<<"$fs"; then echo "  port $p: PUBLISHED (Funnel on)"; else echo "  port $p: not published"; fi
+      done
+      local other; other="$(grep -E '\(Funnel on\)' <<<"$fs" | grep -vE ':(443|10000) \(Funnel on\)' || true)"
+      [[ -z "$other" ]] || { ok=0; echo "  UNEXPECTED Funnel entries: $other"; }
+      echo "gate container: $(docker inspect -f '{{.State.Status}}' dream-staging-gate 2>/dev/null || echo absent)"
+      for p in "${STAGING_LOCAL_PORT_EXT_BV:-18447}" "${STAGING_LOCAL_PORT_EXT_ADMIN:-18448}"; do
+        echo "gated port $p (anonymous): $(ext_local "$p")"
+      done
+      echo "password file: $([[ -s "$pwfile" ]] && echo "present ($(stat -f %Lp "$pwfile" 2>/dev/null || stat -c %a "$pwfile"))" || echo absent)"
+      [[ "$ok" == 1 ]] ;;
+    *) die "external password|on|off|status" ;;
+  esac
+}
+
 cmd_status() {
   load_env
   dc ps --format 'table {{.Name}}\t{{.Status}}\t{{.Ports}}'
@@ -467,6 +553,7 @@ case "${1:-}" in
   tls-renew) cmd_tls_renew ;;
   tls-status) cmd_tls_status ;;
   tls-schedule) shift; cmd_tls_schedule "$@" ;;
+  external) shift; cmd_external "$@" ;;
   status) cmd_status ;;
   budget) cmd_budget ;;
   psql) load_env; docker exec -it dream-staging-postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" ;;

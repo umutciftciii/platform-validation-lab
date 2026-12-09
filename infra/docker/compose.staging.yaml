@@ -242,9 +242,12 @@ services:
       IAM_MFA_ENC_KEYS: ${IAM_MFA_ENC_KEYS:?set IAM_MFA_ENC_KEYS}
       IAM_HMAC_KEY: ${IAM_HMAC_KEY:?set IAM_HMAC_KEY}
       # https origins only (staging refuses http). The tailnet address and the loopback address
-      # of the same edge port (SSH tunnel, browser tests on the host).
-      DP_ALLOWED_ORIGINS_ADMIN: https://${STAGING_HOST}:${STAGING_PORT_ADMIN:-8445},https://localhost:${STAGING_LOCAL_PORT_ADMIN:-18445}
-      DP_ALLOWED_ORIGINS_WEB_BV: https://${STAGING_HOST}:${STAGING_PORT_BV:-8443},https://localhost:${STAGING_LOCAL_PORT_BV:-18443}
+      # of the same edge port (SSH tunnel, browser tests on the host). DP-517: last, the address of
+      # the gated port that Tailscale Funnel may publish (BV on 443, admin on 10000); reachable
+      # only while `staging.sh external on` and only past the access gate. The tailnet address
+      # stays first (it is the one preview and enrolment links use). Corporate has none.
+      DP_ALLOWED_ORIGINS_ADMIN: https://${STAGING_HOST}:${STAGING_PORT_ADMIN:-8445},https://localhost:${STAGING_LOCAL_PORT_ADMIN:-18445},https://${STAGING_HOST}:10000
+      DP_ALLOWED_ORIGINS_WEB_BV: https://${STAGING_HOST}:${STAGING_PORT_BV:-8443},https://localhost:${STAGING_LOCAL_PORT_BV:-18443},https://${STAGING_HOST}
       DP_ALLOWED_ORIGINS_WEB_CORPORATE: https://${STAGING_HOST}:${STAGING_PORT_CORPORATE:-8444},https://localhost:${STAGING_LOCAL_PORT_CORPORATE:-18444}
       DP_ADMIN_BASE_URL: https://${STAGING_HOST}:${STAGING_PORT_ADMIN:-8445}
       # Mail: Mailpit over STARTTLS. Never a real provider in this file (MAIL-1 / DP-224).
@@ -381,6 +384,45 @@ services:
         condition: service_healthy
     healthcheck: *next-healthcheck
 
+  # DP-517: the external access gate (infra/docker/staging/gate/gate.mjs): the password page and
+  # the session check the edge runs for the gated ports 9443 (BV) and 9445 (admin). Not reachable
+  # from the host; refuses to start without DP_GATE_PASSWORD_SCRYPT (only the hash, .env.staging).
+  # Started and stopped with the Funnel by `staging.sh external on|off`; while it is down the
+  # gated ports answer 502. Sessions live in its memory only.
+  gate:
+    image: ${DP_STAGING_IMAGE}
+    pull_policy: never
+    container_name: dream-staging-gate
+    profiles: [external]
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    read_only: true
+    networks: [staging]
+    working_dir: /gate
+    command: ["node", "/gate/gate.mjs"]
+    mem_limit: 96m
+    memswap_limit: 96m
+    cpus: 0.25
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=48
+      DP_GATE_PORT: "8080"
+      DP_GATE_PASSWORD_SCRYPT: ${DP_GATE_PASSWORD_SCRYPT:-}
+      DP_GATE_SESSION_HOURS: ${DP_GATE_SESSION_HOURS:-12}
+    volumes:
+      - ./staging/gate:/gate:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
   # The edge: TLS for browsers, one port per app, noindex on everything. Certificate: the tailnet's
   # Let's Encrypt certificate from the host's tls directory when staging.sh selected it (DP-422),
   # else the staging CA certificate.
@@ -404,6 +446,9 @@ services:
       - "127.0.0.1:${STAGING_LOCAL_PORT_CORPORATE:-18444}:8444"
       - "127.0.0.1:${STAGING_LOCAL_PORT_ADMIN:-18445}:8445"
       - "127.0.0.1:${STAGING_LOCAL_PORT_MAIL:-18446}:8446"
+      # DP-517: the gated ports, the only targets of Tailscale Funnel (staging.sh external).
+      - "127.0.0.1:${STAGING_LOCAL_PORT_EXT_BV:-18447}:9443"
+      - "127.0.0.1:${STAGING_LOCAL_PORT_EXT_ADMIN:-18448}:9445"
     volumes:
       - ./caddy/Caddyfile.staging:/etc/caddy/Caddyfile:ro
       - certs:/certs:ro
