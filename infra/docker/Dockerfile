@@ -64,14 +64,41 @@ RUN NODE_OPTIONS=--max-old-space-size=1536 pnpm turbo run build
 FROM build AS check
 RUN NODE_OPTIONS=--max-old-space-size=1536 pnpm turbo run lint typecheck test
 
-FROM build AS runtime
+# DP-516: the runtime gets the build output and the production dependencies only. This stage starts
+# from the finished build, drops every node_modules tree (dev tools: TypeScript, ESLint, Vitest,
+# Turbo, Tailwind, ...) and the Turbopack build caches, then reinstalls only the `dependencies` of
+# the four services and of the two workspace packages they load at runtime (contracts, ui) from the
+# same pnpm store, offline. The projects are named one by one: `--filter <pkg>...` would also pick
+# their workspace devDependencies (@dream/config brings ESLint, @dream/test-utils). The musl builds
+# of native packages (Next.js SWC, ...) are removed afterwards: the base image is Debian (glibc), so
+# they can never load (the lockfile records no libc field, so `pnpm install --libc` cannot skip them).
+# Only this stage's final file tree is copied into the runtime stage below, so nothing deleted here
+# costs a layer.
+# Runtime needs that look like dev tools are real dependencies on purpose: the Prisma CLI runs
+# `migrate deploy` in the migrate service (apps/api `prisma`), Next.js loads next.config.ts with
+# its own SWC binary and optimises images with sharp (both dependencies of `next`).
+FROM build AS runtime-files
+RUN find . -name node_modules -type d -prune -exec rm -rf {} + \
+ && rm -rf .turbo apps/*/.turbo packages/*/.turbo apps/*/.next/cache \
+ && find . -name '*.tsbuildinfo' -delete
+RUN --mount=type=cache,id=dream-petroleum-platform-pnpm,target=/pnpm/store \
+    pnpm config set store-dir /pnpm/store \
+ && pnpm install --frozen-lockfile --offline --prod \
+      --filter @dream/api --filter @dream/web-bv --filter @dream/web-corporate \
+      --filter @dream/admin --filter @dream/contracts --filter @dream/ui \
+ && rm -rf node_modules/.pnpm/*-linux-*-musl@*
+# Next.js writes its image/ISR cache under .next/cache at runtime: the directories stay, owned by
+# the node user (the rest of the tree keeps root as owner, read-only for the services).
+RUN mkdir -p apps/web-bv/.next/cache apps/web-corporate/.next/cache apps/admin/.next/cache \
+ && chown -R node:node apps/web-bv/.next apps/web-corporate/.next apps/admin/.next
+
+FROM base AS runtime
 ENV NODE_ENV=production
-# Next.js writes its image/ISR cache under .next at runtime.
+COPY --from=runtime-files /repo /repo
 # CRM-EMAIL-UX (ADR-032 D26): the protected e-mail key store. A named volume is mounted here on
 # the API only; created empty by the image with the node user as owner (0700), so the volume takes
 # that owner on first mount and the API can write its key file, and nothing else in the image can.
-RUN chown -R node:node apps/web-bv/.next apps/web-corporate/.next apps/admin/.next \
- && mkdir -p /data/media && chown node:node /data/media && chmod 700 /data/media \
+RUN mkdir -p /data/media && chown node:node /data/media && chmod 700 /data/media \
  && mkdir -p /run/dp-secrets/email && chown -R node:node /run/dp-secrets \
  && chmod 700 /run/dp-secrets /run/dp-secrets/email
 USER node
