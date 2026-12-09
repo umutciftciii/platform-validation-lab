@@ -16,3 +16,8 @@ docs
 tools/visual-qa/output
 tools/smoke/output
 .dream-heavy.lock
+# DP-516: not read by any build, test or runtime step in the image. assets/source holds the
+# originals of the web-bv media; the scripts that convert them (apps/web-bv/scripts) run by hand.
+assets
+.github
+.githooks

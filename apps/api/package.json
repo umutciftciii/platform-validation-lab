@@ -34,6 +34,7 @@
     "nodemailer": "10.3.1",
     "pdf-lib": "1.17.1",
     "postal-mime": "4.2.1",
+    "prisma": "7.10.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "sharp": "0.35.5"
@@ -43,7 +44,6 @@
     "@dream/test-utils": "workspace:*",
     "@types/node": "24.19.2",
     "eslint": "9.39.5",
-    "prisma": "7.10.1",
     "selfsigned": "5.5.0",
     "smtp-server": "3.21.4",
     "typescript": "5.9.3",
