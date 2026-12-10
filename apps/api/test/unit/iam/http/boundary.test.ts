@@ -11,6 +11,7 @@ import {
   loadApiConfig,
   loadTlsConfig,
   parseOrigin,
+  previewOriginFor,
 } from "../../../../src/iam/http/api-config.js";
 import { APP_COOKIES, readCookies } from "../../../../src/iam/http/cookies.js";
 import {
@@ -213,6 +214,39 @@ describe("start-up configuration (NT-L4, AC-PX-8, NT-P13)", () => {
     expect(() =>
       loadApiConfig(env({ DP_ALLOWED_ORIGINS_ADMIN: "https://a.example,ftp://b" })),
     ).toThrow(/DP_ALLOWED_ORIGINS_ADMIN/);
+  });
+
+  it("DP-519: a preview link uses the site entry paired with the caller's admin entry", () => {
+    const tailnetAdmin = "https://host.example:8444";
+    const internetAdmin = "https://host.example:10000";
+    const tailnetBv = "https://host.example:8443";
+    const internetBv = "https://host.example";
+    const both = {
+      DP_ALLOWED_ORIGINS_ADMIN: `${tailnetAdmin},${internetAdmin}`,
+      DP_ALLOWED_ORIGINS_WEB_BV: `${tailnetBv},${internetBv}`,
+    };
+    const config = loadApiConfig(
+      env({ ...both, DP_PREVIEW_ORIGINS_WEB_BV: `${internetAdmin}=${internetBv}` }),
+    );
+    expect(previewOriginFor(config, "WEB_BV", internetAdmin)).toBe(internetBv);
+    // Tailnet admin, an unknown origin or none: the first allowed BV origin, as before.
+    expect(previewOriginFor(config, "WEB_BV", tailnetAdmin)).toBe(tailnetBv);
+    expect(previewOriginFor(config, "WEB_BV", "https://evil.example")).toBe(tailnetBv);
+    expect(previewOriginFor(config, "WEB_BV", null)).toBe(tailnetBv);
+    // Unset: nothing paired.
+    expect(loadApiConfig(env(both)).previewOrigins.WEB_BV.size).toBe(0);
+    // Each side must be an allowed origin of its app; malformed or doubled entries refuse start.
+    for (const bad of [
+      `https://other.example=${internetBv}`,
+      `${internetAdmin}=https://other.example`,
+      `${internetAdmin}`,
+      `${internetAdmin}=${internetBv},${internetAdmin}=${tailnetBv}`,
+      `${internetAdmin}=http://evil.example`,
+    ]) {
+      expect(() => loadApiConfig(env({ ...both, DP_PREVIEW_ORIGINS_WEB_BV: bad })), bad).toThrow(
+        /DP_PREVIEW_ORIGINS_WEB_BV/,
+      );
+    }
   });
 });
 

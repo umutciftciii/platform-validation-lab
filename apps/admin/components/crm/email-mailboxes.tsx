@@ -31,7 +31,7 @@ import {
   type CrmMailbox,
   type CrmMailboxProvider,
 } from "@dream/contracts";
-import { disconnectMailbox, startConnect } from "../../lib/crm-email-client";
+import { disconnectMailbox, setMailboxScope, startConnect } from "../../lib/crm-email-client";
 import { ADMIN_TIME_ZONE } from "../../lib/i18n/config";
 import { dateTimeFormat } from "../../lib/i18n/format";
 import type { Translate } from "../../lib/i18n/types";
@@ -441,6 +441,8 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
     timeZone: ADMIN_TIME_ZONE,
   });
   const [confirm, setConfirm] = useState<CrmMailbox | null>(null);
+  /** ADR-032 D27: the mailbox whose personal / shared change waits for confirmation. */
+  const [scopeOf, setScopeOf] = useState<CrmMailbox | null>(null);
   const [approving, setApproving] = useState<string | null>(null);
   /** EMAIL-SETUP E2: the IMAP mailbox whose settings form is open. */
   const [editing, setEditing] = useState<string | null>(null);
@@ -461,6 +463,24 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
     }
     setConfirm(null);
     setDone(t("crmEmail.mailboxes.disconnected"));
+    router.refresh();
+  }
+
+  async function changeScope() {
+    if (!scopeOf) return;
+    setPending(true);
+    setError(null);
+    const res = await setMailboxScope(scopeOf.id, {
+      scope: scopeOf.scope === "SHARED" ? "PERSONAL" : "SHARED",
+      version: scopeOf.version,
+    });
+    setPending(false);
+    if (!res.ok) {
+      setError(res.message || t("crmEmail.mailboxes.scopeFailed"));
+      return;
+    }
+    setScopeOf(null);
+    setDone(t("crmEmail.mailboxes.scopeChanged"));
     router.refresh();
   }
 
@@ -508,7 +528,7 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
           <span>{done}</span>
         </FormMessage>
       ) : null}
-      {error && !confirm ? (
+      {error && !confirm && !scopeOf ? (
         <FormMessage key="error" kind="error">
           <span>{error}</span>
         </FormMessage>
@@ -535,6 +555,11 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                 <StatusPill tone={STATUS_TONE[m.status]}>
                   {t(`crmEmail.status.${m.status}`)}
                 </StatusPill>
+                <StatusPill key="scope" tone={m.scope === "SHARED" ? "amber" : "neutral"}>
+                  {m.scope === "SHARED"
+                    ? t("crmEmail.mailboxes.shared")
+                    : t("crmEmail.mailboxes.personal")}
+                </StatusPill>
                 {m.status !== "DISCONNECTED" ? (
                   <StatusPill key="send" tone={m.sendScope ? "petrol" : "neutral"}>
                     {m.sendScope
@@ -548,6 +573,23 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                       ? t("crmEmail.mailboxes.readSyncOn")
                       : t("crmEmail.mailboxes.readSyncOff")}
                   </StatusPill>
+                ) : null}
+                {m.canChangeScope ? (
+                  <button
+                    key="scope-change"
+                    type="button"
+                    data-testid="mailbox-scope-change"
+                    onClick={() => {
+                      setError(null);
+                      setDone(null);
+                      setScopeOf(m);
+                    }}
+                    className={buttonStyles.ghost}
+                  >
+                    {m.scope === "SHARED"
+                      ? t("crmEmail.mailboxes.makePersonal")
+                      : t("crmEmail.mailboxes.makeShared")}
+                  </button>
                 ) : null}
                 {m.canDisconnect ? (
                   <button
@@ -565,6 +607,11 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
                 ) : null}
               </div>
             </div>
+            <p key="scope-hint" className="mt-2 text-xs text-ink-3">
+              {m.scope === "SHARED"
+                ? t("crmEmail.mailboxes.sharedHint")
+                : t("crmEmail.mailboxes.personalHint")}
+            </p>
             {m.status === "CONNECTED" || m.status === "ERROR" ? (
               <SyncStatus key="sync" m={m} when={when} />
             ) : null}
@@ -695,6 +742,33 @@ export function MailboxList({ mailboxes }: { mailboxes: readonly CrmMailbox[] })
           error={error}
           onConfirm={() => void disconnect()}
           onCancel={() => setConfirm(null)}
+        />
+      ) : null}
+      {scopeOf ? (
+        <ConfirmDialog
+          title={
+            scopeOf.scope === "SHARED"
+              ? t("crmEmail.mailboxes.makePersonal")
+              : t("crmEmail.mailboxes.makeShared")
+          }
+          text={
+            scopeOf.scope === "SHARED"
+              ? t("crmEmail.mailboxes.makePersonalConfirm")
+              : t("crmEmail.mailboxes.makeSharedConfirm")
+          }
+          confirmLabel={
+            pending
+              ? t("crmEmail.mailboxes.scopeChanging")
+              : scopeOf.scope === "SHARED"
+                ? t("crmEmail.mailboxes.makePersonal")
+                : t("crmEmail.mailboxes.makeShared")
+          }
+          cancelLabel={t("crmEmail.common.cancel")}
+          danger={scopeOf.scope !== "SHARED"}
+          pending={pending}
+          error={error}
+          onConfirm={() => void changeScope()}
+          onCancel={() => setScopeOf(null)}
         />
       ) : null}
     </div>

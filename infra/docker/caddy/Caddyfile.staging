@@ -45,7 +45,7 @@
 }
 
 (staging) {
-	tls {$STAGING_EDGE_CERT_FILE:/certs/edge.crt} {$STAGING_EDGE_KEY_FILE:/certs/edge.key}
+	tls {$STAGING_EDGE_CERT_FILE} {$STAGING_EDGE_KEY_FILE}
 	header {
 		X-Robots-Tag "noindex, nofollow, noarchive"
 		Strict-Transport-Security "max-age=300"

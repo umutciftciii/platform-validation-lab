@@ -24,6 +24,7 @@ import {
   type CrmImapTestResponse,
   type CrmOAuthMailboxProvider,
   type CrmMailboxResponse,
+  type CrmMailboxScopeInput,
   type CrmPeopleListResponse,
   type CrmEmailHistoryDays,
 } from "@dream/contracts";
@@ -154,6 +155,14 @@ export const finishConnect = (body: { state: string; code?: string; error?: stri
 
 export const disconnectMailbox = (mailboxId: string) =>
   call<CrmMailboxResponse>("POST", `${ADMIN_CRM_EMAIL_API}/mailboxes/${enc(mailboxId)}/disconnect`);
+
+/** ADR-032 D27: personal or shared (email_admin:manage on the mailbox's site). */
+export const setMailboxScope = (mailboxId: string, body: CrmMailboxScopeInput) =>
+  call<CrmMailboxResponse>(
+    "POST",
+    `${ADMIN_CRM_EMAIL_API}/mailboxes/${enc(mailboxId)}/scope`,
+    body,
+  );
 
 export const addEmailLink = (messageId: string, body: CrmEmailLinkInput) =>
   call<CrmEmailLinksResponse>(

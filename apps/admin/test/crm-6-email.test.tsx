@@ -115,6 +115,9 @@ const mailbox = (over: Partial<CrmEmailOverviewResponse["mailboxes"][number]> = 
   connectedAt: AT,
   disconnectedAt: null,
   canDisconnect: true,
+  scope: "PERSONAL" as const,
+  canChangeScope: false,
+  version: 1,
   sendScope: true,
   readScope: false,
   server: null,
@@ -337,6 +340,28 @@ describe("CRM-6 the e-mail integration page", () => {
     expect(html(<CrmNav email />)).toContain('href="/crm/email"');
   });
 
+  it("ADR-032 D27: marks each mailbox personal or shared; only a manager gets the switch", async () => {
+    reads.set(ADMIN_CRM_EMAIL_API, {
+      ...OVERVIEW,
+      mailboxes: [
+        mailbox({ scope: "SHARED", canChangeScope: true }),
+        mailbox({ id: BOX2, address: "lab@dream.test", mine: false }),
+      ],
+    });
+    const out = html(await EmailSettingsPage());
+    expect(out).toContain(">Shared<");
+    expect(out).toContain(">Personal<");
+    expect(out).toContain("only its owner reads its e-mails");
+    expect(out.match(/data-testid="mailbox-scope-change"/g)?.length).toBe(1);
+    expect(out).toContain("Make personal");
+    expect(out).not.toContain("Make shared");
+    ui.locale = "tr";
+    const tr = html(await EmailSettingsPage(), "tr");
+    expect(tr).toContain(">Ortak<");
+    expect(tr).toContain(">Kişisel<");
+    expect(tr).toContain("Kişisel yap");
+  });
+
   it("says when synchronisation is not configured in the deployment", async () => {
     reads.set(ADMIN_CRM_EMAIL_API, { ...OVERVIEW, transport: "off", syncIntervalSeconds: 0 });
     const out = html(await EmailSettingsPage());
@@ -474,6 +499,11 @@ describe("CRM-6 browser client", () => {
       rule: "mailbox_taken",
       message: "Another staff member has already connected this mailbox on this site.",
     });
+    calls.length = 0;
+    await client.setMailboxScope(BOX2, { scope: "SHARED", version: 3 });
+    expect(calls[0]?.url).toBe(`${ADMIN_CRM_EMAIL_API}/mailboxes/${BOX2}/scope`);
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ scope: "SHARED", version: 3 });
     await client.removeEmailLink(MSG, LINK);
     expect(calls.at(-1)?.init.method).toBe("DELETE");
     expect(calls.at(-1)?.url).toBe(`${ADMIN_CRM_EMAIL_API}/messages/${MSG}/links/${LINK}`);

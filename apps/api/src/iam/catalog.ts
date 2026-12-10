@@ -426,12 +426,13 @@ export const PERMISSIONS: readonly PermissionDef[] = [
     customerData: true,
   }),
   // Status only (addresses, last sync, errors), never a message: not customer data, so a site
-  // admin administers the mailboxes of their site too.
+  // admin administers the mailboxes of their site too. ADR-032 D27: also whether a mailbox is
+  // personal (owner only) or a shared company mailbox; it never opens a message by itself.
   perm(
     "email_admin",
     "manage",
     "email_tracking",
-    "See and disconnect the site's connected mailboxes",
+    "See and disconnect the site's connected mailboxes and set them personal or shared",
     {
       sensitive: true,
     },

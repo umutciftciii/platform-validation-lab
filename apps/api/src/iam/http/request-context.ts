@@ -18,6 +18,12 @@ export interface RequestContext {
   userAgent: string | null;
   /** Only the cookies of this app (admin: session and challenge). */
   cookies: ReadonlyMap<string, string>;
+  /**
+   * The browser's Origin when it is one of this app's allowed origins (the CSRF list), else
+   * null. Tells which entry of the same app the caller uses (DP-519: a preview link opens on the
+   * matching site entry). Never a trust decision of its own.
+   */
+  origin?: string | null;
 }
 
 export interface RequestWithContext {

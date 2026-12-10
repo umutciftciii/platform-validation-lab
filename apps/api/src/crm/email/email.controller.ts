@@ -25,6 +25,8 @@
  *   POST   /api/v1/admin/crm/email/imap/connect                 settings → mailbox (checked first)
  *   DP-391 (ADR-032 D24):
  *   POST   /api/v1/admin/crm/email/messages/:id/read            opened: the caller's copies are read
+ *   ADR-032 D27 (P0 CRM EMAIL PRIVACY):
+ *   POST   /api/v1/admin/crm/email/mailboxes/:id/scope          { scope, version } personal | shared
  */
 import {
   Body,
@@ -119,6 +121,17 @@ export class AdminCrmEmailController {
   @HttpCode(200)
   disconnect(@Ctx() ctx: RequestContext, @Param("id") id: string): Promise<CrmMailboxResponse> {
     return this.email.disconnect(ctx, id);
+  }
+
+  /** ADR-032 D27: personal or shared (email_admin:manage on the mailbox's site, step-up). */
+  @Post("email/mailboxes/:id/scope")
+  @HttpCode(200)
+  setScope(
+    @Ctx() ctx: RequestContext,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<CrmMailboxResponse> {
+    return this.email.setScope(ctx, id, body);
   }
 
   @Get("email/review")

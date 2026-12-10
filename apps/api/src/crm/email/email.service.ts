@@ -50,6 +50,7 @@ import {
   CrmEmailConnectInputSchema,
   CrmEmailLinkInputSchema,
   CrmEmailReadInputSchema,
+  CrmMailboxScopeInputSchema,
   CrmMailboxServerSchema,
   UuidSchema,
   type CrmEmailCallbackResponse,
@@ -91,6 +92,7 @@ import {
   sqlMailboxGrant,
   sqlMailboxGrantRead,
   sqlMailboxDisconnect,
+  sqlMailboxSetScope,
   sqlOauthStart,
   sqlMailboxHistoryWindow,
   sqlMessageSetRead,
@@ -197,6 +199,9 @@ const invalid = (path: string, rule = "invalid") =>
 const MAILBOX_SELECT = {
   id: true,
   siteId: true,
+  // ADR-032 D27: personal or shared, and the optimistic lock of its change.
+  scope: true,
+  version: true,
   provider: true,
   address: true,
   ownerUserId: true,
@@ -523,6 +528,9 @@ export class CrmEmailService {
         disconnectedAt: r.disconnectedAt?.toISOString() ?? null,
         canDisconnect:
           r.status !== "DISCONNECTED" && ((mine && connect.has(r.siteId)) || manage.has(r.siteId)),
+        scope: r.scope,
+        canChangeScope: manage.has(r.siteId),
+        version: r.version,
         sendScope: r.sendScope,
         // DP-392: IMAP needs no consent for the read state (its password covers it).
         readScope: r.provider === "IMAP" || r.readScope,
@@ -980,6 +988,46 @@ export class CrmEmailService {
       permission: current.mine ? MAILBOX_CONNECT : MAILBOX_MANAGE,
       metadata: { provider: gone.provider, ownMailbox: current.mine, revokedAtProvider: revoked },
     });
+    const [mailbox] = await this.mailboxes(access, { id });
+    if (!mailbox) throw new ApiError("NOT_FOUND");
+    return { mailbox };
+  }
+
+  /**
+   * ADR-032 D27 (P0 CRM EMAIL PRIVACY): personal or shared. Only email_admin:manage on the
+   * mailbox's site (sensitive: fresh step-up), never the owner alone — sharing a mailbox with the
+   * site's readers is a company decision. Audited with the old and new scope.
+   */
+  async setScope(ctx: RequestContext, rawId: string, body: unknown): Promise<CrmMailboxResponse> {
+    const access = await this.access.begin(ctx);
+    await this.anyAccess(access);
+    const id = this.people.id(rawId);
+    const input = parseBody(CrmMailboxScopeInputSchema, body);
+    const [current] = await this.mailboxes(access, { id });
+    if (!current) {
+      await access.denied(MAILBOX_MANAGE, { type: "crm_mailbox", id }, "not_found_or_other_site");
+      throw new ApiError("NOT_FOUND");
+    }
+    await access.require(
+      MAILBOX_MANAGE,
+      { scope: "site", siteId: current.siteId },
+      { type: "crm_mailbox", id },
+    );
+    const result = await access.staffData((tx) =>
+      sqlMailboxSetScope(tx, id, input.scope, input.version),
+    );
+    if (result.outcome === "refused") throw new ApiError("NOT_FOUND");
+    if (result.outcome === "stale") throw conflict("stale_version", "version");
+    if (result.outcome === "changed") {
+      await access.audit(access.db({ siteIds: [current.siteId], includePlatform: false }), {
+        action: "email.mailbox_scope_changed",
+        resourceType: "crm_mailbox",
+        resourceId: id,
+        siteId: current.siteId,
+        permission: MAILBOX_MANAGE,
+        metadata: { from: result.oldScope, to: input.scope, ownMailbox: current.mine },
+      });
+    }
     const [mailbox] = await this.mailboxes(access, { id });
     if (!mailbox) throw new ApiError("NOT_FOUND");
     return { mailbox };

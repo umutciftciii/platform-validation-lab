@@ -592,6 +592,8 @@ describe("DP-103: what can step around row-level security", () => {
       // EMAIL-SETUP E3 (ADR-032 D23): the history period of one's own mailbox before its first
       // run (staff session).
       { f: "email_mailbox_history_window", owner: "dp_owner", lead: false },
+      // ADR-032 D27: personal or shared, email_admin:manage on the site only.
+      { f: "email_mailbox_set_scope", owner: "dp_owner", lead: false },
       // DP-391 (ADR-032 D24): the caller's own received copies become read (no longer the API's).
       { f: "email_message_mark_read", owner: "dp_owner", lead: false },
       // DP-392: one copy (one of the caller's own mailboxes) read or unread, queued for the

@@ -58,7 +58,7 @@ import {
   type CmsSite,
   contentLinkPaths,
 } from "@dream/contracts";
-import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
+import { API_CONFIG, previewOriginFor, type ApiConfig } from "../iam/http/api-config.js";
 import type { SiteScopedClient } from "../iam/site-scope.js";
 import { ApiError, parseBody } from "../iam/http/api-error.js";
 import { Clock } from "../iam/http/clock.js";
@@ -851,7 +851,8 @@ export class CmsService {
     await assertLocaleEnabled(db, row.siteId, row.locale);
     const site = await CmsService.site(a, row.siteId);
     const app = site.key === "BV" ? "WEB_BV" : "WEB_CORPORATE";
-    const origin = [...this.config.allowedOrigins[app]][0];
+    // DP-519: the site entry that matches the admin entry the caller uses (tailnet or internet).
+    const origin = previewOriginFor(this.config, app, ctx.origin);
     if (!origin) throw new ApiError("CONFLICT_STATE", [{ path: "site", rule: "no_public_origin" }]);
     const { token, expiresAt } = issuePreviewToken(
       this.config.secrets.hmacKey,

@@ -249,6 +249,9 @@ services:
       DP_ALLOWED_ORIGINS_ADMIN: https://${STAGING_HOST}:${STAGING_PORT_ADMIN:-8445},https://localhost:${STAGING_LOCAL_PORT_ADMIN:-18445},https://${STAGING_HOST}:10000
       DP_ALLOWED_ORIGINS_WEB_BV: https://${STAGING_HOST}:${STAGING_PORT_BV:-8443},https://localhost:${STAGING_LOCAL_PORT_BV:-18443},https://${STAGING_HOST}
       DP_ALLOWED_ORIGINS_WEB_CORPORATE: https://${STAGING_HOST}:${STAGING_PORT_CORPORATE:-8444},https://localhost:${STAGING_LOCAL_PORT_CORPORATE:-18444}
+      # DP-519: a preview link asked for on the internet admin entry (DP-517, :10000) opens on the
+      # internet BV entry; the tailnet admin keeps the tailnet BV origin (the first one above).
+      DP_PREVIEW_ORIGINS_WEB_BV: https://${STAGING_HOST}:10000=https://${STAGING_HOST}
       DP_ADMIN_BASE_URL: https://${STAGING_HOST}:${STAGING_PORT_ADMIN:-8445}
       # Mail: Mailpit over STARTTLS. Never a real provider in this file (MAIL-1 / DP-224).
       DP_MAIL_TRANSPORT: smtp
@@ -439,8 +442,11 @@ services:
     cpus: 0.5
     environment:
       STAGING_HOST: ${STAGING_HOST}
-      STAGING_EDGE_CERT_FILE: ${STAGING_EDGE_CERT_FILE:-/certs/edge.crt}
-      STAGING_EDGE_KEY_FILE: ${STAGING_EDGE_KEY_FILE:-/certs/edge.key}
+      # DP-520: no default. staging.sh (load_env) names the certificate on every call; a bare
+      # `docker compose` without it fails instead of silently serving the staging CA (DP-517 root
+      # cause: a recreate outside staging.sh fell back to /certs/edge.crt on the internet ports).
+      STAGING_EDGE_CERT_FILE: ${STAGING_EDGE_CERT_FILE:?staging.sh load_env selects the edge certificate}
+      STAGING_EDGE_KEY_FILE: ${STAGING_EDGE_KEY_FILE:?staging.sh load_env selects the edge certificate}
     ports:
       - "127.0.0.1:${STAGING_LOCAL_PORT_BV:-18443}:8443"
       - "127.0.0.1:${STAGING_LOCAL_PORT_CORPORATE:-18444}:8444"

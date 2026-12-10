@@ -330,6 +330,14 @@ export const CrmMailboxSyncSchema = z.strictObject({
 });
 export type CrmMailboxSync = z.infer<typeof CrmMailboxSyncSchema>;
 
+/**
+ * P0 CRM EMAIL PRIVACY (ADR-032 D27): PERSONAL — only the owner reads its messages, linked or not
+ * (linking is not access); SHARED — a company mailbox: its linked messages are readable by staff
+ * with email:read and crm:read on the site. Set by email_admin:manage only.
+ */
+export const CrmMailboxScopeSchema = z.enum(["PERSONAL", "SHARED"]);
+export type CrmMailboxScope = z.infer<typeof CrmMailboxScopeSchema>;
+
 export const CrmMailboxSchema = z.strictObject({
   id: UuidSchema,
   siteId: UuidSchema,
@@ -352,6 +360,12 @@ export const CrmMailboxSchema = z.strictObject({
   disconnectedAt: IsoDate.nullable(),
   /** The caller may disconnect it (owner, or email_admin:manage on its site). */
   canDisconnect: z.boolean(),
+  /** ADR-032 D27: personal (owner only) or shared (linked messages for the site's readers). */
+  scope: CrmMailboxScopeSchema,
+  /** ADR-032 D27: the caller may change the scope (email_admin:manage on its site). */
+  canChangeScope: z.boolean(),
+  /** Optimistic lock of the scope change (0 for a mailbox never changed). */
+  version: z.number().int().nonnegative(),
   /** CRM R3: the last consent granted sending (else the owner approves again to send). */
   sendScope: z.boolean(),
   /**
@@ -491,6 +505,13 @@ export const CrmImapConnectResponseSchema = z.strictObject({
 export type CrmImapConnectResponse = z.infer<typeof CrmImapConnectResponseSchema>;
 
 export const CrmMailboxResponseSchema = z.strictObject({ mailbox: CrmMailboxSchema });
+
+/** ADR-032 D27: `POST /api/v1/admin/crm/email/mailboxes/:id/scope` (email_admin:manage). */
+export const CrmMailboxScopeInputSchema = z.strictObject({
+  scope: CrmMailboxScopeSchema,
+  version: z.number().int().nonnegative(),
+});
+export type CrmMailboxScopeInput = z.infer<typeof CrmMailboxScopeInputSchema>;
 export type CrmMailboxResponse = z.infer<typeof CrmMailboxResponseSchema>;
 
 export const CrmEmailAttachmentSchema = z.strictObject({
