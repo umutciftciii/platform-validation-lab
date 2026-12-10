@@ -392,6 +392,11 @@ services:
   # from the host; refuses to start without DP_GATE_PASSWORD_SCRYPT (only the hash, .env.staging).
   # Started and stopped with the Funnel by `staging.sh external on|off`; while it is down the
   # gated ports answer 502. Sessions live in its memory only.
+  # DP-535 memory: idle ≈18 MiB; one scrypt check +33 MiB; checks run one at a time off the event
+  # loop (DP_GATE_VERIFY_CONCURRENCY 1, queue 32, then 503), so 1–20 logins at once peaked at
+  # 52 MiB. 128m keeps room for an operator's `docker exec` and V8 growth. The health check is a
+  # bash /dev/tcp probe, not a second Node process (≈16–30 MiB each, piling up while a login held
+  # the event loop: the cause of the exit-137 OOMs at 96m).
   gate:
     image: ${DP_STAGING_IMAGE}
     pull_policy: never
@@ -404,13 +409,15 @@ services:
     networks: [staging]
     working_dir: /gate
     command: ["node", "/gate/gate.mjs"]
-    mem_limit: 96m
-    memswap_limit: 96m
+    mem_limit: 128m
+    memswap_limit: 128m
     cpus: 0.25
     environment:
       NODE_ENV: production
       NODE_OPTIONS: --max-old-space-size=48
       DP_GATE_PORT: "8080"
+      DP_GATE_VERIFY_CONCURRENCY: "1"
+      DP_GATE_VERIFY_QUEUE: "32"
       DP_GATE_PASSWORD_SCRYPT: ${DP_GATE_PASSWORD_SCRYPT:-}
       DP_GATE_SESSION_HOURS: ${DP_GATE_SESSION_HOURS:-12}
     volumes:
@@ -418,9 +425,9 @@ services:
     healthcheck:
       test:
         - CMD
-        - node
-        - -e
-        - "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"
       interval: 10s
       timeout: 5s
       retries: 5
