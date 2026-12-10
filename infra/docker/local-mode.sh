@@ -9,6 +9,8 @@
 # Backups: one directory per backup under DP_BACKUP_DIR (default: ../dream-petroleum-backups next
 # to the repo), mode 700: pg_dump -Fc, roles without passwords, the applied migrations, a tar of
 # the media volume, SHA256SUMS and a manifest. Nothing here restores, removes or prunes data.
+# Mailbox data is never backed up (ADR-032 D28, same rule as staging.sh): the rows of the mailbox
+# tables are left out of the dump, their structure stays; mail-excluded.tsv records their live counts.
 
 # DP_LOCAL_IMAGE_REPO is read by compose.local.yaml too; only the isolated fixture overrides it.
 LOCAL_REPO="${DP_LOCAL_IMAGE_REPO:-dream-petroleum-platform-local}"
@@ -23,6 +25,9 @@ PG_IMAGE="postgres:17.11-alpine"
 DEV_MEDIA_VOLUME="${PROJECT}_dev-media"
 # CRM-EMAIL-UX (ADR-032 D26): the DEV e-mail key file (keys set up or rotated in the panel).
 DEV_EMAIL_KEYRING_VOLUME="${PROJECT}_email-keyring-dev"
+# ADR-032 D28: tables whose rows never go into a backup (messages, sightings, CRM e-mail links,
+# outbound mail, OAuth states, mailboxes with their tokens). Same list as staging.sh.
+BACKUP_MAIL_TABLES=(CrmEmailMessage CrmEmailMailboxMessage CrmEmailLink CrmEmailOutbound CrmMailboxOAuthState CrmMailbox)
 # Services the local mode recreates on a promotion; postgres and admin-tls keep running.
 LOCAL_APP_SERVICES=(migrate api web-bv web-corporate admin)
 # Services stopped on a safe stop: everything that serves requests. Postgres stays up (data intact,
@@ -108,16 +113,28 @@ migration_diff() {
 # Prints the backup directory on stdout. Fails (and leaves the partial directory for inspection)
 # if any part is empty or unreadable.
 backup_dev_data() {
-  local label="$1" dir n_media sum
+  local label="$1" dir n_media sum t
+  case "${DP_BACKUP_MAIL:-none}" in
+    none) ;;
+    *) die "backup: DP_BACKUP_MAIL=${DP_BACKUP_MAIL} is not supported (mailbox data is never backed up; ADR-032 D28)" ;;
+  esac
   pg_running_dev || die "the DEV database is not running in $PG_CONTAINER; no backup taken"
+  local exclude=()
+  for t in "${BACKUP_MAIL_TABLES[@]}"; do exclude+=("--exclude-table-data=public.\"$t\""); done
   mkdir -p "$BACKUP_ROOT"
   dir="$BACKUP_ROOT/LOCAL-$(utc_stamp)-$label"
   mkdir -m 700 "$dir" || die "could not create $dir"
   info "backup: $dir"
   # DP-297: UNLOGGED tables (the AI's encrypted 15-minute texts, "AiTransient") hold no data worth
   # keeping and must not be in a backup: their structure is dumped, their rows are not.
-  docker exec "$PG_CONTAINER" sh -c 'pg_dump --no-password --no-unlogged-table-data -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' >"$dir/db.dump" ||
-    die "pg_dump failed; see $dir"
+  # ADR-032 D28: no mailbox rows (see BACKUP_MAIL_TABLES); their live counts, numbers only.
+  docker exec "$PG_CONTAINER" sh -c 'pg_dump --no-password --no-unlogged-table-data -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc "$@"' \
+    sh "${exclude[@]}" >"$dir/db.dump" || die "pg_dump failed; see $dir"
+  for t in "${BACKUP_MAIL_TABLES[@]}"; do
+    printf 'public.%s|%s\n' "$t" "$(docker exec "$PG_CONTAINER" sh -c \
+      'psql -X -q -tA -v ON_ERROR_STOP=1 --no-password -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM public.\"$1\""' \
+      sh "$t")" || die "could not count $t; see $dir"
+  done >"$dir/mail-excluded.tsv"
   docker exec "$PG_CONTAINER" sh -c 'pg_dumpall --no-password -U "$POSTGRES_USER" --globals-only --no-role-passwords' >"$dir/roles.sql" ||
     die "pg_dumpall --globals-only failed; see $dir"
   applied_migrations >"$dir/migrations.txt" || die "could not read the applied migrations; see $dir"
@@ -142,12 +159,13 @@ backup_dev_data() {
     keyring_files="email-keyring.tar"
   fi
   sum="$(sha256_tool)"
-  (cd "$dir" && $sum db.dump roles.sql migrations.txt media.tar $keyring_files >SHA256SUMS)
+  (cd "$dir" && $sum db.dump roles.sql migrations.txt media.tar mail-excluded.tsv $keyring_files >SHA256SUMS)
   {
     echo "label: $label"
     echo "created: $(utc_stamp)"
     echo "database: DEV (volume ${PROJECT}_postgres-data-dev), pg_dump -Fc, $(wc -c <"$dir/db.dump" | tr -d ' ') bytes"
     echo "applied migrations: $(wc -l <"$dir/migrations.txt" | tr -d ' ')"
+    echo "mail data: excluded (ADR-032 D28); live row counts in mail-excluded.tsv"
     echo "media: volume $DEV_MEDIA_VOLUME, $n_media files, $(wc -c <"$dir/media.tar" | tr -d ' ') bytes"
     echo "e-mail key file: ${keyring_files:-none (volume $DEV_EMAIL_KEYRING_VOLUME does not exist)}"
     echo "running image: $(image_sha "$LOCAL_REPO:current")"
