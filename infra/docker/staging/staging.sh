@@ -6,7 +6,7 @@
 #   staging.sh init --host <tailnet name> [--tailnet-ip <ip>]   secrets file (once) + directories
 #   staging.sh certs                                           staging CA + service certificates
 #   staging.sh deploy <image> [--label <text>]                 the safe deploy order (below)
-#   staging.sh backup <label>                                  database dump + media archive
+#   staging.sh backup <label>                                  database dump + media archive (no mailbox data)
 #   staging.sh restore-verify <backup dir>                     restore into a throwaway DB, compare
 #   staging.sh smoke                                           HTTP smoke over the edge (TLS verified)
 #   staging.sh fail-closed                                     API refuses to start without TLS/S3/https/…
@@ -188,18 +188,40 @@ migration_count() {
   psql_q -c "SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL" 2>/dev/null || echo 0
 }
 
+# BACKUP PRIVACY (owner decision 2026-12-10, ADR-032 D28): mailbox data is a copy of the mail
+# provider's mailbox and is NOT backed up by default: messages, mailbox sightings, CRM e-mail links,
+# CRM outbound mail, OAuth states and the mailboxes themselves (their tokens). The schema of these
+# tables stays in the dump; their rows do not. After a restore, mailboxes are connected again by
+# their owners (interactive OAuth) and re-synchronise from the provider. Notifications that point
+# at a message hold ids only. DP_BACKUP_MAIL=shared-only is reserved for the shared-mailbox policy
+# (docs/ops/staging-runbook.md §6.1) and refused while it is not implemented.
+BACKUP_MAIL_TABLES=(CrmEmailMessage CrmEmailMailboxMessage CrmEmailLink CrmEmailOutbound CrmMailboxOAuthState CrmMailbox)
+
 cmd_backup() {
   load_env
-  local label="${1:?backup <label>}" ts dir
+  local label="${1:?backup <label>}" ts dir t
+  case "${DP_BACKUP_MAIL:-none}" in
+    none) ;;
+    *) die "backup: DP_BACKUP_MAIL=${DP_BACKUP_MAIL} is not supported (mailbox data is never backed up; see runbook §6.1)" ;;
+  esac
   ts="$(date -u +%Y%m%dT%H%M%SZ)"; dir="$STG_HOME/backups/$ts-${label//[^A-Za-z0-9._-]/-}"
   umask 077; mkdir -p "$dir"
-  docker exec dream-staging-postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z 6 > "$dir/db.dump"
-  # Exact row counts of every table at dump time (the restore check compares against these).
-  psql_q > "$dir/counts.tsv" <<'SQL'
+  local exclude=()
+  for t in "${BACKUP_MAIL_TABLES[@]}"; do exclude+=("--exclude-table-data=public.\"$t\""); done
+  docker exec dream-staging-postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z 6 "${exclude[@]}" > "$dir/db.dump"
+  # Exact row counts of every table at dump time (the restore check compares against these). The
+  # mailbox tables are expected empty after a restore: their live counts go to mail-excluded.tsv
+  # (numbers only) and counts.tsv records 0 for them.
+  local live
+  live="$(psql_q <<'SQL'
 SELECT format('SELECT %L, count(*) FROM %I.%I', n.nspname || '.' || c.relname, n.nspname, c.relname)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r','p') AND n.nspname = 'public' ORDER BY 1 \gexec
 SQL
+)"
+  local split='BEGIN { n = split(tables, a, " "); for (i = 1; i <= n; i++) m["public." a[i]] = 1 }'
+  printf '%s\n' "$live" | awk -F'|' -v tables="${BACKUP_MAIL_TABLES[*]}" "$split"' ($1 in m)' > "$dir/mail-excluded.tsv"
+  printf '%s\n' "$live" | awk -F'|' -v tables="${BACKUP_MAIL_TABLES[*]}" "$split"' ($1 in m) { print $1 "|0"; next } { print }' > "$dir/counts.tsv"
   psql_q -c "SELECT rolname FROM pg_roles WHERE rolname LIKE 'dp\_%' ORDER BY 1" > "$dir/roles.txt"
   docker run --rm --network none -v "${PROJECT}_minio-data:/data:ro" -v "$dir:/out" "$PG_IMAGE" \
     sh -c 'tar -C /data -czf /out/media.tar.gz . && chown '"$(id -u):$(id -g)"' /out/media.tar.gz'
@@ -212,8 +234,8 @@ SQL
       sh -c 'tar -C /keyring -cf /out/email-keyring.tar . && chmod 600 /out/email-keyring.tar && chown '"$(id -u):$(id -g)"' /out/email-keyring.tar'
     keyring_files="email-keyring.tar"
   fi
-  (cd "$dir" && shasum -a 256 db.dump media.tar.gz counts.tsv roles.txt $keyring_files > SHA256SUMS)
-  printf '{"label":"%s","at":"%s","image":"%s","migrations":%s,"tables":%s}\n' "$label" "$ts" \
+  (cd "$dir" && shasum -a 256 db.dump media.tar.gz counts.tsv roles.txt mail-excluded.tsv $keyring_files > SHA256SUMS)
+  printf '{"label":"%s","at":"%s","image":"%s","migrations":%s,"tables":%s,"mailData":"excluded"}\n' "$label" "$ts" \
     "$DP_STAGING_IMAGE" "$(migration_count)" "$(wc -l < "$dir/counts.tsv" | tr -d ' ')" > "$dir/manifest.json"
   log "backup: $dir ($(du -sh "$dir" | cut -f1))"
   printf '%s\n' "$dir"
