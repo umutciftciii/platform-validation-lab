@@ -221,6 +221,129 @@ body {
   color: rgb(163 178 193 / 0.8);
 }
 
+/* Flow hero: phones, tablets and short screens (DP-533) --------------------- */
+
+/* Which hero the page shows before any script runs. The same breakpoints are in
+   components/ui/hero-layout.ts; hero-layout.test.mts keeps the two in step. */
+@media (min-width: 900px) and (min-height: 660px) {
+  .hero-flow-only {
+    display: none;
+  }
+}
+
+@media (max-width: 899.98px), (max-height: 659.98px) {
+  .hero-wide-only {
+    display: none;
+  }
+}
+
+/* An ordinary block: no sticky frame and no viewport-height sizing, so the Safari
+   toolbar growing or shrinking moves nothing, and the next section starts right
+   after the call to action. */
+.hero-flow {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: calc(72px + 2.25rem) 1.25rem 3.5rem;
+  background: var(--color-ink);
+  text-align: center;
+}
+
+.hero-flow-glow {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: 48rem;
+}
+
+.hero-flow-brand {
+  font-size: min(13vw, 4.5rem);
+  line-height: 0.98;
+}
+
+/* "ICCSYN" and "BASE OILS" each on a line of their own, never broken further. */
+.hero-flow-line {
+  display: block;
+  white-space: nowrap;
+}
+
+.hero-flow-tagline {
+  margin-top: 0.9rem;
+  font-size: clamp(1.15rem, 4.6vw, 1.6rem);
+}
+
+.hero-flow-vessel {
+  position: relative;
+  width: min(84vw, 440px);
+  aspect-ratio: 1;
+  margin: 1.25rem auto 0;
+}
+
+/* A phone on its side: a smaller image, so the cards are not a whole screen away.
+   Orientation, not height, so the Safari toolbar can never switch it. */
+@media (orientation: landscape) {
+  .hero-flow-vessel {
+    width: min(84vw, 300px);
+  }
+}
+
+.hero-flow-cards {
+  display: grid;
+  gap: 1rem;
+  max-width: 34rem;
+  margin: 1.5rem auto 0;
+  padding: 0;
+  text-align: left;
+}
+
+@media (min-width: 600px) {
+  .hero-flow-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 52rem;
+  }
+}
+
+.hero-flow-card {
+  min-width: 0;
+  list-style: none;
+}
+
+/* The short-screen card shape above is for the sticky scene. In the flow hero a card
+   keeps its shape whatever the screen's height: on an iPhone the Safari toolbar moves
+   the viewport across 660 px, and the cards must not resize when it does. */
+.hero-flow .glass-plate {
+  aspect-ratio: 3 / 2;
+  padding-top: 30%;
+}
+
+.hero-flow .plate-text {
+  padding-top: 2.6rem;
+}
+
+.hero-flow-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+
+/* Reveal: each card below the fold fades up once as it arrives. Nothing listens to
+   scroll. data-reveal stays false on the server, with reduced motion and without
+   script, so the cards are then simply there. */
+.hero-flow[data-reveal="true"] .hero-flow-card {
+  transition:
+    opacity 600ms ease-out,
+    transform 800ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (scripting: enabled) {
+  .hero-flow[data-reveal="true"] .hero-flow-card[data-visible="false"] {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
 /* Keyboard ----------------------------------------------------------------- */
 
 .glass-plate:focus-visible,
