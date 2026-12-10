@@ -13,12 +13,17 @@
 //     it gets from the PROXY protocol header of the Funnel forwarder) and for all clients together.
 //   - Fail closed: no hash, a bad hash or a short session lifetime → the gate does not start, and
 //     the edge answers 502 for the gated ports while the gate is down.
+//   - Memory (DP-535): one scrypt check needs 128·N·r = 32 MiB. Checks run off the event loop
+//     (async scrypt) through a bounded FIFO queue, by default one at a time, so the gate's memory
+//     stays flat however many logins arrive together and session checks of the visitors already
+//     inside are never held up by a login. A full queue answers 503 (not a failure). The rate limit
+//     is decided when a queued attempt's turn comes, so attempts queued together cannot overshoot it.
 //
 // No dependencies (node: modules only); runs with the app image's Node (compose service "gate").
 //   node gate.mjs                 serve (port DP_GATE_PORT, default 8080)
 //   node gate.mjs hash            read a password on stdin, print its DP_GATE_PASSWORD_SCRYPT value
 import { createServer } from "node:http";
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 export const COOKIE = "__Host-dp_gate";
@@ -44,13 +49,51 @@ export function parseHash(value) {
 }
 
 function verifyPassword(parsed, password) {
-  const got = scryptSync(String(password ?? ""), parsed.salt, parsed.hash.length, {
-    N: parsed.N,
-    r: parsed.r,
-    p: parsed.p,
-    maxmem: 128 * parsed.N * parsed.r * 2,
+  return new Promise((resolve, reject) => {
+    scrypt(
+      String(password ?? ""),
+      parsed.salt,
+      parsed.hash.length,
+      { N: parsed.N, r: parsed.r, p: parsed.p, maxmem: 128 * parsed.N * parsed.r * 2 },
+      (error, got) => (error ? reject(error) : resolve(timingSafeEqual(got, parsed.hash))),
+    );
   });
-  return timingSafeEqual(got, parsed.hash);
+}
+
+/**
+ * DP-535: at most `concurrency` tasks at a time, at most `queue` more waiting (FIFO). `run` returns
+ * the task's promise, or null when the queue is full (nothing is started then).
+ */
+export function createLimiter({ concurrency = 1, queue = 32 } = {}) {
+  if (!(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 4))
+    throw new Error("DP_GATE_VERIFY_CONCURRENCY must be 1–4");
+  if (!(Number.isInteger(queue) && queue >= 0 && queue <= 256))
+    throw new Error("DP_GATE_VERIFY_QUEUE must be 0–256");
+  let active = 0;
+  const waiting = [];
+  const next = () => {
+    while (active < concurrency && waiting.length) {
+      const { task, resolve, reject } = waiting.shift();
+      active++;
+      Promise.resolve()
+        .then(task)
+        .then(resolve, reject)
+        .finally(() => {
+          active--;
+          next();
+        });
+    }
+  };
+  return {
+    run(task) {
+      if (active >= concurrency && waiting.length >= queue) return null;
+      return new Promise((resolve, reject) => {
+        waiting.push({ task, resolve, reject });
+        next();
+      });
+    },
+    stats: () => ({ active, waiting: waiting.length }),
+  };
 }
 
 /** A same-site path to return to after login; anything else becomes "/". */
@@ -94,6 +137,10 @@ export function createGate(options) {
     windowMs: options.windowMs ?? 15 * 60_000,
     maxSessions: options.maxSessions ?? 500,
   };
+  const verifier = createLimiter({
+    concurrency: Number(options.verifyConcurrency ?? 1),
+    queue: Number(options.verifyQueue ?? 32),
+  });
   const sessions = new Map(); // id -> expiresAt
   const failures = new Map(); // client -> [timestamps]
   let globalFailures = [];
@@ -160,6 +207,20 @@ ${kind === "ok" && message ? `<p class="ok">${esc(message)}</p>` : ""}
 <button type="submit">Giriş / Enter</button>
 ${kind === "err" && message ? `<p class="err">${esc(message)}</p>` : ""}
 </form>`,
+    );
+
+  const tooMany = (res) =>
+    send(
+      res,
+      429,
+      {
+        "Content-Type": "text/html; charset=utf-8",
+        "Retry-After": String(Math.ceil(limits.windowMs / 1000)),
+      },
+      loginPage(
+        "/",
+        "Çok fazla hatalı deneme; lütfen daha sonra tekrar deneyin. Too many attempts; try again later.",
+      ),
     );
 
   /**
@@ -256,22 +317,44 @@ ${kind === "err" && message ? `<p class="err">${esc(message)}</p>` : ""}
       if (locked(client)) {
         req.resume();
         log({ event: "gate.login.locked", client, global: globalFailures.length });
-        return send(
-          res,
-          429,
-          {
-            "Content-Type": "text/html; charset=utf-8",
-            "Retry-After": String(Math.ceil(limits.windowMs / 1000)),
-          },
-          loginPage(
-            "/",
-            "Çok fazla hatalı deneme; lütfen daha sonra tekrar deneyin. Too many attempts; try again later.",
-          ),
-        );
+        return tooMany(res);
       }
       const form = await readForm(req);
       const next = safeNext(form?.get("next"));
-      if (form && verifyPassword(parsed, form.get("password"))) {
+      // The lock is decided again when this attempt's turn comes, and a failure is recorded
+      // before the next attempt's turn: attempts queued together (one at a time by default)
+      // cannot overshoot the limit. A locked attempt costs no scrypt.
+      const recordFailure = () => {
+        const t = now();
+        failures.set(client, [...(failures.get(client) ?? []), t]);
+        globalFailures.push(t);
+        return "failed";
+      };
+      const outcome = form
+        ? verifier.run(async () => {
+            if (locked(client)) return "locked";
+            const ok = await verifyPassword(parsed, form.get("password"));
+            return ok ? "ok" : recordFailure();
+          })
+        : Promise.resolve(recordFailure());
+      if (outcome === null) {
+        log({ event: "gate.login.busy", client, ...verifier.stats() });
+        return send(
+          res,
+          503,
+          { "Content-Type": "text/html; charset=utf-8", "Retry-After": "5" },
+          loginPage(
+            next,
+            "Sistem meşgul; birkaç saniye sonra tekrar deneyin. Busy; try again shortly.",
+          ),
+        );
+      }
+      const result = await outcome;
+      if (result === "locked") {
+        log({ event: "gate.login.locked", client, global: globalFailures.length });
+        return tooMany(res);
+      }
+      if (result === "ok") {
         if (sessions.size >= limits.maxSessions) {
           // Oldest first (Map keeps insertion order).
           sessions.delete(sessions.keys().next().value);
@@ -285,9 +368,6 @@ ${kind === "err" && message ? `<p class="err">${esc(message)}</p>` : ""}
           "Set-Cookie": `${COOKIE}=${id}; Path=/; Max-Age=${Math.floor(ttlMs / 1000)}; Secure; HttpOnly; SameSite=Lax`,
         });
       }
-      const t = now();
-      failures.set(client, [...(failures.get(client) ?? []), t]);
-      globalFailures.push(t);
       log({
         event: "gate.login.failed",
         client,
@@ -336,6 +416,7 @@ ${kind === "err" && message ? `<p class="err">${esc(message)}</p>` : ""}
       });
     },
     sessionCount: () => sessions.size,
+    verifyStats: () => verifier.stats(),
   };
 }
 
@@ -355,6 +436,8 @@ async function main() {
   const gate = createGate({
     passwordHash: process.env.DP_GATE_PASSWORD_SCRYPT,
     sessionHours: process.env.DP_GATE_SESSION_HOURS || 12,
+    verifyConcurrency: process.env.DP_GATE_VERIFY_CONCURRENCY || 1,
+    verifyQueue: process.env.DP_GATE_VERIFY_QUEUE || 32,
   });
   const port = Number(process.env.DP_GATE_PORT || 8080);
   const server = createServer(gate.handler);

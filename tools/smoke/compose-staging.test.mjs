@@ -284,6 +284,14 @@ test("DP-517: only BV and admin get a gated port, the gate fails closed, Funnel 
   assert.match(gate, /DP_GATE_PASSWORD_SCRYPT: \$\{DP_GATE_PASSWORD_SCRYPT:-\}/);
   assert.doesNotMatch(gate, /^\s{4}ports:/m);
   assert.match(gate, /- \.\/staging\/gate:\/gate:ro/);
+  // DP-535: measured limit, one scrypt check at a time, and no Node process for the health check
+  // (each one cost 16–30 MiB inside the gate's limit and caused the exit-137 OOMs at 96m).
+  assert.match(gate, /mem_limit: 128m/);
+  assert.match(gate, /DP_GATE_VERIFY_CONCURRENCY: "1"/);
+  assert.match(gate, /DP_GATE_VERIFY_QUEUE: "\d+"/);
+  const health = /healthcheck:\s*\n\s*test:([\s\S]*?)\n\s*interval:/.exec(gate)?.[1] ?? "";
+  assert.match(health, /- bash\s*\n\s*- -c\s*\n\s*- ".*\/dev\/tcp\/127\.0\.0\.1\/8080.*\/healthz/);
+  assert.doesNotMatch(health, /node/);
 
   const api = body("api");
   const line = (v) => api.split("\n").find((l) => l.includes(`${v}:`)) ?? "";
