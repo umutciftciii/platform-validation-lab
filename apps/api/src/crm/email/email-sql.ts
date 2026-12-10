@@ -150,6 +150,26 @@ export async function sqlMailboxDisconnect(
     : null;
 }
 
+/**
+ * ADR-032 D27: the mailbox's scope (email_admin:manage on its site, checked again by the
+ * database). `refused`: no session, unknown mailbox or no right; `stale`: the version moved.
+ */
+export async function sqlMailboxSetScope(
+  tx: Db,
+  mailboxId: string,
+  scope: "PERSONAL" | "SHARED",
+  version: number,
+): Promise<{ outcome: "changed" | "unchanged" | "stale" | "refused"; oldScope: string | null }> {
+  const rows = await tx.$queryRaw<{ outcome: string; old_scope: string | null }[]>`
+    SELECT outcome, old_scope FROM email_mailbox_set_scope(${mailboxId}::uuid,
+      ${scope}::"CrmMailboxScope", ${version}::integer)`;
+  const r = rows[0];
+  const outcome = (["changed", "unchanged", "stale", "refused"] as const).find(
+    (o) => o === r?.outcome,
+  );
+  return { outcome: outcome ?? "refused", oldScope: r?.old_scope ?? null };
+}
+
 /** EMAIL-SETUP E3 (ADR-032 D23): one claimed stream run of a mailbox. */
 export interface ClaimedMailbox {
   mailboxId: string;

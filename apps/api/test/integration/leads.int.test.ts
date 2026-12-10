@@ -435,6 +435,14 @@ interface LeadCtx {
 }
 
 /** DP-103: `client` (dp_app) inside one transaction with a lead context, as lead-data.ts does it. */
+/**
+ * ADR-032 D27: a mailbox standing for a shared company mailbox, whose CRM-linked e-mail the
+ * site's e-mail readers see (the tests written for D15 sharing). Every mailbox starts PERSONAL.
+ */
+async function shareMailbox(id: string): Promise<void> {
+  await owner.crmMailbox.update({ where: { id }, data: { scope: "SHARED" } });
+}
+
 function appIn<T>(
   ctx: LeadCtx,
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
@@ -8769,6 +8777,7 @@ describe("CRM-6 e-mail integration: OAuth, sync, links, module switch (ADR-032 D
       },
     });
     mailbox = done.mailbox.id;
+    await shareMailbox(mailbox); // ADR-032 D27: the CRM-6 sharing below is a company mailbox's
     // The state is used up: a replay is refused.
     const replay = await crm(mgr, "POST", "/email/callback", { state, code: "fake-code-x" });
     expect(replay.status).toBe(409);
@@ -9663,6 +9672,7 @@ describe("CRM R3 e-mail sending: consent, compose, send, reply, failures, sync d
     expect(overview.providers.every((p) => p.missing.length === 0)).toBe(true);
     const ro = await connect(mgr, "GMAIL", GMAIL, { send: false });
     gmailBox = ro.mailbox.id;
+    await shareMailbox(gmailBox); // ADR-032 D27: CRM readers see its linked mail (company mailbox)
     expect(ro.mailbox).toMatchObject({ sendScope: false, status: "CONNECTED" });
     const compose = CrmEmailComposeResponseSchema.parse(
       (await crm(mgr, "GET", `/email/compose?personId=${mira}`)).body,
@@ -10396,6 +10406,7 @@ describe("EMAIL-SETUP E1 central e-mail set-up, the real Inbox, isolation, reply
       redirectUri: `${ADMIN_ORIGIN}/crm/email/callback`,
     });
     boxA = await connect(a, A);
+    await shareMailbox(boxA); // ADR-032 D27: B sees A's linked mail only because A's box is shared
     await connect(b, B);
     // A's mailbox: B does not see it; the site admin sees its status only.
     const bView = CrmEmailOverviewResponseSchema.parse((await crm(b, "GET", "/email")).body);
@@ -10702,6 +10713,323 @@ describe("EMAIL-SETUP E1 central e-mail set-up, the real Inbox, isolation, reply
     );
     expect(viewA.message.subject).toBe("E1 private");
     expect(viewA.inMyMailboxes.map((m) => m.address)).toEqual([A]);
+  });
+});
+
+describe("P0 CRM EMAIL PRIVACY personal and shared mailboxes: linking is not access (ADR-032 D27, DP-518)", () => {
+  interface FakeServer {
+    nextAccount(provider: "GMAIL" | "MICROSOFT", address: string, grant?: { send?: boolean }): void;
+    deliver(address: string, message: Record<string, unknown>): string;
+  }
+  interface SyncService {
+    runOnce(): Promise<{ pages: number; stored: number; failed: number; reauth: number }>;
+  }
+  let fake: FakeServer;
+  let sync: SyncService;
+  let a: Staff; // sales_crm_user @ BV: personal mailbox A
+  let b: Staff; // sales_crm_user @ BV: a colleague, no mailbox
+  let s: Staff; // sales_crm_user @ BV: owner of the company mailbox S
+  let viewer: Staff; // read_only @ BV: no e-mail reading at all
+  let officer: Staff; // platform_customer_data_officer: email:read + crm:read everywhere
+  let siteAdmin: Staff; // site_admin @ BV: email_admin:manage (mailbox status, scope), no messages
+  let comMgr: Staff; // sales_crm_user @ CORPORATE
+  let company: string;
+  let person: string;
+  let boxA: string;
+  let boxS: string;
+  const A = "p0.personal@dream.test";
+  const S = "p0.shared@dream.test";
+  const CLIENT = "client.p0@customer-p0.example";
+  const msg: Record<string, string> = {};
+
+  const crm = (who: Staff, method: "GET" | "POST", p: string, body?: unknown) =>
+    who.admin(method, `/crm${p}`, body);
+  const del = async (who: Staff, p: string): Promise<Res> =>
+    parse(
+      await fetch(`${base}/api/v1/admin/crm${p}`, {
+        method: "DELETE",
+        headers: {
+          "x-dp-proxy-key": TEST_KEYS.admin,
+          "x-dp-client-ip": "10.20.30.40",
+          cookie: `__Host-dp_admin_session=${who.token}`,
+          origin: ADMIN_ORIGIN,
+        },
+      }),
+    );
+  const rule = (body: unknown) =>
+    (ErrorBodySchema.parse(body).error.details[0] as { rule?: string } | undefined)?.rule;
+  const switchModule = async (enabled: boolean) => {
+    await owner.$executeRaw`UPDATE "PlatformModuleState"
+      SET "enabled" = ${enabled}, "version" = "version" + 1, "reason" = 'P0 email privacy integration test'
+      WHERE "moduleKey" = 'email_tracking'`;
+  };
+  const due = async () => {
+    await owner.crmMailbox.updateMany({ data: { nextSyncAt: new Date(Date.now() - 1000) } });
+  };
+  const message = (to: string, over: Record<string, unknown>) => ({
+    providerThreadId: null,
+    internetMessageId: null,
+    subject: "Hello",
+    from: { address: CLIENT, name: null },
+    to: [to],
+    cc: [],
+    sentAt: new Date("2026-12-10T10:00:00Z"),
+    sent: null,
+    bodyText: "P0 private body text",
+    bodyHtml: null,
+    attachments: [{ name: "p0-offer.pdf", contentType: "application/pdf", size: 1234 }],
+    ...over,
+  });
+  const connect = async (who: Staff, address: string) => {
+    fake.nextAccount("GMAIL", address, { send: true });
+    const start = await crm(who, "POST", "/email/connect", { siteId: BV, provider: "GMAIL" });
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    const url = new URL(CrmEmailConnectResponseSchema.parse(start.body).authorizeUrl);
+    const back = await crm(who, "POST", "/email/callback", {
+      state: url.searchParams.get("state"),
+      code: url.searchParams.get("code"),
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    return CrmEmailCallbackResponseSchema.parse(back.body).mailbox;
+  };
+  const threadIds = async (who: Staff, p: string) => {
+    const r = await crm(who, "GET", p);
+    if (r.status !== 200) return { status: r.status, ids: [] as string[] };
+    const ids = CrmEmailThreadsResponseSchema.parse(r.body).threads.flatMap((t) =>
+      t.messages.map((m) => m.id),
+    );
+    return { status: r.status, ids };
+  };
+  /** Everything one staff member can reach of one message: API page, timelines, database rows. */
+  const reach = async (who: Staff, id: string) => {
+    const page = (await crm(who, "GET", `/email/messages/${id}`)).status;
+    const personThreads = await threadIds(who, `/people/${person}/emails`);
+    const companyThreads = await threadIds(who, `/companies/${company}/emails`);
+    const [messages, links, sightings] = await appIn({ staff: who.token }, async (tx) => [
+      await tx.crmEmailMessage.count({ where: { id } }),
+      await tx.crmEmailLink.count({ where: { messageId: id } }),
+      await tx.crmEmailMailboxMessage.count({ where: { messageId: id } }),
+    ]);
+    return {
+      page,
+      person: personThreads.ids.includes(id),
+      company: companyThreads.ids.includes(id),
+      rows: messages + links + sightings,
+    };
+  };
+  const NOTHING = { page: 404, person: false, company: false, rows: 0 };
+  const setScope = async (who: Staff, box: string, scope: "PERSONAL" | "SHARED") => {
+    const ov = CrmEmailOverviewResponseSchema.parse((await crm(siteAdmin, "GET", "/email")).body);
+    const version = ov.mailboxes.find((m) => m.id === box)?.version ?? 0;
+    return crm(who, "POST", `/email/mailboxes/${box}/scope`, { scope, version });
+  };
+
+  beforeAll(async () => {
+    const adapters = app.get("DP_MAIL_ADAPTERS") as { fake: FakeServer | null };
+    fake = adapters.fake as FakeServer;
+    const mod = (await import(
+      pathToFileURL(path.join(API_DIR, "dist/crm/email/email-sync.service.js")).href
+    )) as { EmailSyncService: unknown };
+    sync = (app as unknown as { get(t: unknown): SyncService }).get(mod.EmailSyncService);
+    a = await staff("p0-a", [], root.userId, undefined, { memberships: [BV] });
+    b = await staff("p0-b", [], root.userId, undefined, { memberships: [BV] });
+    s = await staff("p0-s", [], root.userId, undefined, { memberships: [BV] });
+    comMgr = await staff("p0-com", [], root.userId, undefined, { memberships: [COM] });
+    viewer = await staff("p0-viewer", [{ role: "read_only", site: BV }], root.userId);
+    officer = await staff("p0-officer", [{ role: "platform_customer_data_officer" }], root.userId);
+    siteAdmin = await staff("p0-siteadmin", [{ role: "site_admin", site: BV }], root.userId);
+    for (const who of [a, b, s]) await assignRole(who, "sales_crm_user", BV);
+    await assignRole(comMgr, "sales_crm_user", COM);
+    await switchModule(true);
+    const c = await crm(a, "POST", "/companies", { siteId: BV, name: "P0 Customer B.V." });
+    expect(c.status, JSON.stringify(c.body)).toBe(201);
+    company = CrmCompanyResponseSchema.parse(c.body).company.id;
+    const p = await crm(a, "POST", "/people", {
+      siteId: BV,
+      firstName: "P0 Client",
+      email: CLIENT,
+      companyId: company,
+      confirmDistinct: true,
+    });
+    expect(p.status, JSON.stringify(p.body)).toBe(201);
+    person = CrmPersonCreatedResponseSchema.parse(p.body).person.id;
+    const mA = await connect(a, A);
+    const mS = await connect(s, S);
+    boxA = mA.id;
+    boxS = mS.id;
+    // Every mailbox starts personal, also the one meant as a company mailbox.
+    expect([mA.scope, mS.scope]).toEqual(["PERSONAL", "PERSONAL"]);
+    fake.deliver(
+      A,
+      message(A, {
+        providerMessageId: "p0-a1",
+        subject: "P0 personal",
+        internetMessageId: "p0-a1@customer-p0.example",
+      }),
+    );
+    fake.deliver(
+      S,
+      message(S, {
+        providerMessageId: "p0-s1",
+        subject: "P0 company",
+        internetMessageId: "p0-s1@customer-p0.example",
+      }),
+    );
+    fake.deliver(
+      S,
+      message(S, {
+        providerMessageId: "p0-s2",
+        from: { address: "stranger.p0@elsewhere-p0.example", name: null },
+        subject: "P0 company unlinked",
+        internetMessageId: "p0-s2@elsewhere-p0.example",
+      }),
+    );
+    await due();
+    expect((await sync.runOnce()).failed).toBe(0);
+    for (const [k, subject] of [
+      ["a1", "P0 personal"],
+      ["s1", "P0 company"],
+      ["s2", "P0 company unlinked"],
+    ] as const) {
+      const row = await owner.crmEmailMessage.findFirstOrThrow({
+        where: { subject },
+        select: { id: true },
+      });
+      msg[k] = row.id;
+    }
+  });
+
+  afterAll(async () => {
+    await switchModule(false);
+  });
+
+  it("a personal mailbox's e-mail matched to a person and company stays its owner's only", async () => {
+    // Matched automatically: linked to the person and to their company.
+    expect(
+      await owner.crmEmailLink.count({ where: { messageId: msg["a1"], confirmed: true } }),
+    ).toBe(2);
+    expect(await reach(a, msg["a1"]!)).toEqual({ page: 200, person: true, company: true, rows: 4 });
+    // A colleague with email:read + crm:read, a platform officer, the site admin, a reader
+    // without e-mail rights and another site's staff: no page, no timeline, no database row.
+    for (const who of [b, s, officer, siteAdmin, viewer, comMgr, root]) {
+      const r = await reach(who, msg["a1"]!);
+      expect({ ...r, page: r.page === 403 ? 404 : r.page }, who.name).toEqual(NOTHING);
+    }
+    // The body and the attachment's name never reach anyone else in any answer.
+    for (const p of [`/people/${person}/emails`, `/companies/${company}/emails`]) {
+      const text = JSON.stringify((await crm(b, "GET", p)).body);
+      expect(text).not.toContain("P0 private body text");
+      expect(text).not.toContain("p0-offer.pdf");
+    }
+  });
+
+  it("a colleague cannot link, unlink or create a person from someone's personal e-mail", async () => {
+    const link = await crm(b, "POST", `/email/messages/${msg["a1"]}/links`, { companyId: company });
+    expect(link.status).toBe(404);
+    const created = await crm(b, "POST", `/email/messages/${msg["a1"]}/person`, {
+      firstName: "Nope",
+    });
+    expect(created.status).toBe(404);
+    const [linkRow] = await owner.crmEmailLink.findMany({
+      where: { messageId: msg["a1"] },
+      select: { id: true },
+    });
+    const unlink = await del(b, `/email/messages/${msg["a1"]}/links/${linkRow!.id}`);
+    expect([403, 404]).toContain(unlink.status);
+    expect(await owner.crmEmailLink.count({ where: { messageId: msg["a1"] } })).toBe(2);
+    // The database refuses the same write from B's session (row-level security, not only the API).
+    await rejectsDb(
+      appIn({ staff: b.token }, (tx) =>
+        tx.crmEmailLink.create({
+          data: {
+            siteId: BV,
+            messageId: msg["a1"]!,
+            companyId: company,
+            confirmed: true,
+            reason: "STAFF",
+          },
+        }),
+      ),
+      /row-level security|violates/,
+    );
+  });
+
+  it("only email_admin:manage on the site sets a mailbox shared; stale versions and others are refused, audited", async () => {
+    // The owner of the mailbox alone, a colleague and another site's staff cannot.
+    for (const who of [s, b, comMgr]) {
+      const r = await setScope(who, boxS, "SHARED");
+      expect([403, 404], who.name).toContain(r.status);
+    }
+    const stale = await crm(siteAdmin, "POST", `/email/mailboxes/${boxS}/scope`, {
+      scope: "SHARED",
+      version: 999,
+    });
+    expect(stale.status).toBe(409);
+    expect(rule(stale.body)).toBe("stale_version");
+    const ok = await setScope(siteAdmin, boxS, "SHARED");
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(CrmMailboxResponseSchema.parse(ok.body).mailbox).toMatchObject({
+      id: boxS,
+      scope: "SHARED",
+      canChangeScope: true,
+    });
+    expect(await lastAudit("email.mailbox_scope_changed")).toMatchObject({
+      actorUserId: siteAdmin.userId,
+      resourceId: boxS,
+      metadata: expect.objectContaining({ from: "PERSONAL", to: "SHARED" }),
+    });
+    // The database function refuses a session without the right (no row changes).
+    const refused = await appIn(
+      { staff: b.token },
+      (tx) =>
+        tx.$queryRaw<
+          { outcome: string }[]
+        >`SELECT outcome FROM email_mailbox_set_scope(${boxA}::uuid, 'SHARED', 1)`,
+    );
+    expect(refused[0]?.outcome).toBe("refused");
+    expect((await owner.crmMailbox.findUniqueOrThrow({ where: { id: boxA } })).scope).toBe(
+      "PERSONAL",
+    );
+  });
+
+  it("a shared company mailbox: its linked e-mail reaches authorised colleagues of the site only", async () => {
+    for (const who of [a, b, s, officer]) {
+      const r = await reach(who, msg["s1"]!);
+      expect(r.page, who.name).toBe(200);
+      expect(r.person && r.company, who.name).toBe(true);
+    }
+    // No e-mail reading on the site, or another site: nothing.
+    for (const who of [viewer, comMgr, siteAdmin]) {
+      const r = await reach(who, msg["s1"]!);
+      expect({ ...r, page: r.page === 403 ? 404 : r.page }, who.name).toEqual(NOTHING);
+    }
+    // An unlinked e-mail of the shared mailbox stays its owner's (linking ≠ visibility).
+    expect((await crm(s, "GET", `/email/messages/${msg["s2"]}`)).status).toBe(200);
+    for (const who of [a, b, officer]) {
+      expect((await crm(who, "GET", `/email/messages/${msg["s2"]}`)).status, who.name).toBe(404);
+    }
+    // The personal mailbox's e-mail is still not shared by the other mailbox becoming shared.
+    expect((await reach(b, msg["a1"]!)).page).toBe(404);
+  });
+
+  it("making the mailbox personal again closes it for colleagues at once", async () => {
+    const r = await setScope(siteAdmin, boxS, "PERSONAL");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await reach(b, msg["s1"]!)).toEqual(NOTHING);
+    expect((await reach(s, msg["s1"]!)).page).toBe(200);
+  });
+
+  it("a disconnected mailbox is never synchronised again and keeps no token", async () => {
+    const d = await crm(a, "POST", `/email/mailboxes/${boxA}/disconnect`);
+    expect(d.status, JSON.stringify(d.body)).toBe(200);
+    fake.deliver(A, message(A, { providerMessageId: "p0-a2", subject: "P0 after disconnect" }));
+    await due();
+    await sync.runOnce();
+    expect(await owner.crmEmailMessage.count({ where: { subject: "P0 after disconnect" } })).toBe(
+      0,
+    );
+    const box = await owner.crmMailbox.findUniqueOrThrow({ where: { id: boxA } });
+    expect(box).toMatchObject({ status: "DISCONNECTED", tokenCiphertext: null, syncCursor: null });
   });
 });
 
@@ -11374,6 +11702,11 @@ describe("DP-381 an e-mail's identity is its content, not its Message-ID: provid
       source: "known",
     });
     expect(imap.status, JSON.stringify(imap.body)).toBe(200);
+    // ADR-032 D27: the BV mailboxes here stand for company mailboxes (linked mail is site-wide).
+    await owner.crmMailbox.updateMany({
+      where: { address: { in: [GM, MS, IM] } },
+      data: { scope: "SHARED" },
+    });
   });
 
   afterAll(async () => {
@@ -15634,6 +15967,7 @@ describe("DP-404 the notification center: events, isolation, no duplicates, e-ma
     }
     // The subject and sender come only from the reader's own mailbox copy: site e-mail access to
     // a CRM-linked message is not enough, nor is a copy taken out of the owner's mailbox.
+    await shareMailbox(box); // ADR-032 D27: site access to a linked message needs a shared box
     const link = await owner.crmEmailLink.create({
       data: {
         siteId: BV,
@@ -15666,11 +16000,12 @@ describe("DP-404 the notification center: events, isolation, no duplicates, e-ma
     expect(shownToB).toMatchObject({ title: null, secondary: null });
     const copy = { mailboxId_messageId: { mailboxId: box, messageId: fresh.id } };
     await owner.crmEmailMailboxMessage.update({ where: copy, data: { detachedAt: new Date() } });
-    expect(await seen(owner404)).toBe(1); // still readable through the CRM link …
+    // ADR-032 D27: a copy taken out of the (shared) mailbox lends the CRM link no site access.
+    expect(await seen(owner404)).toBe(0);
     expect((await mine(owner404, { category: "EMAIL" })).notifications[0]).toMatchObject({
       title: null,
       secondary: null,
-    }); // … not through the notification
+    }); // … nor through the notification
     await owner.crmEmailMailboxMessage.update({ where: copy, data: { detachedAt: null } });
     await owner.notification.delete({ where: { id: foreign.id } });
     await owner.crmEmailLink.delete({ where: { id: link.id } });

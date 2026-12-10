@@ -306,6 +306,21 @@ export const crmEmail: Messages["crmEmail"] = {
     disconnecting: "Bağlantı kesiliyor…",
     disconnected: "Posta kutusunun bağlantısı kesildi.",
     disconnectFailed: "Posta kutusunun bağlantısı kesilemedi.",
+    personal: "Kişisel",
+    shared: "Ortak",
+    personalHint:
+      "Kişisel posta kutusu: e-postalarını yalnız sahibi okur; bir kişi veya firmayla ilişkilendirilenler de dahil.",
+    sharedHint:
+      "Ortak şirket posta kutusu: kişi veya firmayla ilişkilendirilen e-postaları, bu sitede CRM ve e-posta okuma yetkisi olan çalışma arkadaşlarına görünür.",
+    makeShared: "Ortak yap",
+    makePersonal: "Kişisel yap",
+    makeSharedConfirm:
+      "Bu kutu ortak şirket posta kutusu yapılsın mı? Kişi veya firmalarla ilişkilendirilen e-postaları, bu sitede CRM ve e-posta okuyan tüm çalışma arkadaşlarına görünür olur. Bir kişinin özel posta kutusunu asla ortak yapmayın.",
+    makePersonalConfirm:
+      "Bu posta kutusu kişisel yapılsın mı? E-postaları bundan sonra yalnız sahibine görünür.",
+    scopeChanging: "Kaydediliyor…",
+    scopeChanged: "Posta kutusu görünürlüğü değiştirildi.",
+    scopeFailed: "Posta kutusu görünürlüğü değiştirilemedi.",
     reconnectHint: "Devam etmek için aynı posta kutusunu yeniden bağlayın.",
     reconnect: "Yeniden bağlan",
     reauthorize: "Yeniden yetkilendir",

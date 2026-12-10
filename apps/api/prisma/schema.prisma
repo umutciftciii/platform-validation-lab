@@ -3137,6 +3137,14 @@ enum CrmMailboxStatus {
   DISCONNECTED
 }
 
+/// P0 CRM EMAIL PRIVACY (ADR-032 D27): who besides the owner may read a mailbox's linked messages.
+/// PERSONAL (default): nobody — linking is not access. SHARED (a company mailbox, set by
+/// email_admin:manage): staff with email:read and crm:read on the site.
+enum CrmMailboxScope {
+  PERSONAL
+  SHARED
+}
+
 /// CRM-6: why an e-mail is linked to (or suggested for) a CRM record.
 enum CrmEmailLinkReason {
   /// The address is the e-mail of exactly one person of the site (own or a lead's): linked.
@@ -3163,6 +3171,8 @@ model CrmMailbox {
   /// The staff member who connected it; only they see its unlinked messages.
   ownerUserId       String             @db.Uuid
   status            CrmMailboxStatus   @default(CONNECTED)
+  /// ADR-032 D27: PERSONAL (owner only) or SHARED (linked messages for the site's readers).
+  scope             CrmMailboxScope    @default(PERSONAL)
   /// CRM R3: the last consent granted sending (gmail.send / Mail.Send); false for read-only
   /// consents (CRM-6), which need approving again before mail is sent.
   sendScope         Boolean            @default(false)

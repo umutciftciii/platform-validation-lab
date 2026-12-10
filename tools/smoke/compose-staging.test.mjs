@@ -178,16 +178,15 @@ test("the secrets template names keys only", () => {
   }
 });
 
-test("DP-422: the edge serves the tailnet certificate read-only, staging CA as fallback", () => {
+test("DP-422/DP-520: the edge certificate is always named by staging.sh, never a silent default", () => {
   const edge = body("edge");
   assert.match(edge, /\$\{STAGING_EDGE_TLS_DIR:\?[^}]*\}:\/tailnet-tls:ro/);
-  assert.match(edge, /STAGING_EDGE_CERT_FILE: \$\{STAGING_EDGE_CERT_FILE:-\/certs\/edge\.crt\}/);
-  assert.match(edge, /STAGING_EDGE_KEY_FILE: \$\{STAGING_EDGE_KEY_FILE:-\/certs\/edge\.key\}/);
+  // DP-520: no fallback to the staging CA when compose runs without staging.sh.
+  assert.match(edge, /STAGING_EDGE_CERT_FILE: \$\{STAGING_EDGE_CERT_FILE:\?[^}]*\}/);
+  assert.match(edge, /STAGING_EDGE_KEY_FILE: \$\{STAGING_EDGE_KEY_FILE:\?[^}]*\}/);
   const caddy = read("infra/docker/caddy/Caddyfile.staging");
-  assert.match(
-    caddy,
-    /tls \{\$STAGING_EDGE_CERT_FILE:\/certs\/edge\.crt\} \{\$STAGING_EDGE_KEY_FILE:\/certs\/edge\.key\}/,
-  );
+  assert.match(caddy, /tls \{\$STAGING_EDGE_CERT_FILE\} \{\$STAGING_EDGE_KEY_FILE\}/);
+  assert.doesNotMatch(caddy, /STAGING_EDGE_(CERT|KEY)_FILE:/);
   const sh = read("infra/docker/staging/staging.sh");
   const lines = sh
     .split("\n")
@@ -198,6 +197,34 @@ test("DP-422: the edge serves the tailnet certificate read-only, staging CA as f
   assert.doesNotMatch(lines, /--no-check-certificate/);
   assert.match(sh, /cert --min-validity "\$min"/);
   assert.match(sh, /up -d --no-deps --force-recreate edge/);
+  // DP-520: load_env names the staging CA explicitly in its fallback; nothing is left unset.
+  assert.match(
+    sh,
+    /export STAGING_EDGE_CERT_FILE=\/certs\/edge\.crt STAGING_EDGE_KEY_FILE=\/certs\/edge\.key/,
+  );
+  assert.doesNotMatch(sh, /unset STAGING_EDGE_CERT_FILE/);
+  // Every edge port is verified, the two gated internet ports included.
+  assert.match(
+    sh,
+    /STAGING_LOCAL_PORT_EXT_BV:-18447\}" "\$\{STAGING_LOCAL_PORT_EXT_ADMIN:-18448\}"\n\}/,
+  );
+  assert.match(sh, /for p in \$\(edge_ports\); do\n    got="\$\(served_fingerprint "\$p"\)"/);
+  // Fail closed: an unverified edge while published turns external access off; `external on`
+  // publishes nothing before TLS verifies; restart goes through the same guard.
+  const guard = sh.slice(
+    sh.indexOf("edge_guard() {"),
+    sh.indexOf("}\n", sh.indexOf("edge_guard() {")),
+  );
+  assert.ok(guard.indexOf("funnel_published") < guard.indexOf("cmd_external off"));
+  const ext = sh.slice(sh.indexOf("cmd_external() {"));
+  const on = ext.slice(ext.indexOf("    on)"), ext.indexOf("    off)"));
+  assert.ok(
+    on.indexOf("edge_tls_verified") > 0 &&
+      on.indexOf("edge_tls_verified") < on.indexOf("funnel --bg"),
+  );
+  assert.match(sh, /restart\) shift; cmd_restart "\$@" ;;/);
+  assert.match(sh, /edge\) edge_recreate ;;/);
+  assert.match(sh, /tls-renew: recreating the edge to load it"\n    edge_recreate/);
   // The key never reaches stdout/stderr: tailscale cert output is discarded.
   assert.match(sh, /--key-file "\$d\/edge\.key\.new" "\$STAGING_HOST" >\/dev\/null 2>&1/);
 });
