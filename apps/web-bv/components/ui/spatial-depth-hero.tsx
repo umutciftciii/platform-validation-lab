@@ -16,6 +16,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -26,6 +27,12 @@ import {
   LabVesselMedia,
   TEMP_VESSEL_MEDIA,
 } from "@/components/ui/lab-vessel-media";
+import {
+  brandLines,
+  HERO_FLOW_QUERY,
+  initiallyVisible,
+  type HeroMode,
+} from "@/components/ui/hero-layout";
 import { type IccsynApplication, type IccsynHeroContent } from "@/content/iccsyn-hero";
 import { isLibraryMediaSrc } from "@/lib/media-src";
 
@@ -42,7 +49,6 @@ function useHeroContent(): {
   return { COPY: content.copy, ICCSYN_APPLICATIONS: content.applications };
 }
 
-type Layout = "spatial" | "deck";
 type TitleLine = "brand" | "tagline";
 
 /* -------------------------------------------------------------------------- */
@@ -55,6 +61,9 @@ const TITLE_START = 0.07;
 const TITLE_END = 0.25;
 const VESSEL_IN: [number, number] = [0.05, 0.25];
 
+// DP-533: wide screens only. Phones, tablets and short screens get the flow hero below,
+// which is not driven by scroll at all.
+
 // Left and right cards of a row open almost together. Motion eases out: they clear
 // the glass early, then settle into their final positions by 70%.
 const SPATIAL_CARDS_START = 0.12;
@@ -64,17 +73,8 @@ const SPATIAL_CARD_LENGTH = 0.42;
 const SPATIAL_CARD_FADE = 0.08;
 const SPREAD_ACTIVE = 0.66;
 
-const DECK_CARDS_START = 0.12;
-const DECK_CARDS_END = 0.7;
-
-const DECK_FINALE: [number, number] = [0.68, 0.82];
-
 // Everything is at rest from 85%, leaving the rest of the section for reading.
 const CTA_IN: [number, number] = [0.7, 0.85];
-
-// Mobile only: the title lifts clear of the first card just before it arrives.
-const DECK_TITLE_LIFT: [number, number] = [0.07, 0.12];
-const DECK_TITLE_LIFT_SVH = -4;
 
 // Desktop: when a letter must be gone, measured from where the cards pass through
 // the title at 1440x900. Keys are distance from the middle of the line (0 to 1).
@@ -89,7 +89,6 @@ const BRAND_CLEAR_BY: [number, number][] = [
 const LETTER_FADE = 0.05;
 
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
-const linear = (t: number) => t;
 
 /* -------------------------------------------------------------------------- */
 /* Card placement                                                              */
@@ -107,7 +106,6 @@ const SPATIAL_COORDINATES = [
 ];
 
 const STACKED_Z = -240;
-const DECK_Y = 19;
 
 // Fluid physics for the 3D scene tilt and scroll smoothing (source values).
 const SCENE_SPRING = { stiffness: 40, damping: 30, mass: 1 };
@@ -166,12 +164,8 @@ function clearByDistance(distance: number) {
   return t0 + ((t1 - t0) * (distance - d0)) / (d1 - d0);
 }
 
-/** When one letter fades. Title lines dissolve from the centre outward in both layouts. */
-function letterRange(distance: number, line: TitleLine, isDeck: boolean): [number, number] {
-  if (isDeck) {
-    const start = TITLE_START + distance * 0.09;
-    return [start, start + 0.09];
-  }
+/** When one letter fades. Title lines dissolve from the centre outward. */
+function letterRange(distance: number, line: TitleLine): [number, number] {
   // The tagline sits in the first row's path, so it has to clear first.
   if (line === "tagline") return [TITLE_START + distance * 0.015, 0.105 + distance * 0.02];
   const end = clearByDistance(distance);
@@ -184,18 +178,16 @@ function DissolveChar({
   side,
   progress,
   line,
-  isDeck,
 }: {
   char: string;
   line: TitleLine;
-  isDeck: boolean;
   /** 0 at the middle of the line, 1 at its ends. */
   distance: number;
   side: number;
   progress: MotionValue<number>;
 }) {
   // Letters clear from the centre outward, opening space for the vessel behind.
-  const [start, end] = letterRange(distance, line, isDeck);
+  const [start, end] = letterRange(distance, line);
   const opacity = useTransform(progress, [start, end], [1, 0]);
   const x = useTransform(progress, [start, end], [0, side * (10 + distance * 26)]);
   return (
@@ -209,12 +201,10 @@ function DissolveText({
   text,
   progress,
   line,
-  isDeck,
 }: {
   text: string;
   progress: MotionValue<number>;
   line: TitleLine;
-  isDeck: boolean;
 }) {
   const middle = (text.length - 1) / 2;
   const words = text.split(" ");
@@ -234,7 +224,6 @@ function DissolveText({
                   side={Math.sign(position)}
                   progress={progress}
                   line={line}
-                  isDeck={isDeck}
                 />
               );
             })}
@@ -253,7 +242,6 @@ function DissolveText({
 type CardProps = {
   application: IccsynApplication;
   index: number;
-  layout: Layout;
   progress: MotionValue<number>;
   isSpreadActive: boolean;
   hoveredIndex: number | null;
@@ -261,74 +249,53 @@ type CardProps = {
   onKeyboardFocus: (event: FocusEvent<HTMLElement>, progress: number) => void;
 };
 
-/** Keyframes for one card, per layout. */
-function cardTimeline(index: number, layout: Layout, count: number) {
-  if (layout === "spatial") {
-    const coords = SPATIAL_COORDINATES[index];
-    const row = Math.floor(index / 2);
-    const start =
-      SPATIAL_CARDS_START + row * SPATIAL_ROW_STAGGER + (index % 2) * SPATIAL_SIDE_STAGGER;
-    const end = start + SPATIAL_CARD_LENGTH;
-    return {
-      input: [start, end],
-      ease: easeOutCubic,
-      opacityInput: [start, start + SPATIAL_CARD_FADE],
-      x: [0, coords.x],
-      y: [0, coords.y],
-      z: [STACKED_Z, coords.z],
-      // Cards angle inward to face the viewer's centre (source formula).
-      rotateY: [0, coords.x * -0.42],
-      rotateX: [0, coords.y * 0.3],
-      rotateZ: [(index - 2.5) * 4, (index - 2.5) * 0.5],
-      scale: [0.6, 1],
-      opacity: [0, 1],
-      revealAt: Math.min(end, 1),
-    };
-  }
-
-  // Deck: one card at a time, alternating sides, because a phone cannot hold the
-  // scatter. Each card recedes before the next one reads.
-  const length = (DECK_CARDS_END - DECK_CARDS_START) / count;
-  const start = DECK_CARDS_START + index * length;
-  const side = index % 2 === 0 ? -1 : 1;
-  // The exit overlaps the next card's entrance, so the deck is never empty.
-  const a = start + length * 0.22;
-  const b = start + length * 0.85;
-  const c = start + length * 1.2;
+/** Keyframes for one card. */
+function cardTimeline(index: number) {
+  const coords = SPATIAL_COORDINATES[index];
+  const row = Math.floor(index / 2);
+  const start =
+    SPATIAL_CARDS_START + row * SPATIAL_ROW_STAGGER + (index % 2) * SPATIAL_SIDE_STAGGER;
+  const end = start + SPATIAL_CARD_LENGTH;
   return {
-    input: [start, a, b, c],
-    ease: linear,
-    opacityInput: [start, a, b, c],
-    x: [side * 62, 0, 0, side * -18],
-    y: [DECK_Y, DECK_Y, DECK_Y, DECK_Y],
-    z: [-160, 0, 0, -220],
-    rotateY: [side * -38, 0, 0, side * 16],
-    rotateX: [0, 0, 0, 0],
-    rotateZ: [0, 0, 0, 0],
-    scale: [1, 1, 1, 1],
-    opacity: [0, 1, 1, 0],
-    revealAt: (a + b) / 2,
+    input: [start, end],
+    ease: easeOutCubic,
+    opacityInput: [start, start + SPATIAL_CARD_FADE],
+    x: [0, coords.x],
+    y: [0, coords.y],
+    z: [STACKED_Z, coords.z],
+    // Cards angle inward to face the viewer's centre (source formula).
+    rotateY: [0, coords.x * -0.42],
+    rotateX: [0, coords.y * 0.3],
+    rotateZ: [(index - 2.5) * 4, (index - 2.5) * 0.5],
+    scale: [0.6, 1],
+    opacity: [0, 1],
+    revealAt: Math.min(end, 1),
   };
 }
 
 // Also limited by height, so three rows of photo cards fit on a short laptop screen.
 const SPATIAL_CARD_WIDTH = "clamp(208px, min(19vw, 31svh), 300px)";
 const SPATIAL_CARD_SIZES = "300px";
-const DECK_CARD_SIZES = "min(86vw, 360px)";
+const FLOW_CARD_SIZES = "(min-width: 600px) 45vw, 92vw";
 const STATIC_CARD_SIZES = "(min-width: 1024px) 320px, (min-width: 640px) 45vw, 90vw";
 
 /** Photo with the title and description on a dark gradient at its lower edge. */
 function PlateContent({
   application,
   sizes,
+  loading = "eager",
 }: {
   application: IccsynApplication;
   sizes: string;
+  /** Lazy in the flow hero: until script knows the screen, the page carries both heroes
+   *  and hides one, and a lazy image inside a hidden hero is never downloaded. */
+  loading?: "eager" | "lazy";
 }) {
   return (
     <>
-      {/* Decorative: the text beside it already names the application. Loaded
-          eagerly at low priority, so a card is never empty when scroll reveals it. */}
+      {/* Decorative: the text beside it already names the application. In the scroll
+          scene it is loaded eagerly at low priority, so a card is never empty when
+          scroll reveals it. */}
       <Image
         src={application.image.src}
         alt=""
@@ -336,7 +303,7 @@ function PlateContent({
         sizes={sizes}
         // DP-452: library files bypass the optimiser cache (ADR-036 D8).
         unoptimized={isLibraryMediaSrc(application.image.src)}
-        loading="eager"
+        loading={loading}
         fetchPriority="low"
         draggable={false}
         className="plate-image"
@@ -352,15 +319,13 @@ function PlateContent({
 function SpatialCard({
   application,
   index,
-  layout,
   progress,
   isSpreadActive,
   hoveredIndex,
   setHoveredIndex,
   onKeyboardFocus,
 }: CardProps) {
-  const { ICCSYN_APPLICATIONS } = useHeroContent();
-  const t = cardTimeline(index, layout, ICCSYN_APPLICATIONS.length);
+  const t = cardTimeline(index);
 
   // Transform coordinates based on the scroll progress.
   const motionOptions = { ease: t.ease };
@@ -391,14 +356,14 @@ function SpatialCard({
     },
   );
 
-  const canHover = layout === "spatial" && isSpreadActive;
+  const canHover = isSpreadActive;
 
   return (
     <motion.li
       className="absolute left-1/2 top-1/2 list-none will-change-transform"
       style={{
         opacity: baseOpacity,
-        width: layout === "spatial" ? SPATIAL_CARD_WIDTH : "min(86vw, 360px)",
+        width: SPATIAL_CARD_WIDTH,
         transform,
       }}
     >
@@ -420,10 +385,7 @@ function SpatialCard({
         }}
         onBlur={() => setHoveredIndex(null)}
       >
-        <PlateContent
-          application={application}
-          sizes={layout === "spatial" ? SPATIAL_CARD_SIZES : DECK_CARD_SIZES}
-        />
+        <PlateContent application={application} sizes={SPATIAL_CARD_SIZES} />
       </motion.article>
     </motion.li>
   );
@@ -510,22 +472,15 @@ const brandDisplay = (brand: string) => brand.replace("BASE OILS", "BASE OILS")
 export type HeroScrollLength = "standard" | "compact";
 
 // Same timeline, stretched over a different distance. Literal classes for Tailwind.
-const SECTION_HEIGHT: Record<HeroScrollLength, Record<Layout, string>> = {
-  standard: { spatial: "h-[240svh]", deck: "h-[420svh]" },
-  compact: { spatial: "h-[220svh]", deck: "h-[360svh]" },
+const SECTION_HEIGHT: Record<HeroScrollLength, string> = {
+  standard: "h-[240svh]",
+  compact: "h-[220svh]",
 };
 
-function AnimatedHero({
-  isDeck,
-  scrollLength,
-}: {
-  isDeck: boolean;
-  scrollLength: HeroScrollLength;
-}) {
+function AnimatedHero({ scrollLength }: { scrollLength: HeroScrollLength }) {
   const { COPY, ICCSYN_APPLICATIONS } = useHeroContent();
   const BRAND_DISPLAY = brandDisplay(COPY.brand);
   const wrapRef = useRef<HTMLElement>(null);
-  const layout: Layout = isDeck ? "deck" : "spatial";
   const finePointer = useMediaQuery("(hover: hover) and (pointer: fine)");
 
   // Track which card is currently hovered or focused.
@@ -543,27 +498,20 @@ function AnimatedHero({
   // Activate hover states only when the cards are mostly spread out.
   useMotionValueEvent(progress, "change", (p) => setSpread(p > SPREAD_ACTIVE));
 
-  const { tiltX, tiltY } = useSceneParallax(spread && finePointer && !isDeck);
+  const { tiltX, tiltY } = useSceneParallax(spread && finePointer);
 
   // Headline.
-  const titleBlurPx = useTransform(progress, [0.1, TITLE_END], [0, isDeck ? 0 : 7]);
+  const titleBlurPx = useTransform(progress, [0.1, TITLE_END], [0, 7]);
   const titleFilter = useMotionTemplate`blur(${titleBlurPx}px)`;
   const titleScale = useTransform(progress, [0, TITLE_END], [1, 0.94]);
-  const titleLift = useTransform(progress, DECK_TITLE_LIFT, [0, isDeck ? DECK_TITLE_LIFT_SVH : 0]);
-  const titleY = useMotionTemplate`${titleLift}svh`;
   const cueOpacity = useTransform(progress, [0, 0.03], [1, 0]);
 
   // Vessel.
   const vesselOpacity = useTransform(progress, VESSEL_IN, [0, 1]);
   const vesselScale = useTransform(progress, VESSEL_IN, [0.84, 1]);
-  // Deck only: once the last card leaves, the vessel takes back the empty space.
-  const vesselFinale = useTransform(progress, DECK_FINALE, [0, isDeck ? 1 : 0]);
   const vesselTransform = useTransform(
-    [vesselScale, vesselFinale],
-    ([s, f]: number[]) => {
-      const offset = isDeck ? -21 + f * 9 : -3;
-      return `translate3d(-50%, calc(-50% + ${offset}svh), 0) scale(${s * (1 + f * 0.22)})`;
-    },
+    vesselScale,
+    (s) => `translate3d(-50%, calc(-50% + -3svh), 0) scale(${s})`,
   );
   const frameProgress = useTransform(progress, [VESSEL_IN[0], 1], [0, 1]);
 
@@ -603,7 +551,7 @@ function AnimatedHero({
 
       <section
         ref={wrapRef}
-        className={`relative w-full bg-ink ${SECTION_HEIGHT[scrollLength][layout]}`}
+        className={`relative w-full bg-ink ${SECTION_HEIGHT[scrollLength]}`}
       >
         <div
           className="sticky top-0 h-[100svh] w-full overflow-hidden"
@@ -621,7 +569,7 @@ function AnimatedHero({
             <motion.div
               className="absolute left-1/2 top-1/2 aspect-square will-change-transform"
               style={{
-                width: isDeck ? "min(92vw, 46svh)" : "min(74svh, 44vw)",
+                width: "min(74svh, 44vw)",
                 opacity: vesselOpacity,
                 transform: vesselTransform,
               }}
@@ -629,21 +577,19 @@ function AnimatedHero({
               <LabVesselMedia
                 progress={frameProgress}
                 source={TEMP_VESSEL_MEDIA}
-                variant={isDeck ? "mobile" : "desktop"}
+                variant="desktop"
                 scrub
                 alt={COPY.mediaAlt}
-                sizes={isDeck ? "92vw" : "44vw"}
+                sizes="44vw"
               />
             </motion.div>
 
             <ul className="contents">
               {ICCSYN_APPLICATIONS.map((application, i) => (
                 <SpatialCard
-                  // Keyframe arrays differ per layout, so remount on a change.
-                  key={`${layout}-${i}`}
+                  key={i}
                   application={application}
                   index={i}
-                  layout={layout}
                   progress={progress}
                   isSpreadActive={spread}
                   hoveredIndex={hoveredIndex}
@@ -657,15 +603,15 @@ function AnimatedHero({
           {/* Headline */}
           <motion.div
             className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center px-5 text-center"
-            style={{ scale: titleScale, y: titleY, filter: titleFilter }}
+            style={{ scale: titleScale, filter: titleFilter }}
           >
             <h1 className="hero-brand">
               <span className="sr-only">{COPY.brand}</span>
-              <DissolveText text={BRAND_DISPLAY} progress={progress} line="brand" isDeck={isDeck} />
+              <DissolveText text={BRAND_DISPLAY} progress={progress} line="brand" />
             </h1>
             <p className="hero-tagline mt-4">
               <span className="sr-only">{COPY.tagline}</span>
-              <DissolveText text={COPY.tagline} progress={progress} line="tagline" isDeck={isDeck} />
+              <DissolveText text={COPY.tagline} progress={progress} line="tagline" />
             </p>
           </motion.div>
 
@@ -695,6 +641,141 @@ function AnimatedHero({
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/* Flow: phones, tablets and short screens (DP-533)                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The hero as an ordinary block: title, tagline, the vessel image, the cards in their
+ * own rows and the call to action, one after another. Nothing is sticky and nothing
+ * reads the scroll position, so the Safari toolbar cannot move anything and the next
+ * section starts right after the last line. Cards below the fold fade up once as they
+ * arrive; with reduced motion or without script they are simply there.
+ */
+function FlowHero() {
+  const { COPY, ICCSYN_APPLICATIONS } = useHeroContent();
+  const reduce = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const sectionRef = useRef<HTMLElement>(null);
+  const cardRefs = useRef<(HTMLLIElement | null)[]>([]);
+  const lines = brandLines(COPY.brand);
+  // The flow hero shows the poster only (scrub off), so this never moves.
+  const stillProgress = useMotionValue(0);
+
+  // Written straight to the elements, never rendered: the server page carries no reveal
+  // attributes, so without script every card is simply there. Runs before the first
+  // paint after hydration, so a card already on screen is never hidden; only the cards
+  // below the fold wait for their fade.
+  useLayoutEffect(() => {
+    const section = sectionRef.current;
+    const cards = cardRefs.current.filter((card): card is HTMLLIElement => card !== null);
+    if (reduce || !section) return;
+
+    const shown = new Set(
+      initiallyVisible(
+        cards.map((card) => card.getBoundingClientRect().top),
+        window.innerHeight,
+      ),
+    );
+    cards.forEach((card, index) => {
+      card.dataset.visible = shown.has(index) ? "true" : "false";
+    });
+    section.dataset.reveal = "true";
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          (entry.target as HTMLElement).dataset.visible = "true";
+          observer.unobserve(entry.target);
+        });
+      },
+      { threshold: 0.12 },
+    );
+    cards.forEach((card, index) => {
+      if (!shown.has(index)) observer.observe(card);
+    });
+
+    return () => {
+      observer.disconnect();
+      delete section.dataset.reveal;
+      cards.forEach((card) => delete card.dataset.visible);
+    };
+  }, [reduce]);
+
+  return (
+    <section ref={sectionRef} className="hero-flow" aria-labelledby="hero-flow-title">
+      <div className="hero-glow hero-flow-glow" aria-hidden />
+      <header className="hero-flow-head">
+        <h1 id="hero-flow-title" className="hero-brand hero-flow-brand">
+          {lines.map((line, index) => (
+            <span key={index} className="hero-flow-line">
+              {line}
+              {index < lines.length - 1 ? " " : null}
+            </span>
+          ))}
+        </h1>
+        <p className="hero-tagline hero-flow-tagline">{COPY.tagline}</p>
+      </header>
+
+      <div className="hero-flow-vessel">
+        <LabVesselMedia
+          progress={stillProgress}
+          variant="mobile"
+          scrub={false}
+          alt={COPY.mediaAlt}
+          sizes="(min-width: 600px) 440px, 84vw"
+        />
+      </div>
+
+      <ul className="hero-flow-cards">
+        {ICCSYN_APPLICATIONS.map((application, index) => (
+          <li
+            key={application.title}
+            ref={(node) => {
+              cardRefs.current[index] = node;
+            }}
+            className="hero-flow-card"
+            // A short stagger for two cards side by side on a tablet.
+            style={{ transitionDelay: `${(index % 2) * 90}ms` }}
+          >
+            <article className="glass-plate">
+              <PlateContent application={application} sizes={FLOW_CARD_SIZES} loading="lazy" />
+            </article>
+          </li>
+        ))}
+      </ul>
+
+      <div className="hero-flow-cta">
+        <HeroCta />
+        <p className="hero-supply">{COPY.supply}</p>
+        <p className="hero-legal">{COPY.legal}</p>
+      </div>
+    </section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Choosing the hero                                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Null on the server and during hydration: both heroes are then in the page and the
+ * stylesheet shows the one that fits (.hero-flow-only / .hero-wide-only), so a phone
+ * paints the flow hero from the first frame. After hydration only the one that fits
+ * stays mounted, so the other one runs no code and loads no media.
+ */
+function useHeroMode(): HeroMode | null {
+  return useSyncExternalStore(
+    (notify) => {
+      const list = window.matchMedia(HERO_FLOW_QUERY);
+      list.addEventListener("change", notify);
+      return () => list.removeEventListener("change", notify);
+    },
+    () => (window.matchMedia(HERO_FLOW_QUERY).matches ? "flow" : "cinematic"),
+    () => null,
+  );
+}
+
 export default function SpatialDepthHero({
   content,
   scrollLength = "standard",
@@ -702,32 +783,40 @@ export default function SpatialDepthHero({
   content: IccsynHeroContent;
   scrollLength?: HeroScrollLength;
 }) {
+  const mode = useHeroMode();
   const reduce = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const isDeck = useMediaQuery("(max-width: 767px), (max-height: 659px)");
   const idleProgress = useMotionValue(0);
 
-  if (reduce) {
-    return (
-      <HeroContent.Provider value={content}>
-        <StaticHero scrollProgress={idleProgress} />
-      </HeroContent.Provider>
-    );
-  }
   return (
     <HeroContent.Provider value={content}>
-      {/* Without JavaScript nothing can drive the scroll scene, so it is hidden and
-          the static layout takes its place. React skips this on the client. */}
-      <noscript>
-        <style>{".hero-animated { display: none; }"}</style>
-        <StaticHero scrollProgress={idleProgress} />
-      </noscript>
-      <div className="hero-animated">
-        <AnimatedHero
-          key={isDeck ? "deck" : "spatial"}
-          isDeck={isDeck}
-          scrollLength={scrollLength}
-        />
-      </div>
+      {mode !== "cinematic" ? (
+        <div className="hero-flow-only">
+          <FlowHero />
+        </div>
+      ) : null}
+
+      {mode !== "flow" ? (
+        reduce ? (
+          <div className="hero-wide-only">
+            <StaticHero scrollProgress={idleProgress} />
+          </div>
+        ) : (
+          <>
+            {/* Without JavaScript nothing can drive the scroll scene, so it is hidden and
+                the static layout takes its place on wide screens. React skips this on
+                the client. */}
+            <noscript>
+              <style>{".hero-animated { display: none; }"}</style>
+              <div className="hero-wide-only">
+                <StaticHero scrollProgress={idleProgress} />
+              </div>
+            </noscript>
+            <div className="hero-animated hero-wide-only">
+              <AnimatedHero scrollLength={scrollLength} />
+            </div>
+          </>
+        )
+      ) : null}
     </HeroContent.Provider>
   );
 }
