@@ -269,6 +269,7 @@ export function createSecurityMiddleware(config: ApiConfig, metrics: ProxyKeyMet
       const rawIp = header(req, "x-dp-client-ip")?.trim();
       const clientIp = rawIp && isIP(rawIp) ? rawIp : null;
       const ua = header(req, "user-agent");
+      const origin = header(req, "origin");
       req.body = body;
       req.dp = {
         app: match.app,
@@ -278,6 +279,8 @@ export function createSecurityMiddleware(config: ApiConfig, metrics: ProxyKeyMet
         ipPrefix: clientIp ? ipPrefix(clientIp) : null,
         userAgent: ua ? ua.slice(0, 256) : null,
         cookies: readCookies(header(req, "cookie"), APP_COOKIES[match.app]),
+        origin:
+          origin !== undefined && config.allowedOrigins[match.app].has(origin) ? origin : null,
       };
       next();
     })().catch((error: unknown) => next(error));

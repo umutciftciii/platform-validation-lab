@@ -16,6 +16,10 @@
  * | DP_ADMIN_BASE_URL                 | origin of the admin app, for enrolment and reset links      |
  * | DP_WEB_BV_BASE_URL / _CORPORATE_  | DP-039: origin of a public site for member e-mail links      |
  * |                                   | (default: the first DP_ALLOWED_ORIGINS_<APP> entry)          |
+ * | DP_PREVIEW_ORIGINS_{WEB_BV,WEB_CORPORATE} | DP-519: `<admin origin>=<site origin>,…`: the site     |
+ * |                                   | entry a preview link uses when the admin is reached on that |
+ * |                                   | admin origin (both sides must be allowed origins); default: |
+ * |                                   | the first DP_ALLOWED_ORIGINS_<APP> entry                     |
  */
 import { readFileSync } from "node:fs";
 import { legalStagingPreviewSwitch } from "@dream/contracts";
@@ -44,6 +48,49 @@ export interface ApiConfig {
   siteBaseUrls: Readonly<Record<"WEB_BV" | "WEB_CORPORATE", string>>;
   /** DP-496: the legal texts' staging preview answers (never in production). */
   legalStagingPreview: boolean;
+  /** DP-519: per site, admin origin → the site origin its preview links use. */
+  previewOrigins: Readonly<Record<"WEB_BV" | "WEB_CORPORATE", ReadonlyMap<string, string>>>;
+}
+
+/**
+ * DP-519: the origin a preview link of `app` uses for a caller on `adminOrigin`: the configured
+ * pair, else the site's first allowed origin (unchanged behaviour), else null.
+ */
+export function previewOriginFor(
+  config: Pick<ApiConfig, "allowedOrigins" | "previewOrigins">,
+  app: "WEB_BV" | "WEB_CORPORATE",
+  adminOrigin: string | null | undefined,
+): string | null {
+  const paired = adminOrigin ? config.previewOrigins[app].get(adminOrigin) : undefined;
+  return paired ?? [...config.allowedOrigins[app]][0] ?? null;
+}
+
+/** DP-519: `<admin origin>=<site origin>` pairs; each side must be an allowed origin. */
+export function parsePreviewOrigins(
+  raw: string | undefined,
+  variable: string,
+  adminOrigins: ReadonlySet<string>,
+  siteOrigins: ReadonlySet<string>,
+  deployEnv: DeployEnv,
+): ReadonlyMap<string, string> {
+  const pairs = new Map<string, string>();
+  for (const entry of (raw ?? "").split(",")) {
+    if (entry.trim() === "") continue;
+    const parts = entry.split("=");
+    if (parts.length !== 2)
+      throw new ApiConfigError(`${variable}: an entry is not <admin origin>=<site origin>`);
+    const admin = parseOrigin(parts[0] as string, variable, deployEnv);
+    const site = parseOrigin(parts[1] as string, variable, deployEnv);
+    if (!adminOrigins.has(admin)) {
+      throw new ApiConfigError(`${variable}: "${admin}" is not in DP_ALLOWED_ORIGINS_ADMIN`);
+    }
+    if (!siteOrigins.has(site)) {
+      throw new ApiConfigError(`${variable}: "${site}" is not an allowed origin of the site`);
+    }
+    if (pairs.has(admin)) throw new ApiConfigError(`${variable}: "${admin}" is paired twice`);
+    pairs.set(admin, site);
+  }
+  return pairs;
 }
 
 export const DEFAULT_ORIGINS: Readonly<Record<AuthAppValue, readonly string[]>> = {
@@ -184,6 +231,17 @@ export function loadApiConfig(
     const first = [...allowedOrigins[app]][0] ?? (DEFAULT_ORIGINS[app][0] as string);
     siteBaseUrls[app] = parseOrigin(env[variable]?.trim() || first, variable, deployEnv);
   }
+  const previewOrigins = {} as Record<"WEB_BV" | "WEB_CORPORATE", ReadonlyMap<string, string>>;
+  for (const app of ["WEB_BV", "WEB_CORPORATE"] as const) {
+    const variable = `DP_PREVIEW_ORIGINS_${app}`;
+    previewOrigins[app] = parsePreviewOrigins(
+      env[variable],
+      variable,
+      allowedOrigins.ADMIN,
+      allowedOrigins[app],
+      deployEnv,
+    );
+  }
   return {
     deployEnv,
     proxyKeys,
@@ -193,6 +251,7 @@ export function loadApiConfig(
     adminBaseUrl,
     siteBaseUrls,
     legalStagingPreview,
+    previewOrigins,
   };
 }
 

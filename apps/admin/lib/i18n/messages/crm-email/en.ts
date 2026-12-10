@@ -310,6 +310,22 @@ export const crmEmail = {
     disconnecting: "Disconnecting…",
     disconnected: "Mailbox disconnected.",
     disconnectFailed: "The mailbox could not be disconnected.",
+    /** ADR-032 D27 (P0 CRM EMAIL PRIVACY): personal or shared mailbox. */
+    personal: "Personal",
+    shared: "Shared",
+    personalHint:
+      "Personal mailbox: only its owner reads its e-mails, also those linked to a person or company.",
+    sharedHint:
+      "Shared company mailbox: its e-mails linked to a person or company are visible to colleagues who read the CRM and e-mail on this site.",
+    makeShared: "Make shared",
+    makePersonal: "Make personal",
+    makeSharedConfirm:
+      "Make this a shared company mailbox? Its e-mails linked to people or companies become visible to every colleague who reads the CRM and e-mail on this site. Never share a person's private mailbox.",
+    makePersonalConfirm:
+      "Make this mailbox personal? Its e-mails are then visible to its owner only.",
+    scopeChanging: "Saving…",
+    scopeChanged: "Mailbox visibility changed.",
+    scopeFailed: "The mailbox visibility could not be changed.",
     reconnectHint: "Connect the same mailbox again to continue.",
     /** EMAIL-SETUP E1. */
     reconnect: "Connect again",

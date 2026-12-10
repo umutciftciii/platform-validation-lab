@@ -66,6 +66,9 @@ const imapBox = (over: Partial<CrmMailbox> = {}): CrmMailbox => ({
   connectedAt: AT,
   disconnectedAt: null,
   canDisconnect: true,
+  scope: "PERSONAL" as const,
+  canChangeScope: false,
+  version: 1,
   sendScope: true,
   readScope: false,
   server: {

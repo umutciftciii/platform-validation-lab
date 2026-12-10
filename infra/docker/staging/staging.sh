@@ -15,6 +15,7 @@
 #   staging.sh tls-status                                      which certificate each port serves
 #   staging.sh tls-schedule install|status|remove              daily tls-renew (launchd agent)
 #   staging.sh external password|on|off|status                 DP-517 internet access (Funnel + gate)
+#   staging.sh restart edge|gate                               DP-520 recreate, verify TLS, fail closed
 #   staging.sh status | budget | psql | export-ca <file> | stop | start
 #
 # Deploy order (STG-1 §8): backup → backup verified by a restore → image checked → migrate →
@@ -47,10 +48,11 @@ load_env() {
   # valid one for STAGING_HOST is on the host; otherwise the staging CA certificate.
   export STAGING_EDGE_TLS_DIR="$STG_HOME/tls"
   mkdir -p "$STAGING_EDGE_TLS_DIR"; chmod 700 "$STAGING_EDGE_TLS_DIR"
+  # DP-520: always named explicitly (compose and the Caddyfile have no default any more).
   if tailnet_cert_ok "$STAGING_EDGE_TLS_DIR/edge.crt" "$STAGING_EDGE_TLS_DIR/edge.key" 86400; then
     export STAGING_EDGE_CERT_FILE=/tailnet-tls/edge.crt STAGING_EDGE_KEY_FILE=/tailnet-tls/edge.key
   else
-    unset STAGING_EDGE_CERT_FILE STAGING_EDGE_KEY_FILE
+    export STAGING_EDGE_CERT_FILE=/certs/edge.crt STAGING_EDGE_KEY_FILE=/certs/edge.key
   fi
 }
 
@@ -67,6 +69,57 @@ edge_cert_mode() { # tailnet | staging-ca | missing (what the running edge conta
   if grep -q '^STAGING_EDGE_CERT_FILE=/tailnet-tls/' <<<"$env"; then echo tailnet; else echo staging-ca; fi
 }
 dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"; }
+
+# DP-520: every edge port (the four tailnet ports and the two gated internet ports).
+edge_ports() {
+  printf '%s\n' "${STAGING_LOCAL_PORT_BV:-18443}" "${STAGING_LOCAL_PORT_CORPORATE:-18444}" \
+    "${STAGING_LOCAL_PORT_ADMIN:-18445}" "${STAGING_LOCAL_PORT_MAIL:-18446}" \
+    "${STAGING_LOCAL_PORT_EXT_BV:-18447}" "${STAGING_LOCAL_PORT_EXT_ADMIN:-18448}"
+}
+served_fingerprint() { # port
+  openssl s_client -connect "127.0.0.1:$1" -servername "$STAGING_HOST" </dev/null 2>/dev/null \
+    | openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true
+}
+# DP-520: the edge serves the on-disk tailnet certificate on every port, and it verifies against
+# the system trust store under the real name. Prints one line per failing port; exit 1 on any.
+edge_tls_verified() {
+  local want p got code bad=0
+  [[ "$(edge_cert_mode)" == tailnet ]] || { echo "  edge runs with the staging CA certificate"; return 1; }
+  want="$(openssl x509 -in "$STAGING_EDGE_TLS_DIR/edge.crt" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)"
+  [[ -n "$want" ]] || { echo "  no tailnet certificate on disk"; return 1; }
+  for p in $(edge_ports); do
+    got=""; code=000
+    for _ in 1 2 3 4 5; do
+      got="$(served_fingerprint "$p")"
+      [[ "$got" == "$want" ]] && code="$(curl -sS --resolve "$STAGING_HOST:$p:127.0.0.1" -o /dev/null -w '%{http_code}' --max-time 20 "https://$STAGING_HOST:$p/" 2>/dev/null || echo 000)"
+      [[ "$got" == "$want" && "$code" != 000 ]] && break
+      sleep 2
+    done
+    [[ "$got" == "$want" && "$code" != 000 ]] || { bad=1; printf '  port %s serves %s (HTTP %s)\n' "$p" "${got:0:23}" "$code"; }
+  done
+  [[ "$bad" == 0 ]]
+}
+funnel_published() { "$TAILSCALE" funnel status 2>/dev/null | grep -qE ':(443|10000) \(Funnel on\)'; }
+# DP-520: recreate the edge with the certificate load_env selected, then verify. While the internet
+# entries are published, a failed verification turns them off at once (fail closed) and the
+# command fails; the tailnet ports stay up for the operator.
+edge_recreate() {
+  dc up -d --no-deps --force-recreate edge
+  wait_healthy dream-staging-edge 60
+  edge_guard "edge recreated"
+}
+edge_guard() { # context
+  local why
+  if why="$(edge_tls_verified)"; then log "$1: TLS verified on all $(edge_ports | wc -l | tr -d ' ') edge ports"; return 0; fi
+  printf '%s\n' "$why" >&2
+  if funnel_published; then
+    log "$1: TLS NOT verified while the internet entries are published: turning external access off"
+    cmd_external off >/dev/null 2>&1 || true
+    die "$1: external access turned off (fail closed); fix the certificate, then staging.sh external on"
+  fi
+  log "$1: TLS not verified (tailnet certificate missing or not served); external access is off"
+  return 1
+}
 psql_q() { docker exec -i dream-staging-postgres psql -X -q -t -A -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"; }
 
 rand() { openssl rand -base64 "$1" | tr '+/' '-_' | tr -d '=\n'; }
@@ -250,6 +303,8 @@ cmd_deploy() {
   wait_healthy dream-staging-admin 180
   dc up -d --no-deps edge
   wait_healthy dream-staging-edge 60
+  # DP-520: published internet entries must keep the tailnet certificate (else fail closed).
+  if funnel_published; then edge_guard "deploy"; fi
 
   log "8/9 /health/ready"
   docker exec dream-staging-api node -e "fetch('https://localhost:3000/health/ready').then(async r=>{console.log(r.status, await r.text());process.exit(r.ok?0:1)},e=>{console.error(e.message);process.exit(1)})" \
@@ -394,10 +449,14 @@ cmd_external() {
       fi ;;
     on)
       [[ -n "${DP_GATE_PASSWORD_SCRYPT:-}" ]] || die "external on: no DP_GATE_PASSWORD_SCRYPT (staging.sh external password)"
-      if ! docker port dream-staging-edge 9443 >/dev/null 2>&1 || ! docker port dream-staging-edge 9445 >/dev/null 2>&1; then
-        log "external on: the edge has no gated ports yet, recreating it"
+      if ! docker port dream-staging-edge 9443 >/dev/null 2>&1 || ! docker port dream-staging-edge 9445 >/dev/null 2>&1 \
+        || [[ "$(edge_cert_mode)" != tailnet ]]; then
+        log "external on: recreating the edge (gated ports or tailnet certificate missing)"
         dc up -d --no-deps --force-recreate edge; wait_healthy dream-staging-edge 60
       fi
+      # DP-520: never publish an edge whose certificate a browser would refuse.
+      local why
+      why="$(edge_tls_verified)" || { printf '%s\n' "$why" >&2; die "external on: TLS not verified on every edge port; nothing published (staging.sh tls-renew)"; }
       dc --profile external up -d --no-deps gate; wait_healthy dream-staging-gate 60
       # Gate first: both gated ports must send an anonymous visitor to the login page.
       local p r
@@ -480,8 +539,7 @@ cmd_tls_renew() {
   load_env # selects the tailnet certificate now that it is in place
   if [[ $changed == 1 || "$(edge_cert_mode)" != tailnet ]]; then
     log "tls-renew: recreating the edge to load it"
-    dc up -d --no-deps --force-recreate edge
-    wait_healthy dream-staging-edge 60
+    edge_recreate || true
   fi
   cmd_tls_status
 }
@@ -500,8 +558,9 @@ cmd_tls_status() {
   local want ok=0 bad=0 p got code
   echo "edge certificate mode: $(edge_cert_mode)"
   want="$(openssl x509 -in "$STAGING_EDGE_TLS_DIR/edge.crt" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)"
-  for p in "${STAGING_LOCAL_PORT_BV:-18443}" "${STAGING_LOCAL_PORT_CORPORATE:-18444}" "${STAGING_LOCAL_PORT_ADMIN:-18445}" "${STAGING_LOCAL_PORT_MAIL:-18446}"; do
-    got="$(openssl s_client -connect "127.0.0.1:$p" -servername "$STAGING_HOST" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)"
+  # DP-520: the gated internet ports (18447/18448) too.
+  for p in $(edge_ports); do
+    got="$(served_fingerprint "$p")"
     code="$(curl -sS --resolve "$STAGING_HOST:$p:127.0.0.1" -o /dev/null -w '%{http_code}' --max-time 20 "https://$STAGING_HOST:$p/" 2>/dev/null || echo 000)"
     if [[ -n "$want" && "$got" == "$want" && "$code" != 000 ]]; then ok=$((ok+1)); printf '  PASS %-6s served = on-disk tailnet certificate, verified (HTTP %s)\n' "$p" "$code"
     else bad=$((bad+1)); printf '  FAIL %-6s served %s, HTTP %s\n' "$p" "${got:0:23}" "$code"; fi
@@ -543,8 +602,28 @@ PLIST
   esac
 }
 
+# DP-520: the only supported way to recreate the edge or the gate outside a deploy: with the
+# certificate load_env selected, then verified on every port (fail closed while published).
+cmd_restart() {
+  load_env
+  case "${1:-}" in
+    edge) edge_recreate ;;
+    gate)
+      docker ps -q -f name='^dream-staging-gate$' | grep -q . || die "restart gate: the gate is not running (staging.sh external on)"
+      dc --profile external up -d --no-deps --force-recreate gate; wait_healthy dream-staging-gate 60
+      local p r
+      for p in "${STAGING_LOCAL_PORT_EXT_BV:-18447}" "${STAGING_LOCAL_PORT_EXT_ADMIN:-18448}"; do
+        r="$(ext_local "$p")"
+        [[ "$r" == 302\ */__gate/login* ]] || { cmd_external off >/dev/null 2>&1 || true; die "restart gate: port $p is not gated ($r); external access turned off"; }
+      done
+      edge_guard "gate recreated" ;;
+    *) die "restart edge|gate" ;;
+  esac
+}
+
 case "${1:-}" in
   init) shift; cmd_init "$@" ;;
+  restart) shift; cmd_restart "$@" ;;
   certs) cmd_certs ;;
   deploy) shift; cmd_deploy "$@" ;;
   backup) shift; cmd_backup "$@" ;;

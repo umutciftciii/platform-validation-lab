@@ -50,7 +50,7 @@ import {
   LISTING_TEXT_SELECT,
   loadTextRows,
 } from "./snapshot.js";
-import { API_CONFIG, type ApiConfig } from "../iam/http/api-config.js";
+import { API_CONFIG, previewOriginFor, type ApiConfig } from "../iam/http/api-config.js";
 import { ApiError } from "../iam/http/api-error.js";
 import { Clock } from "../iam/http/clock.js";
 import type { RequestContext } from "../iam/http/request-context.js";
@@ -109,7 +109,8 @@ export class CatalogPreviewService {
     if (!site || site.key !== "BV" || !a.sessionId) {
       throw new ApiError("CONFLICT_STATE", [{ path: "site", rule: "no_preview" }]);
     }
-    const origin = [...this.config.allowedOrigins.WEB_BV][0];
+    // DP-519: the BV entry that matches the admin entry the caller uses (tailnet or internet).
+    const origin = previewOriginFor(this.config, "WEB_BV", ctx.origin);
     if (!origin) throw new ApiError("CONFLICT_STATE", [{ path: "site", rule: "no_public_origin" }]);
     const { token, expiresAt } = issueCatalogPreviewToken(
       this.config.secrets.hmacKey,
